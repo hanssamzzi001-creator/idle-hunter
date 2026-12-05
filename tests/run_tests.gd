@@ -50,7 +50,7 @@ func _test_curves() -> void:
 		var st := _new_state()
 		st.level = s + 1
 		var time_to_kill: float = ceilf(Balance.boss_hp(s) / st.average_hit()) * Balance.ATTACK_INTERVAL
-		var time_to_die: float = st.max_hp() / Balance.boss_damage(s) * Balance.BOSS_ATTACK_INTERVAL
+		var time_to_die: float = st.max_hp() / (Balance.boss_damage(s) * Balance.COVER_DAMAGE_MULT) * Balance.BOSS_ATTACK_INTERVAL
 		check(time_to_kill < Balance.BOSS_TIME_LIMIT, "boss %d killable in time (%.1fs)" % [s, time_to_kill])
 		check(time_to_kill < time_to_die, "boss %d: hero survives (%.1f < %.1f)" % [s, time_to_kill, time_to_die])
 		st.free()

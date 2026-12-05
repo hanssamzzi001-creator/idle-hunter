@@ -247,9 +247,9 @@ func _refresh() -> void:
 
 	_stat_points_label.text = "남은 스탯 포인트: %d" % gs.stat_points
 	var stat_info := {
-		"atk": ["공격력 " + Balance.format_num(gs.attack_power()), "포인트당 +5%%  (현재 +%d%%)" % (gs.stats["atk"] * 5)],
+		"atk": ["화력 " + Balance.format_num(gs.attack_power()), "포인트당 +5%%  (현재 +%d%%)" % (gs.stats["atk"] * 5)],
 		"hp": ["체력 " + Balance.format_num(gs.max_hp()), "포인트당 +5%%  (현재 +%d%%)" % (gs.stats["hp"] * 5)],
-		"crit": ["치명타 확률 %d%%" % roundi(gs.crit_chance() * 100.0), "포인트당 +1%%, 최대 %d%%" % roundi(Balance.CRIT_CAP * 100.0)],
+		"crit": ["명중 (헤드샷 %d%%)" % roundi(gs.crit_chance() * 100.0), "포인트당 +1%%, 최대 %d%%" % roundi(Balance.CRIT_CAP * 100.0)],
 	}
 	for key in _stat_rows:
 		var row: Dictionary = _stat_rows[key]
@@ -260,7 +260,7 @@ func _refresh() -> void:
 	for slot in _equip_rows:
 		var row: Dictionary = _equip_rows[slot]
 		var lv: int = gs.equip[slot]
-		var kind := "공격력" if slot in Balance.ATTACK_SLOTS else "체력"
+		var kind := "화력" if slot in Balance.ATTACK_SLOTS else "체력"
 		var cost := gs.upgrade_cost(slot)
 		row["title"].text = "%s  +%d" % [Balance.EQUIP_NAMES[slot], lv]
 		row["detail"].text = "%s +%d%%" % [kind, roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)]

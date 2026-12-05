@@ -8,6 +8,7 @@ const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
 const BOSS_TIME_LIMIT := 30.0
 const BOSS_ATTACK_INTERVAL := 1.0
+const COVER_DAMAGE_MULT := 0.5
 
 const ATTACK_INTERVAL := 0.8
 const RESPAWN_DELAY := 0.4
@@ -30,12 +31,12 @@ const EQUIP_SLOTS: Array[String] = ["weapon", "gloves", "ring", "helmet", "armor
 const ATTACK_SLOTS: Array[String] = ["weapon", "gloves", "ring"]
 const DEFENSE_SLOTS: Array[String] = ["helmet", "armor", "boots"]
 const EQUIP_NAMES := {
-	"weapon": "무기",
-	"gloves": "장갑",
-	"ring": "반지",
-	"helmet": "투구",
-	"armor": "갑옷",
-	"boots": "신발",
+	"weapon": "총",
+	"gloves": "탄창",
+	"ring": "조준경",
+	"helmet": "헬멧",
+	"armor": "방탄조끼",
+	"boots": "전투화",
 }
 
 
@@ -60,7 +61,7 @@ static func boss_hp(stage: int) -> float:
 
 
 static func boss_damage(stage: int) -> float:
-	return 5.0 * pow(1.08, stage - 1)
+	return 9.0 * pow(1.08, stage - 1)
 
 
 static func base_attack(level: int) -> float:
