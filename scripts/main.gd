@@ -48,7 +48,7 @@ func _ready() -> void:
 	_build_bottom_panel()
 	if battle.view:
 		var perf := PerfPanel.new(battle.view)
-		perf.position = Vector2(550, Battle.AREA_TOP + 12)
+		perf.position = Vector2(550, Battle.AREA_TOP + 110)  # below the boss bars
 		add_child(perf)
 
 	GameState.changed.connect(_refresh)

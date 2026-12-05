@@ -5,17 +5,20 @@ extends Node3D
 ## height in meters, whatever units the source model used.
 
 ## Clips that repeat; everything else plays once and holds the last frame.
-const LOOPING := ["idle", "shoot", "walk", "run", "crawl", "attack", "bite"]
+const LOOPING := ["idle", "shoot", "crouch", "walk", "run", "crawl", "attack", "bite"]
 
 var anim: AnimationPlayer
 var model: Node3D
 var model_scale := 1.0
+## Standing height in meters.
+var height := 1.0
 var current := ""
 var _meshes: Array[MeshInstance3D] = []
 var _overlay: StandardMaterial3D
 
 
 func _init(scene: PackedScene, height_m: float) -> void:
+	height = height_m
 	model = scene.instantiate() as Node3D
 	add_child(model)
 	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer

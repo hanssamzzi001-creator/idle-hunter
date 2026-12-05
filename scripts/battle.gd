@@ -297,7 +297,7 @@ func _process_turret(delta: float) -> void:
 		turret.timer = 0.0
 		turret.kick()
 		var dmg := _hero_dps() * Balance.turret_ratio(turret.level) * Balance.TURRET_INTERVAL
-		Bullet.fire(_fx_layer, turret.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
+		Bullet.fire(_fx_layer, view.turret_muzzle() if view else turret.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
 
 
 func _mines() -> Array[Mine]:
@@ -376,6 +376,8 @@ func _closest_zombie() -> Zombie:
 
 
 func _aim_point(z: Zombie) -> Vector2:
+	if view:
+		return view.aim_point(z)
 	return z.position + Vector2(0, -32.0 * z.scale.y * (1.8 if z.is_boss else 1.0))
 
 
@@ -383,7 +385,8 @@ func _fire_at(z: Zombie) -> void:
 	hero.shoot()
 	var crit := randf() < GameState.crit_chance()
 	var dmg := GameState.attack_power() * randf_range(0.9, 1.1) * (Balance.CRIT_MULT if crit else 1.0)
-	Bullet.fire(_fx_layer, hero.muzzle_position(), _aim_point(z), _on_bullet_hit.bind(z, dmg, crit, true))
+	var from := view.hero_muzzle() if view else hero.muzzle_position()
+	Bullet.fire(_fx_layer, from, _aim_point(z), _on_bullet_hit.bind(z, dmg, crit, true))
 	_shake = maxf(_shake, 2.0)
 
 

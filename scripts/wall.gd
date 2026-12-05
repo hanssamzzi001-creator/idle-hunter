@@ -117,7 +117,8 @@ func _draw() -> void:
 
 
 func _draw_bar(color: Color, ratio: float, _label: String) -> void:
-	var r := Rect2(Vector2(-60, 28), Vector2(120, 8))
+	# In 3D the bar sits on the zombie side so it never covers the survivor.
+	var r := Rect2(Vector2(-60, -44 if Battle.use_3d else 28), Vector2(120, 8))
 	draw_rect(r, Color(0, 0, 0, 0.45))
 	draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(ratio, 0.0, 1.0), r.size.y)), color)
 

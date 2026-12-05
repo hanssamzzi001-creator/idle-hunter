@@ -44,15 +44,15 @@ func setup(hp_value: float, boss: bool, shirt_index: int, kind := "") -> void:
 	boss_kind = kind
 	_size = 1.8 if boss else 1.0
 	_shirt = SHIRTS[shirt_index % SHIRTS.size()]
-	speed = randf_range(40.0, 58.0)
+	speed = randf_range(28.0, 40.0)
 	if boss and kind == Balance.BOSS_TANK["name"]:
 		_size = 2.0
 		_shirt = Color("6b7a5a")
-		speed = 30.0
+		speed = 22.0
 	elif boss:
 		_size = 1.6
 		_shirt = Color("c0392b")
-		speed = 70.0
+		speed = 50.0
 
 
 func _ready() -> void:
