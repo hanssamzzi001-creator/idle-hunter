@@ -12,6 +12,8 @@ func _initialize() -> void:
 	_test_progress()
 	_test_offline()
 	_test_save_roundtrip()
+	_test_defenses()
+	_test_retreat()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -49,8 +51,9 @@ func _test_curves() -> void:
 	for s in [1, 5, 10]:
 		var st := _new_state()
 		st.level = s + 1
-		var time_to_kill: float = ceilf(Balance.boss_hp(s) / st.average_hit()) * Balance.ATTACK_INTERVAL
-		var time_to_die: float = st.max_hp() / Balance.boss_damage(s) * Balance.BOSS_ATTACK_INTERVAL
+		var time_to_kill: float = ceilf(Balance.boss_hp(s) * float(Balance.boss_type(s)["hp"]) / st.average_hit()) * Balance.ATTACK_INTERVAL
+		var wall_hp: float = st.max_hp() * Balance.wall_hp_ratio(1)
+		var time_to_die: float = (st.max_hp() + wall_hp) / (Balance.boss_damage(s) * float(Balance.boss_type(s)["atk"])) * Balance.BOSS_ATTACK_INTERVAL
 		check(time_to_kill < Balance.BOSS_TIME_LIMIT, "boss %d killable in time (%.1fs)" % [s, time_to_kill])
 		check(time_to_kill < time_to_die, "boss %d: hero survives (%.1f < %.1f)" % [s, time_to_kill, time_to_die])
 		st.free()
@@ -106,3 +109,40 @@ func _test_save_roundtrip() -> void:
 	check(b.equip["armor"] == 4 and b.stats["crit"] == 2, "roundtrip equip/stats")
 	a.free()
 	b.free()
+
+
+func _test_defenses() -> void:
+	var st := _new_state()
+	check(st.defenses["wall"] == 1, "wall starts built")
+	check(not st.defense_unlocked("turret"), "turret locked at start")
+	st.gold = 1e9
+	check(not st.upgrade_defense("turret"), "locked defense cannot be built")
+	check(st.upgrade_defense("wall"), "wall upgrade")
+	check(st.defenses["wall"] == 2, "wall level 2")
+	st.max_stage = int(Balance.DEFENSE_UNLOCK["turret"])
+	check(st.defense_unlocked("turret"), "turret unlocks at its stage")
+	check(st.upgrade_defense("turret"), "turret built")
+	check(Balance.wire_slow(1000) <= 0.5, "wire slow capped at 50%")
+	var b := _new_state()
+	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(b.defenses["wall"] == 2 and b.defenses["turret"] == 1, "defenses saved")
+	check(Balance.boss_type(1) != Balance.boss_type(2), "boss types alternate")
+	st.free()
+	b.free()
+
+
+func _test_retreat() -> void:
+	var st := _new_state()
+	st.stage = 5
+	st.max_stage = 5
+	st.kills_in_stage = 7
+	st.retreat_stage()
+	check(st.stage == 4 and st.kills_in_stage == 0, "death drops one stage")
+	check(not st.auto_boss, "no auto retry right after retreat")
+	st.stat_points = 1
+	st.spend_stat("atk")
+	check(st.auto_boss, "auto retry resumes once stronger")
+	st.stage = 1
+	st.retreat_stage()
+	check(st.stage == 1, "stage never below 1")
+	st.free()

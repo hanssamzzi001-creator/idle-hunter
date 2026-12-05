@@ -16,11 +16,18 @@ var gold := 0.0
 var stat_points := 0
 var stats := {"atk": 0, "hp": 0, "crit": 0}
 var equip := {"weapon": 0, "gloves": 0, "ring": 0, "helmet": 0, "armor": 0, "boots": 0}
+## Defense levels. 0 means not built yet; the wall starts built.
+var defenses := {"wall": 1, "turret": 0, "mine": 0, "wire": 0}
 var stage := 1
 var max_stage := 1
 var kills_in_stage := 0
 var auto_boss := true
 var last_save_unix := 0
+
+## After a lost boss fight the boss is not retried automatically until the
+## survivor has grown stronger than this (attack x health), so the run
+## does not loop dying to the same boss.
+var retry_power := 0.0
 
 var pending_offline := {}
 var _autosave_timer := 0.0
@@ -85,6 +92,16 @@ func boss_ready() -> bool:
 
 # --- Progress --------------------------------------------------------------
 
+func power() -> float:
+	return attack_power() * max_hp()
+
+
+func _check_retry() -> void:
+	if not auto_boss and retry_power > 0.0 and power() > retry_power * 1.0001:
+		auto_boss = true
+		retry_power = 0.0
+
+
 func add_rewards(xp_gain: float, gold_gain: float) -> void:
 	xp += xp_gain
 	gold += gold_gain
@@ -93,6 +110,7 @@ func add_rewards(xp_gain: float, gold_gain: float) -> void:
 		level += 1
 		stat_points += Balance.STAT_POINTS_PER_LEVEL
 		leveled_up.emit(level)
+	_check_retry()
 	changed.emit()
 
 
@@ -112,11 +130,46 @@ func boss_cleared() -> void:
 
 func boss_failed() -> void:
 	auto_boss = false
+	retry_power = power()
 	changed.emit()
+
+
+## The survivor died: fall back one stage and start its kill count over.
+func retreat_stage() -> void:
+	stage = maxi(1, stage - 1)
+	kills_in_stage = 0
+	auto_boss = false
+	retry_power = power()
+	changed.emit()
+	save_game()
+
+
+func defense_unlocked(key: String) -> bool:
+	return max_stage >= int(Balance.DEFENSE_UNLOCK[key])
+
+
+func defense_cost(key: String) -> float:
+	return Balance.defense_cost(key, int(defenses[key]))
+
+
+func upgrade_defense(key: String) -> bool:
+	if not defenses.has(key) or not defense_unlocked(key):
+		return false
+	var cost := defense_cost(key)
+	if gold < cost:
+		return false
+	gold -= cost
+	defenses[key] = int(defenses[key]) + 1
+	if retry_power > 0.0:
+		auto_boss = true
+		retry_power = 0.0
+	changed.emit()
+	return true
 
 
 func request_boss() -> void:
 	auto_boss = true
+	retry_power = 0.0
 	changed.emit()
 
 
@@ -125,6 +178,7 @@ func spend_stat(key: String) -> bool:
 		return false
 	stats[key] = int(stats[key]) + 1
 	stat_points -= 1
+	_check_retry()
 	changed.emit()
 	return true
 
@@ -141,6 +195,7 @@ func upgrade_equip(slot: String) -> bool:
 		return false
 	gold -= cost
 	equip[slot] = int(equip[slot]) + 1
+	_check_retry()
 	changed.emit()
 	return true
 
@@ -190,10 +245,12 @@ func to_dict() -> Dictionary:
 		"stat_points": stat_points,
 		"stats": stats,
 		"equip": equip,
+		"defenses": defenses,
 		"stage": stage,
 		"max_stage": max_stage,
 		"kills_in_stage": kills_in_stage,
 		"auto_boss": auto_boss,
+		"retry_power": retry_power,
 		"last_save_unix": last_save_unix,
 	}
 
@@ -209,10 +266,15 @@ func from_dict(d: Dictionary) -> void:
 	var saved_equip: Dictionary = d.get("equip", {})
 	for k in equip.keys():
 		equip[k] = int(saved_equip.get(k, 0))
+	var saved_def: Dictionary = d.get("defenses", {})
+	for k in defenses.keys():
+		defenses[k] = int(saved_def.get(k, defenses[k]))
+	defenses["wall"] = maxi(1, int(defenses["wall"]))
 	stage = maxi(1, int(d.get("stage", 1)))
 	max_stage = maxi(stage, int(d.get("max_stage", stage)))
 	kills_in_stage = clampi(int(d.get("kills_in_stage", 0)), 0, Balance.KILLS_PER_STAGE)
 	auto_boss = bool(d.get("auto_boss", true))
+	retry_power = float(d.get("retry_power", 0.0))
 	last_save_unix = int(d.get("last_save_unix", 0))
 
 

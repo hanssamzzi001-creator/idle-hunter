@@ -1,0 +1,125 @@
+class_name Wall
+extends Node2D
+## The barricade across the road. While it stands it takes every hit
+## meant for the survivor; while it is broken the survivor has no cover. Its look changes
+## with level: sandbags, wooden planks, steel plates, concrete.
+
+signal broke
+signal rebuilt
+
+const HALF_WIDTH := 170.0
+
+var level := 1
+var max_hp := 1.0
+var hp := 1.0
+var broken := false
+
+var _shake := 0.0
+var _rebuild_timer := 0.0
+
+
+## Durability follows the survivor's max health (balance v2).
+func setup(lvl: int, hero_max_hp: float) -> void:
+	var ratio := hp / max_hp if max_hp > 0.0 else 1.0
+	level = lvl
+	max_hp = hero_max_hp * Balance.wall_hp_ratio(level)
+	hp = max_hp * ratio
+	queue_redraw()
+
+
+func refill() -> void:
+	hp = max_hp
+	if broken:
+		broken = false
+		rebuilt.emit()
+	queue_redraw()
+
+
+func front_y() -> float:
+	return position.y - 30.0
+
+
+func take_damage(amount: float) -> void:
+	if broken:
+		return
+	hp = maxf(hp - amount, 0.0)
+	_shake = 1.0
+	if hp <= 0.0:
+		broken = true
+		_rebuild_timer = Balance.WALL_REBUILD_SEC
+		broke.emit()
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	if broken:
+		_rebuild_timer -= delta
+		if _rebuild_timer <= 0.0:
+			broken = false
+			hp = max_hp * Balance.WALL_REBUILD_RATIO
+			rebuilt.emit()
+	if _shake > 0.0:
+		_shake = move_toward(_shake, 0.0, delta * 5.0)
+	queue_redraw()
+
+
+func tier() -> int:
+	if level >= 20:
+		return 3
+	if level >= 10:
+		return 2
+	if level >= 5:
+		return 1
+	return 0
+
+
+func _draw() -> void:
+	var o := Vector2(randf_range(-3.0, 3.0), randf_range(-1.5, 1.5)) * _shake
+	var w := HALF_WIDTH
+	if broken:
+		for i in 9:
+			var x := -w + 20.0 + i * (2.0 * w - 40.0) / 8.0
+			draw_circle(o + Vector2(x, 8.0 + (i % 3) * 3.0), 9.0 + (i % 2) * 4.0, Color("8a8378"))
+		_draw_bar(Color("e5534b"), 1.0 - _rebuild_timer / Balance.WALL_REBUILD_SEC, "재건 중")
+		return
+	draw_rect(Rect2(o + Vector2(-w, 10), Vector2(2 * w, 12)), Color(0, 0, 0, 0.18))
+	match tier():
+		0:
+			for i in 9:
+				_bag(o + Vector2(-w + 19 + i * 37.5, 6), 40, 22)
+			for i in 8:
+				_bag(o + Vector2(-w + 38 + i * 37.5, -10), 40, 22)
+		1:
+			draw_rect(Rect2(o + Vector2(-w, -22), Vector2(2 * w, 40)), Color("a5713d"))
+			for i in 8:
+				var x := -w + 6 + i * (2 * w - 12) / 8.0
+				draw_rect(Rect2(o + Vector2(x, -20), Vector2((2 * w - 12) / 8.0 - 4, 36)), Color("c18a4f"))
+			draw_line(o + Vector2(-w, -4), o + Vector2(w, -4), Color("7a5220"), 4.0)
+		2:
+			draw_rect(Rect2(o + Vector2(-w, -24), Vector2(2 * w, 42)), Color("7d8794"))
+			for i in 6:
+				var x := -w + i * (2 * w) / 6.0
+				draw_rect(Rect2(o + Vector2(x + 3, -21), Vector2(2 * w / 6.0 - 6, 36)), Color("a3adb9"))
+				draw_circle(o + Vector2(x + 10, -15), 2.5, Color("5d6672"))
+				draw_circle(o + Vector2(x + 2 * w / 6.0 - 10, -15), 2.5, Color("5d6672"))
+		3:
+			draw_rect(Rect2(o + Vector2(-w, -28), Vector2(2 * w, 46)), Color("9c9a94"))
+			draw_rect(Rect2(o + Vector2(-w, -28), Vector2(2 * w, 10)), Color("bdbab3"))
+			for i in 5:
+				draw_line(o + Vector2(-w + 30 + i * 70, -18), o + Vector2(-w + 30 + i * 70, 18), Color("7f7d77"), 2.0)
+	_draw_bar(Color("4f8cff"), hp / max_hp, "")
+
+
+func _draw_bar(color: Color, ratio: float, _label: String) -> void:
+	var r := Rect2(Vector2(-60, 28), Vector2(120, 8))
+	draw_rect(r, Color(0, 0, 0, 0.45))
+	draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(ratio, 0.0, 1.0), r.size.y)), color)
+
+
+func _bag(c: Vector2, w: float, h: float) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color("d9c08a")
+	sb.set_corner_radius_all(int(h / 2.0))
+	sb.border_color = Color("a68a56")
+	sb.set_border_width_all(2)
+	draw_style_box(sb, Rect2(c - Vector2(w, h) / 2.0, Vector2(w, h)))
