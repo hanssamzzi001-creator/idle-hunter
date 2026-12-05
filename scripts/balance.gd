@@ -59,11 +59,52 @@ const EQUIP_NAMES := {
 ## (beating a chapter boss). Later guns are a little stronger overall.
 const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun"]
 const WEAPONS := {
-	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게"},
-	"smg": {"name": "기관단총", "dmg": 0.66, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리"},
-	"rifle": {"name": "돌격소총", "dmg": 1.3, "interval": 0.85, "pellets": 1, "unlock": 16, "range": 380, "desc": "강한 연사, 긴 사거리"},
-	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께"},
+	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게",
+		"trait": "헤드샷 확률 +10%, 헤드샷 피해 2.5배"},
+	"smg": {"name": "기관단총", "dmg": 0.66, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리",
+		"trait": "러너에게 피해 +50%"},
+	"rifle": {"name": "돌격소총", "dmg": 1.3, "interval": 0.85, "pellets": 1, "unlock": 16, "range": 380, "desc": "강한 연사, 긴 사거리",
+		"trait": "브루트·보스에게 피해 +50%"},
+	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께",
+		"trait": "멀수록 약해짐 (사거리 끝 -60%)"},
 }
+
+# --- Gun grades ----------------------------------------------------------------
+## Each gun has its own grade (0..4) and level (0..10 within the grade).
+## Level 10 is promoted to the next grade with gold and cores (보스 드롭).
+const GUN_GRADE_NAMES: Array[String] = ["일반", "개량", "정예", "특급", "전설"]
+const GUN_GRADE_COLORS: Array[String] = ["b8b8c0", "6fcf6f", "5b9fff", "b07cff", "ff4b55"]
+const GUN_MAX_GRADE := 4
+const GUN_LEVELS_PER_GRADE := 10
+const GUN_GRADE_MULT := 1.3
+const GUN_LEVEL_BONUS := 0.04
+const GUN_PROMO_CORES: Array[int] = [5, 15, 40, 100]
+## A gun's own trait grows with its grade.
+const TRAIT_PER_GRADE := 0.25
+## Gun parts and armor: every 10 levels the next step also needs cores.
+const PART_CORES_PER_TIER := 3
+## Body armor: the vest cuts damage taken, the helmet cuts ambush hits.
+const VEST_REDUCTION_PER_LEVEL := 0.003
+const VEST_REDUCTION_CAP := 0.3
+const HELMET_AMBUSH_PER_LEVEL := 0.01
+const HELMET_AMBUSH_CAP := 0.5
+## Armor set: all three pieces past the same 10-level step add health.
+const ARMOR_SET_HP_PER_TIER := 0.05
+
+
+static func gun_mult(grade: int, level: int) -> float:
+	return pow(GUN_GRADE_MULT, grade) * (1.0 + GUN_LEVEL_BONUS * level)
+
+
+## Gold for the next gun level (or promotion when the grade is full).
+static func gun_cost(grade: int, level: int) -> float:
+	var c := 100.0 * pow(1.17, grade * GUN_LEVELS_PER_GRADE + level)
+	return c * 5.0 if level >= GUN_LEVELS_PER_GRADE else c
+
+
+## Cores a boss drops: more on later floors.
+static func boss_cores(stage: int) -> int:
+	return 1 + stage / 25
 ## Suits change how the survivor plays (and looks): a light scout suit
 ## is quiet, heavy armor is tough but loud and slow.
 const SUIT_ORDER: Array[String] = ["assault", "scout", "heavy"]
@@ -117,7 +158,7 @@ static func kill_gold(stage: int) -> float:
 
 
 static func monster_hp(stage: int) -> float:
-	return 25.0 * pow(1.11, stage - 1)
+	return 25.0 * pow(1.105, stage - 1) * (1.0 + (stage - 1) / 20.0)
 
 
 static func boss_hp(stage: int) -> float:
@@ -125,7 +166,7 @@ static func boss_hp(stage: int) -> float:
 
 
 static func boss_damage(stage: int) -> float:
-	return 15.0 * pow(1.11, stage - 1)
+	return 15.0 * pow(1.105, stage - 1) * (1.0 + (stage - 1) / 20.0)
 
 
 static func base_attack(level: int) -> float:
@@ -238,7 +279,7 @@ static func boss_type(stage: int) -> Dictionary:
 
 
 static func zombie_damage(stage: int) -> float:
-	return 4.0 * pow(1.11, stage - 1)
+	return 4.0 * pow(1.105, stage - 1) * (1.0 + (stage - 1) / 20.0)
 
 
 ## Wall durability as a share of the survivor's max health.

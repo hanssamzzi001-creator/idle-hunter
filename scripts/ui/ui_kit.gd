@@ -181,6 +181,10 @@ static func part_effect(slot: String, lv: int) -> String:
 			return "총소리 거리 -%d%%" % roundi(minf(lv * Balance.SILENCER_PER_LEVEL, Balance.SILENCER_CAP) * 100.0)
 		"boots":
 			return "체력 +%d%% · 발소리 -%d%%" % [b, roundi((1.0 - 1.0 / (1.0 + 0.03 * lv)) * 100.0)]
+		"helmet":
+			return "체력 +%d%% · 기습 피해 -%d%%" % [b, roundi(minf(lv * Balance.HELMET_AMBUSH_PER_LEVEL, Balance.HELMET_AMBUSH_CAP) * 100.0)]
+		"armor":
+			return "체력 +%d%% · 받는 피해 -%.1f%%" % [b, minf(lv * Balance.VEST_REDUCTION_PER_LEVEL, Balance.VEST_REDUCTION_CAP) * 100.0]
 	return "체력 +%d%%" % b
 
 
@@ -193,7 +197,7 @@ static func defense_effect(key: String, lv: int) -> String:
 		"turret":
 			return "옆·뒤로 오는 좀비 우선 사격 · 화력의 %d%%" % roundi(Balance.turret_ratio(show) * 100.0)
 		"mine":
-			return "좀비 무리가 오는 길목에 설치 · 화력 x%.1f 폭발 (브루트 대응)" % Balance.mine_mult(show)
+			return "무리가 오는 길목에 설치 · 화력 x%.1f 폭발 · 브루트 대응" % Balance.mine_mult(show)
 		"wire":
-			return "좀비 속도 -%d%% · 화력의 %.1f%% 가시 피해 (러너 대응)" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
+			return "좀비 속도 -%d%% · 가시 피해 %.1f%% · 러너 대응" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
 	return ""

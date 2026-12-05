@@ -22,6 +22,10 @@ var defenses := {"wall": 1, "turret": 0, "mine": 0, "wire": 0}
 ## Equipped weapon (Balance.WEAPONS key) and suit (Balance.SUITS key).
 var weapon := "pistol"
 var suit := "assault"
+## Each gun's grade and level: key -> [grade, level].
+var guns := {"pistol": [0, 0], "smg": [0, 0], "rifle": [0, 0], "shotgun": [0, 0]}
+## Cores (보스 드롭): needed to promote guns and to pass every 10 part levels.
+var cores := 0
 var stage := 1
 var max_stage := 1
 var kills_in_stage := 0
@@ -64,7 +68,84 @@ func attack_power() -> float:
 		equip_levels += int(equip[s])
 	return Balance.base_attack(level) \
 		* (1.0 + Balance.STAT_BONUS_PER_POINT * int(stats["atk"])) \
-		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels)
+		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
+		* gun_power(weapon)
+
+
+## The gun's grade and level as a damage multiplier.
+func gun_power(key: String) -> float:
+	var g: Array = guns[key]
+	return Balance.gun_mult(int(g[0]), int(g[1]))
+
+
+func gun_grade(key: String) -> int:
+	return int(guns[key][0])
+
+
+func gun_level(key: String) -> int:
+	return int(guns[key][1])
+
+
+## Strength of the equipped gun's own trait (grows with grade).
+func trait_scale() -> float:
+	return 1.0 + Balance.TRAIT_PER_GRADE * gun_grade(weapon)
+
+
+func gun_maxed(key: String) -> bool:
+	return gun_grade(key) >= Balance.GUN_MAX_GRADE and gun_level(key) >= Balance.GUN_LEVELS_PER_GRADE
+
+
+func gun_promoting(key: String) -> bool:
+	return gun_level(key) >= Balance.GUN_LEVELS_PER_GRADE
+
+
+func gun_cost(key: String) -> float:
+	return Balance.gun_cost(gun_grade(key), gun_level(key))
+
+
+func gun_core_cost(key: String) -> int:
+	if not gun_promoting(key) or gun_maxed(key):
+		return 0
+	return Balance.GUN_PROMO_CORES[gun_grade(key)]
+
+
+func upgrade_gun(key: String) -> bool:
+	if not weapon_owned(key) or gun_maxed(key):
+		return false
+	var cost := gun_cost(key)
+	var need := gun_core_cost(key)
+	if gold < cost or cores < need:
+		return false
+	gold -= cost
+	cores -= need
+	if gun_promoting(key):
+		guns[key] = [gun_grade(key) + 1, 0]
+	else:
+		guns[key] = [gun_grade(key), gun_level(key) + 1]
+	_check_retry()
+	changed.emit()
+	return true
+
+
+## Damage per second this gun would give, for picking the best one.
+func weapon_rating(key: String) -> float:
+	return Balance.weapon_dps_mult(key) * gun_power(key)
+
+
+## Damage taken is cut by the vest, ambush hits also by the helmet.
+func damage_taken_mult(ambush: bool) -> float:
+	var m := 1.0 - minf(Balance.VEST_REDUCTION_PER_LEVEL * int(equip["armor"]), Balance.VEST_REDUCTION_CAP)
+	if ambush:
+		m *= 1.0 - minf(Balance.HELMET_AMBUSH_PER_LEVEL * int(equip["helmet"]), Balance.HELMET_AMBUSH_CAP)
+	return m
+
+
+## All three armor pieces past the same 10-level step.
+func armor_set_tier() -> int:
+	var t := 99
+	for s in Balance.ARMOR_PARTS:
+		t = mini(t, int(equip[s]) / 10)
+	return t
 
 
 func max_hp() -> float:
@@ -74,12 +155,22 @@ func max_hp() -> float:
 	return Balance.base_hp(level) \
 		* (1.0 + Balance.STAT_BONUS_PER_POINT * int(stats["hp"])) \
 		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
+		* (1.0 + Balance.ARMOR_SET_HP_PER_TIER * armor_set_tier()) \
 		* float(Balance.SUITS[suit]["hp"])
 
 
 func crit_chance() -> float:
 	var c := Balance.CRIT_BASE + Balance.CRIT_PER_POINT * int(stats["crit"]) + Balance.SCOPE_CRIT_PER_LEVEL * int(equip["ring"])
+	if weapon == "pistol":
+		c += 0.1 * trait_scale()
 	return minf(c, Balance.CRIT_CAP)
+
+
+## Headshot damage multiplier (the pistol's trait raises it).
+func crit_mult() -> float:
+	if weapon == "pistol":
+		return Balance.CRIT_MULT + 0.5 * trait_scale()
+	return Balance.CRIT_MULT
 
 
 ## Seconds between shots with the extended magazine.
@@ -108,7 +199,7 @@ func equip_suit(key: String) -> void:
 
 
 func average_hit() -> float:
-	return attack_power() * (1.0 + crit_chance() * (Balance.CRIT_MULT - 1.0))
+	return attack_power() * (1.0 + crit_chance() * (crit_mult() - 1.0))
 
 
 ## How far the equipped gun reaches (px on the floor).
@@ -177,13 +268,16 @@ func register_kill() -> void:
 
 
 func boss_cleared() -> void:
+	cores += Balance.boss_cores(stage)
 	stage += 1
 	if stage > max_stage:
 		max_stage = stage
-		# A new gun is the chapter boss's drop; switch to it right away.
+		# A new gun is the chapter boss's drop; switch to it when it is
+		# already the stronger gun (an upgraded old gun may still be better).
 		for key in Balance.WEAPON_ORDER:
 			if int(Balance.WEAPONS[key]["unlock"]) == max_stage:
-				weapon = key
+				if weapon_rating(key) >= weapon_rating(weapon):
+					weapon = key
 				weapon_unlocked.emit(key)
 	kills_in_stage = 0
 	auto_boss = true
@@ -250,13 +344,23 @@ func upgrade_cost(slot: String) -> float:
 	return Balance.equip_cost(int(equip[slot]))
 
 
+## Cores the next level of a part or armor piece needs (every 10 levels).
+func upgrade_core_cost(slot: String) -> int:
+	var lv := int(equip[slot])
+	if lv > 0 and lv % 10 == 0:
+		return Balance.PART_CORES_PER_TIER * (lv / 10)
+	return 0
+
+
 func upgrade_equip(slot: String) -> bool:
 	if not equip.has(slot):
 		return false
 	var cost := upgrade_cost(slot)
-	if gold < cost:
+	var need := upgrade_core_cost(slot)
+	if gold < cost or cores < need:
 		return false
 	gold -= cost
+	cores -= need
 	equip[slot] = int(equip[slot]) + 1
 	_check_retry()
 	changed.emit()
@@ -309,6 +413,8 @@ func to_dict() -> Dictionary:
 		"stats": stats,
 		"equip": equip,
 		"defenses": defenses,
+		"guns": guns,
+		"cores": cores,
 		"weapon": weapon,
 		"suit": suit,
 		"stage": stage,
@@ -335,6 +441,12 @@ func from_dict(d: Dictionary) -> void:
 	for k in defenses.keys():
 		defenses[k] = int(saved_def.get(k, defenses[k]))
 	defenses["wall"] = maxi(1, int(defenses["wall"]))
+	var saved_guns: Dictionary = d.get("guns", {})
+	for k in guns.keys():
+		var g: Variant = saved_guns.get(k, [0, 0])
+		if g is Array and g.size() == 2:
+			guns[k] = [clampi(int(g[0]), 0, Balance.GUN_MAX_GRADE), clampi(int(g[1]), 0, Balance.GUN_LEVELS_PER_GRADE)]
+	cores = maxi(0, int(d.get("cores", 0)))
 	stage = maxi(1, int(d.get("stage", 1)))
 	max_stage = maxi(stage, int(d.get("max_stage", stage)))
 	suit = str(d.get("suit", "assault"))

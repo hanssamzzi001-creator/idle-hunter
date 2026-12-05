@@ -16,6 +16,7 @@ func _initialize() -> void:
 	_test_retreat()
 	_test_weapons()
 	_test_ambush()
+	_test_gun_grades()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -194,3 +195,31 @@ func _test_weapons() -> void:
 	check(Balance.armor_tier(0) == 0 and Balance.armor_tier(1) == 1 and Balance.armor_tier(25) == 3, "armor tiers")
 	st.free()
 	b.free()
+
+
+func _test_gun_grades() -> void:
+	var st := _new_state()
+	st.gold = 1e12
+	var base: float = st.attack_power()
+	check(st.upgrade_gun("pistol"), "gun level up")
+	check(st.attack_power() > base, "gun level raises firepower")
+	check(not st.upgrade_gun("rifle"), "locked gun cannot be upgraded")
+	for i in 9:
+		st.upgrade_gun("pistol")
+	check(st.gun_level("pistol") == 10 and st.gun_promoting("pistol"), "grade full at level 10")
+	check(not st.upgrade_gun("pistol"), "promotion needs cores")
+	st.cores = Balance.GUN_PROMO_CORES[0]
+	check(st.upgrade_gun("pistol"), "promoted with cores")
+	check(st.gun_grade("pistol") == 1 and st.gun_level("pistol") == 0 and st.cores == 0, "grade 1, cores spent")
+	st.equip["weapon"] = 10
+	check(st.upgrade_core_cost("weapon") == Balance.PART_CORES_PER_TIER, "part level 10 needs cores")
+	check(not st.upgrade_equip("weapon"), "part step blocked without cores")
+	var cores_before: int = st.cores
+	st.stage = 25
+	st.boss_cleared()
+	check(st.cores == cores_before + Balance.boss_cores(25), "boss drops cores")
+	var b := _new_state()
+	b.from_dict(st.to_dict())
+	check(b.gun_grade("pistol") == 1 and b.cores == st.cores, "guns and cores saved")
+	st.equip["armor"] = 1000
+	check(st.damage_taken_mult(false) >= 1.0 - Balance.VEST_REDUCTION_CAP - 0.0001, "vest capped")

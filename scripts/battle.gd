@@ -137,7 +137,7 @@ func _ready() -> void:
 	wall.refill()
 	GameState.changed.connect(_sync_defenses)
 	GameState.weapon_unlocked.connect(func(key: String) -> void:
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "새 무기 획득: " + str(Balance.WEAPONS[key]["name"]), Color("ff5a60"), true))
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "새 무기 획득: " + str(Balance.WEAPONS[key]["name"]) + ("" if GameState.weapon == key else " (가방에서 장착)"), Color("ff5a60"), true))
 	_pack_gear()
 	_new_floor()
 	# Debug: "-- tour" walks the survivor through every room (screenshots).
@@ -423,6 +423,7 @@ func _on_zombie_attack(z: Zombie) -> void:
 	if wall.deployed and not wall.broken:
 		# Fighting from behind standing cover.
 		dmg *= 1.0 - Balance.WALL_COVER_REDUCTION
+	dmg *= GameState.damage_taken_mult(z.lunge > 0.0)
 	_hero_hp -= dmg
 	hero.hurt()
 	_shake = maxf(_shake, 5.0)
@@ -877,13 +878,28 @@ func _fire_at(z: Zombie) -> void:
 	for i in pellets:
 		var t: Zombie = targets[0] if i < 3 or targets.size() == 1 else targets[1 + i % (targets.size() - 1)]
 		var crit := randf() < GameState.crit_chance()
-		var dmg := GameState.attack_power() * float(w["dmg"]) * randf_range(0.9, 1.1) * (Balance.CRIT_MULT if crit else 1.0)
+		var dmg := GameState.attack_power() * float(w["dmg"]) * randf_range(0.9, 1.1) * (GameState.crit_mult() if crit else 1.0)
+		dmg *= _trait_mult(t)
 		var to := _aim_point(t)
 		if pellets > 1:
 			to += Vector2(randf_range(-10, 10), randf_range(-8, 8))
 		Bullet.fire(_fx_layer, from, to, _on_bullet_hit.bind(t, dmg, crit, true))
 	_shake = maxf(_shake, 2.0 if pellets == 1 else 5.0)
 	_noise(hero.position, SHOT_NOISE * GameState.shot_noise_mult())
+
+
+## The equipped gun's trait against this zombie.
+func _trait_mult(z: Zombie) -> float:
+	var bonus := 0.5 * GameState.trait_scale()
+	match GameState.weapon:
+		"smg":
+			return 1.0 + bonus if z.kind == "runner" else 1.0
+		"rifle":
+			return 1.0 + bonus if z.kind == "brute" or z.is_boss else 1.0
+		"shotgun":
+			var far := clampf(z.position.distance_to(hero.position) / GameState.weapon_range(), 0.0, 1.0)
+			return 1.0 - 0.6 * far / GameState.trait_scale()
+	return 1.0
 
 
 func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool) -> void:
@@ -929,7 +945,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		_target = null
 	if was_boss:
 		_end_boss(true)
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "층 클리어!", Color("e8e8e8"), true)
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "층 클리어!  코어 +%d" % Balance.boss_cores(stage), Color("e8e8e8"), true)
 		_reset_delay = 1.6
 	else:
 		GameState.register_kill()

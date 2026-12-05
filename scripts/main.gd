@@ -71,7 +71,7 @@ func _ready() -> void:
 	_debug_args()
 
 
-## Screenshot switches: -- rich (a mid-game save, not stored) and
+## Screenshot switches: -- rich / late (mid-game saves, not stored) and
 ## ui=char|bag|defense to open a menu.
 func _debug_args() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -85,6 +85,19 @@ func _debug_args() -> void:
 		GameState.weapon = "rifle"
 		GameState.equip = {"weapon": 14, "gloves": 9, "ring": 8, "silencer": 5, "helmet": 11, "armor": 10, "boots": 7}
 		GameState.defenses = {"wall": 4, "turret": 0, "mine": 0, "wire": 0}
+		GameState.changed.emit()
+	if "late" in args:
+		# Stage 35: runners and brutes on the floor, all defenses built.
+		GameState.level = 30
+		GameState.stage = 35
+		GameState.max_stage = 35
+		GameState.gold = 2.0e5
+		GameState.cores = 12
+		GameState.stats = {"atk": 40, "hp": 30, "crit": 17}
+		GameState.weapon = "rifle"
+		GameState.guns["rifle"] = [1, 4]
+		GameState.equip = {"weapon": 24, "gloves": 22, "ring": 22, "silencer": 20, "helmet": 21, "armor": 21, "boots": 20}
+		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
 		GameState.changed.emit()
 	for a in args:
 		if a.begins_with("ui="):
