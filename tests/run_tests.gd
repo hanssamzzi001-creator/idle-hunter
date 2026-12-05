@@ -1,0 +1,108 @@
+extends SceneTree
+## Headless checks for formulas and progression logic.
+## Run: godot --headless --path . -s res://tests/run_tests.gd
+
+var _failures := 0
+var _checks := 0
+
+
+func _initialize() -> void:
+	_test_format()
+	_test_curves()
+	_test_progress()
+	_test_offline()
+	_test_save_roundtrip()
+	print("%d checks, %d failed" % [_checks, _failures])
+	quit(1 if _failures > 0 else 0)
+
+
+func check(cond: bool, what: String) -> void:
+	_checks += 1
+	if not cond:
+		_failures += 1
+		printerr("FAIL: " + what)
+
+
+func _new_state() -> Node:
+	return load("res://scripts/game_state.gd").new()
+
+
+func _test_format() -> void:
+	check(Balance.format_num(0) == "0", "format 0")
+	check(Balance.format_num(9999) == "9999", "format 9999")
+	check(Balance.format_num(12000) == "1.2만", "format 1.2만: " + Balance.format_num(12000))
+	check(Balance.format_num(350000000) == "3.5억", "format 3.5억: " + Balance.format_num(350000000))
+	check(Balance.format_num(20000) == "2만", "format 2만: " + Balance.format_num(20000))
+	check(Balance.format_num(1.5e12) == "1.5조", "format 1.5조")
+	check(Balance.stage_label(1) == "1-1", "stage 1-1")
+	check(Balance.stage_label(11) == "2-1", "stage 2-1")
+	check(Balance.stage_label(10) == "1-10", "stage 1-10")
+
+
+func _test_curves() -> void:
+	check(is_equal_approx(Balance.exp_to_next(1), 100.0), "exp L1")
+	check(Balance.exp_to_next(50) > Balance.exp_to_next(49), "exp grows")
+	check(is_equal_approx(Balance.monster_hp(1), 20.0), "monster hp s1")
+	check(is_equal_approx(Balance.boss_hp(1), 200.0), "boss hp s1")
+	# A level-matched hero should beat the stage boss inside the time limit
+	# for the early game, with some margin.
+	for s in [1, 5, 10]:
+		var st := _new_state()
+		st.level = s + 1
+		var time_to_kill: float = ceilf(Balance.boss_hp(s) / st.average_hit()) * Balance.ATTACK_INTERVAL
+		var time_to_die: float = st.max_hp() / Balance.boss_damage(s) * Balance.BOSS_ATTACK_INTERVAL
+		check(time_to_kill < Balance.BOSS_TIME_LIMIT, "boss %d killable in time (%.1fs)" % [s, time_to_kill])
+		check(time_to_kill < time_to_die, "boss %d: hero survives (%.1f < %.1f)" % [s, time_to_kill, time_to_die])
+		st.free()
+
+
+func _test_progress() -> void:
+	var st := _new_state()
+	st.add_rewards(150.0, 10.0)
+	check(st.level == 2, "level up once at 100 xp (level=%d)" % st.level)
+	check(is_equal_approx(st.xp, 50.0), "xp carried over")
+	check(st.stat_points == Balance.STAT_POINTS_PER_LEVEL, "stat points granted")
+	var atk_before: float = st.attack_power()
+	check(st.spend_stat("atk"), "spend stat")
+	check(st.attack_power() > atk_before, "atk stat raises attack")
+	check(not st.upgrade_equip("weapon"), "upgrade blocked without gold")
+	st.gold = 1000.0
+	check(st.upgrade_equip("weapon"), "upgrade with gold")
+	check(st.equip["weapon"] == 1, "weapon level 1")
+	check(st.gold < 1000.0, "gold spent")
+	for i in Balance.KILLS_PER_STAGE + 3:
+		st.register_kill()
+	check(st.kills_in_stage == Balance.KILLS_PER_STAGE, "kills capped")
+	check(st.boss_ready(), "boss ready")
+	st.boss_failed()
+	check(not st.auto_boss, "auto boss off after fail")
+	st.request_boss()
+	check(st.auto_boss, "auto boss on after request")
+	st.free()
+
+
+func _test_offline() -> void:
+	var st := _new_state()
+	var day: Dictionary = st.offline_reward(24 * 3600)
+	var cap: Dictionary = st.offline_reward(Balance.OFFLINE_MAX_SEC)
+	check(is_equal_approx(day["xp"], cap["xp"]), "offline capped at max hours")
+	check(day["seconds"] == Balance.OFFLINE_MAX_SEC, "offline seconds capped")
+	var none: Dictionary = st.offline_reward(-50)
+	check(none["xp"] == 0.0, "negative elapsed gives nothing")
+	st.free()
+
+
+func _test_save_roundtrip() -> void:
+	var a := _new_state()
+	a.level = 7
+	a.gold = 1234.5
+	a.stage = 13
+	a.equip["armor"] = 4
+	a.stats["crit"] = 2
+	var b := _new_state()
+	b.from_dict(JSON.parse_string(JSON.stringify(a.to_dict())))
+	check(b.level == 7 and b.stage == 13, "roundtrip level/stage")
+	check(is_equal_approx(b.gold, 1234.5), "roundtrip gold")
+	check(b.equip["armor"] == 4 and b.stats["crit"] == 2, "roundtrip equip/stats")
+	a.free()
+	b.free()

@@ -1,0 +1,14 @@
+Noto Sans KR (NotoSansKR-Medium.ttf)
+Source: Google Fonts, https://fonts.google.com/noto/specimen/Noto+Sans+KR
+License: SIL Open Font License, Version 1.1
+Full license text: https://openfontlicense.org/open-font-license-official-text/
+
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+The font may be bundled, embedded and redistributed with software, including
+commercial games, provided this notice and the license accompany it. The font
+may not be sold by itself.
+
+TODO(before release): replace this summary with the full OFL 1.1 text from the
+URL above and confirm the copyright line against the font's own name table.
