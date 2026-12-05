@@ -12,6 +12,7 @@ const BOSS_ATTACK_INTERVAL := 1.0
 const ATTACK_INTERVAL := 0.8
 const RESPAWN_DELAY := 0.4
 const SPAWN_ANIM_TIME := 0.5
+const WALK_TIME_EST := 0.7
 const CRIT_MULT := 2.0
 const CRIT_BASE := 0.05
 const CRIT_PER_POINT := 0.01

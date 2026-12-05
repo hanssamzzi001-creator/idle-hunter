@@ -75,7 +75,7 @@ func average_hit() -> float:
 
 func kills_per_minute() -> float:
 	var hits := ceilf(Balance.monster_hp(stage) / average_hit())
-	var seconds := hits * Balance.ATTACK_INTERVAL + Balance.RESPAWN_DELAY + Balance.SPAWN_ANIM_TIME
+	var seconds := hits * Balance.ATTACK_INTERVAL + Balance.WALK_TIME_EST
 	return 60.0 / seconds
 
 
