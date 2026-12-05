@@ -30,6 +30,8 @@ const HERO_POS := Vector2(360, 655)
 const TURRET_POS := Vector2(205, 668)
 const MINE_ZONE := Rect2(ROAD_LEFT + 40, 280, ROAD_RIGHT - ROAD_LEFT - 80, 150)
 
+## The 3D view, when use_3d is on.
+var view: BattleView3D
 var hero: Hero
 var wall: Wall
 var wire: BarbedWire
@@ -85,9 +87,11 @@ func _ready() -> void:
 	wall.refill()
 	GameState.changed.connect(_sync_defenses)
 	if use_3d:
-		var view := BattleView3D.new(self)
+		view = BattleView3D.new(self)
 		add_child(view)
 		move_child(view, 0)
+		add_child(view.dark_overlay)
+		move_child(view.dark_overlay, 1)
 
 
 func _sync_defenses() -> void:

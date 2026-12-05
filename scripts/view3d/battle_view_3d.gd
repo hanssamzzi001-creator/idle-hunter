@@ -43,10 +43,64 @@ var _hero_light: OmniLight3D
 var _turret_light: OmniLight3D
 var _building_mats: Array[StandardMaterial3D] = []
 var _chapter := -1
+var _sun: DirectionalLight3D
+## Darkness with a flashlight cone, drawn as a cheap 2D layer over the 3D
+## view instead of real spot lights and shadows. The battle adds it.
+var dark_overlay: ColorRect
+
+const DARK_SHADER := """
+shader_type canvas_item;
+uniform vec2 field_size = vec2(720.0, 720.0);
+uniform vec2 hero = vec2(360.0, 655.0);
+uniform vec2 aim = vec2(0.0, -1.0);
+void fragment() {
+	vec2 d = UV * field_size - hero;
+	float dist = length(d);
+	float facing = dot(d / max(dist, 0.001), aim);
+	float cone = smoothstep(0.82, 0.93, facing) * (1.0 - smoothstep(380.0, 640.0, dist));
+	float halo = 1.0 - smoothstep(50.0, 130.0, dist);
+	float light = clamp(max(cone, halo * 0.85), 0.0, 1.0);
+	COLOR = vec4(0.015, 0.015, 0.03, mix(0.9, 0.0, light));
+}
+"""
 
 
 func _init(b: Battle) -> void:
 	battle = b
+	dark_overlay = ColorRect.new()
+	dark_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dark_overlay.size = Vector2(720, Battle.AREA_BOTTOM)
+	var sh := Shader.new()
+	sh.code = DARK_SHADER
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	mat.set_shader_parameter("field_size", dark_overlay.size)
+	dark_overlay.material = mat
+	dark_overlay.visible = false
+
+
+# --- Quality settings (performance test panel) -------------------------------
+
+func set_shadows(on: bool) -> void:
+	_sun.shadow_enabled = on
+
+
+func set_render_scale(scale_3d: float) -> void:
+	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	viewport.scaling_3d_scale = scale_3d
+
+
+func set_dark(on: bool) -> void:
+	dark_overlay.visible = on
+	_sun.light_energy = 0.5 if on else 1.25
+
+
+func _update_dark() -> void:
+	if not dark_overlay.visible:
+		return
+	var mat := dark_overlay.material as ShaderMaterial
+	mat.set_shader_parameter("hero", battle.hero.position + Vector2(0, -20))
+	mat.set_shader_parameter("aim", Vector2.from_angle(battle.hero.aim_angle))
 
 
 func _ready() -> void:
@@ -101,6 +155,7 @@ func _build_lights_and_camera() -> void:
 	world.add_child(we)
 
 	var sun := DirectionalLight3D.new()
+	_sun = sun
 	sun.light_color = Color("e6ecff")
 	sun.light_energy = 1.25
 	sun.shadow_enabled = true
@@ -519,3 +574,4 @@ func _process(delta: float) -> void:
 	_sync_hero(delta)
 	_sync_zombies(delta)
 	_sync_defenses(delta)
+	_update_dark()

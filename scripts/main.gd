@@ -46,6 +46,10 @@ func _ready() -> void:
 	_build_top_bar()
 	_build_battle_overlay()
 	_build_bottom_panel()
+	if battle.view:
+		var perf := PerfPanel.new(battle.view)
+		perf.position = Vector2(550, Battle.AREA_TOP + 12)
+		add_child(perf)
 
 	GameState.changed.connect(_refresh)
 	GameState.leveled_up.connect(battle.celebrate_level_up)
