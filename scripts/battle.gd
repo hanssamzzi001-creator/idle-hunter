@@ -1,11 +1,14 @@
 class_name Battle
 extends Node2D
-## Top-down street defense. Zombies shamble down the road toward the
-## survivor, who holds position behind a barricade and shoots the
-## closest zombie automatically. Gold-upgraded defenses help: the wall
-## absorbs hits and reduces damage while it stands, barbed wire slows
-## and wears zombies down, an auto turret adds fire, mines blow up groups.
-## If the survivor falls, the run drops back one stage.
+## A dark apartment floor, searched room by room. The survivor sneaks
+## from room to room with a flashlight; zombies shuffle around their own
+## rooms until they hear the survivor (a slow walk is quiet, gunshots are
+## loud) and then charge. When a fight starts the survivor sets up the
+## gear bought with gold: a portable barricade toward the threat, barbed
+## wire in front of it, the auto turret beside them and mines thrown
+## ahead. Clearing every zombie on the floor brings out the floor's boss;
+## beating it opens the next floor. If the survivor falls, the run drops
+## back one stage.
 
 signal boss_started
 signal boss_updated(boss_ratio: float, hero_ratio: float, time_left: float)
@@ -18,31 +21,46 @@ signal mine_exploded(at: Vector2)
 static var use_3d := false
 
 const AREA_TOP := 110.0
-const AREA_BOTTOM := 720.0
-const ROAD_LEFT := 80.0
-const ROAD_RIGHT := 640.0
-const SPAWN_Y := AREA_TOP + 70.0
-const MAX_ON_FIELD := 6
-const SPAWN_GAP := 0.9
-const WALL_POS := Vector2(360, 560)
-const WIRE_POS := Vector2(360, 485)
-const HERO_POS := Vector2(360, 655)
-const TURRET_POS := Vector2(205, 668)
-const MINE_ZONE := Rect2(ROAD_LEFT + 40, 280, ROAD_RIGHT - ROAD_LEFT - 80, 150)
+const AREA_BOTTOM := 1080.0
+## Bottom control bar: the movement stick sits at its left end.
+const PAD_CENTER := Vector2(140, 1180)
+const PAD_GRAB := 115.0
+## A lurking zombie springs when the survivor comes this close.
+const AMBUSH_RANGE := 150.0
+const HERO_POS := FloorMap.START_SPOT
+## Sneaking speed (px/s) and how far that is heard; gunshots carry further.
+const SNEAK_SPEED := 55.0
+const STEP_NOISE := 95.0
+const SHOT_NOISE := 230.0
+## Through a wall, sound carries only this share of the distance.
+const WALL_DAMPING := 0.5
+const SIGHT_RANGE := 320.0
+## Direct control: a full push on the stick runs, which is fast but loud.
+const RUN_SPEED := 130.0
+const RUN_NOISE_MULT := 2.5
+const STICK_RADIUS := 70.0
+const STICK_RUN_FROM := 0.6
+## After letting go, idle mode takes over again after this long.
+const MANUAL_TIMEOUT := 5.0
+const FIGHT_COOLDOWN := 1.2
 
+
+## The 3D view, when use_3d is on.
+var view: BattleView3D
 var hero: Hero
 var wall: Wall
 var wire: BarbedWire
 var turret: Turret
 var in_boss := false
 var boss: Zombie = null
+## Rooms the survivor has walked into on this floor.
+var visited := {}
 
 var _entities: Node2D
 var _ground_fx: Node2D
 var _fx_layer: Node2D
 var _attack_timer := 0.0
-var _spawn_timer := 0.0
-var _mine_timer := 2.0
+var _mine_timer := 0.0
 var _boss_delay := 0.0
 var _boss_time := 0.0
 var _hero_hp := 1.0
@@ -50,44 +68,88 @@ var _hero_hp_max := 1.0
 var _shake := 0.0
 var _target: Zombie = null
 var _spawn_count := 0
+var _route: Array[Vector2] = []
+var _search_i := 0
+var _fighting := false
+var _calm := 0.0
+var _threat_dir := Vector2.UP
+var _reset_delay := 0.0
+var _farming := false
+## Top-left world pixel of the screen; the view follows the survivor.
+var scroll := Vector2.ZERO
+## World-space 2D layers (ground marks, entities, effects) move by -scroll.
+var _world2d: Node2D
+var _tour: Array[Vector2] = []
+## Direct control: on while the player steers (or locked on with the button).
+var manual := false
+var manual_locked := false
+var stick := Vector2.ZERO
+var _stick_origin := Vector2.ZERO
+var _touching := false
+var _manual_idle := 0.0
+var _stick_draw: Node2D
+var _range_ring: Node2D
+var _rng := RandomNumberGenerator.new()
+var _wake_timer := 2.0
+## Idle mode: one more zombie on the floor notices the survivor this often.
+const WAKE_INTERVAL := 2.2
 
 
 func _ready() -> void:
+	_rng.randomize()
+	_world2d = Node2D.new()
+	add_child(_world2d)
 	_ground_fx = Node2D.new()
-	add_child(_ground_fx)
+	_world2d.add_child(_ground_fx)
 	wire = BarbedWire.new()
-	wire.position = WIRE_POS
-	add_child(wire)
+	_world2d.add_child(wire)
+	_range_ring = Node2D.new()
+	_range_ring.draw.connect(_draw_range)
+	_world2d.add_child(_range_ring)
 	_entities = Node2D.new()
 	_entities.y_sort_enabled = true
-	add_child(_entities)
+	_world2d.add_child(_entities)
 
 	wall = Wall.new()
-	wall.position = WALL_POS
 	_entities.add_child(wall)
 	wall.broke.connect(_on_wall_broke)
-	wall.rebuilt.connect(_on_wall_rebuilt)
 	turret = Turret.new()
-	turret.position = TURRET_POS
 	_entities.add_child(turret)
 	hero = Hero.new()
 	hero.scale = Vector2.ONE * 1.25
 	hero.position = HERO_POS
-	hero.in_cover = true
 	_entities.add_child(hero)
 
 	_fx_layer = Node2D.new()
-	add_child(_fx_layer)
+	_world2d.add_child(_fx_layer)
+	_stick_draw = Node2D.new()
+	_stick_draw.draw.connect(_draw_stick)
+	# Drawn over the bottom control bar, and not shaken with the field.
+	_stick_draw.top_level = true
+	_stick_draw.z_index = 10
+	add_child(_stick_draw)
 
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
 	_sync_defenses()
 	wall.refill()
 	GameState.changed.connect(_sync_defenses)
+	GameState.weapon_unlocked.connect(func(key: String) -> void:
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "새 무기 획득: " + str(Balance.WEAPONS[key]["name"]), Color("ff5a60"), true))
+	_pack_gear()
+	_new_floor()
+	# Debug: "-- tour" walks the survivor through every room (screenshots).
+	if "tour" in OS.get_cmdline_user_args():
+		for i in [2, 3, 4, 0, 7, 6, 5, 9, 8]:
+			_tour.append_array(FloorMap.path(_tour.back() if not _tour.is_empty() else HERO_POS, FloorMap.ROOMS[i].get_center()))
+		manual = true
+		manual_locked = true
 	if use_3d:
-		var view := BattleView3D.new(self)
+		view = BattleView3D.new(self)
 		add_child(view)
 		move_child(view, 0)
+		add_child(view.overlay)
+		move_child(view.overlay, 1)
 
 
 func _sync_defenses() -> void:
@@ -103,61 +165,132 @@ func _sync_defenses() -> void:
 
 ## Survivor damage per second, used to scale turret and wire (balance v2).
 func _hero_dps() -> float:
-	return GameState.average_hit() / Balance.ATTACK_INTERVAL
+	return GameState.hero_dps()
 
 
 func _draw() -> void:
 	if use_3d:
 		return
-	var chapter := Balance.chapter(GameState.stage)
-	var tint := Color.from_hsv(fmod(0.05 + (chapter - 1) * 0.13, 1.0), 0.25, 1.0)
-	var h := AREA_BOTTOM - AREA_TOP
-	draw_rect(Rect2(0, AREA_TOP, 720, h), Color("cfc8bb"))
-	draw_rect(Rect2(ROAD_LEFT, AREA_TOP, ROAD_RIGHT - ROAD_LEFT, h), Color("6b6f78"))
-	draw_rect(Rect2(ROAD_LEFT - 6, AREA_TOP, 6, h), Color("e9e4da"))
-	draw_rect(Rect2(ROAD_RIGHT, AREA_TOP, 6, h), Color("e9e4da"))
-	var mid := (ROAD_LEFT + ROAD_RIGHT) / 2.0
-	var y := AREA_TOP + 10.0
-	while y < AREA_BOTTOM:
-		draw_rect(Rect2(mid - 4, y, 8, 34), Color("f2c94c"))
-		y += 64.0
-	var rng := RandomNumberGenerator.new()
-	rng.seed = chapter * 104729
-	for i in 7:
-		var p := Vector2(rng.randf_range(ROAD_LEFT + 20, ROAD_RIGHT - 20), rng.randf_range(AREA_TOP + 20, AREA_BOTTOM - 20))
-		draw_polyline(PackedVector2Array([p, p + Vector2(10, 6), p + Vector2(14, 18), p + Vector2(26, 22)]), Color(0, 0, 0, 0.25), 2.0)
-	var roofs: Array[Color] = [Color("d0675a"), Color("5b86c4"), Color("d9b44a"), Color("6fb27a"), Color("c27ba0")]
-	for side in 2:
-		var x0 := 0.0 if side == 0 else ROAD_RIGHT + 40.0
-		var by := AREA_TOP - rng.randf_range(0, 60)
-		var k := rng.randi() % roofs.size()
-		while by < AREA_BOTTOM:
-			var bh := rng.randf_range(140, 200)
-			var col: Color = roofs[k % roofs.size()] * tint
-			var r := Rect2(x0 + 12, by + 8, ROAD_LEFT - 52, bh - 16)
-			draw_rect(Rect2(r.position + Vector2(6, 6), r.size), Color(0, 0, 0, 0.18))
-			draw_rect(r, col)
-			draw_rect(r.grow(-10), col.darkened(0.12))
-			draw_rect(Rect2(r.get_center() - Vector2(10, 10), Vector2(20, 20)), col.darkened(0.35))
-			by += bh
-			k += 1
-	for i in 3:
-		var px := rng.randf_range(ROAD_LEFT - 34, ROAD_LEFT - 14) if i % 2 == 0 else rng.randf_range(ROAD_RIGHT + 14, ROAD_RIGHT + 34)
-		var p := Vector2(px, rng.randf_range(AREA_TOP + 40, AREA_BOTTOM - 140))
-		draw_rect(Rect2(p - Vector2(12, 12), Vector2(24, 24)), Color("b07a3c"))
-		draw_rect(Rect2(p - Vector2(12, 12), Vector2(24, 24)), Color("7a5220"), false, 2.0)
+	draw_rect(Rect2(0, AREA_TOP, 720, AREA_BOTTOM - AREA_TOP), Color("16161a"))
+	for i in FloorMap.ROOMS.size():
+		var r := FloorMap.ROOMS[i]
+		draw_rect(r.grow(-3.0), Color("3a3a40") if visited.has(i) else Color("222226"))
+
+
+# --- Floor -----------------------------------------------------------------
+
+## A fresh floor: dark rooms, zombies placed in them, survivor at the door.
+func _new_floor() -> void:
+	for z in _zombies():
+		z.retreat()
+	for m in _mines():
+		m.queue_free()
+	visited = {FloorMap.START: true}
+	hero.position = HERO_POS
+	if _world2d:
+		_follow(0.0, true)
+	_search_i = 0
+	_route.clear()
+	_fighting = false
+	_pack_gear()
+	_threat_dir = Vector2.UP
+	_wake_timer = 2.0
+	if "tour" in OS.get_cmdline_user_args():
+		_wake_timer = 9999.0
+	_target = null
+	var count := Balance.KILLS_PER_STAGE - GameState.kills_in_stage
+	# Boss on hold: the floor is searched again for rewards (farming).
+	_farming = count <= 0
+	if _farming:
+		count = Balance.KILLS_PER_STAGE
+	var pool: Array[int] = []
+	for room in FloorMap.ROOM_WEIGHTS.size():
+		for k in FloorMap.ROOM_WEIGHTS[room]:
+			pool.append(room)
+	pool.shuffle()
+	for i in count:
+		var room: int = pool[i % pool.size()]
+		var lurk := _rng.randf() < Balance.LURK_SHARE
+		var z := _spawn_zombie(false, FloorMap.hiding_spot(room, _rng) if lurk else FloorMap.random_spot(room, _rng))
+		z.home_room = room
+		z.lurking = lurk
+	queue_redraw()
+
+
+## A screen point (for announcements) in world pixels.
+func _scr(p: Vector2) -> Vector2:
+	return p + scroll
+
+
+## Keep the survivor a little below the middle of the battle area.
+func _follow(delta: float, snap := false) -> void:
+	var want := hero.position - Vector2(360, 640)
+	want.x = clampf(want.x, -20.0, FloorMap.SIZE.x - 700.0)
+	want.y = clampf(want.y, -AREA_TOP - 20.0, FloorMap.SIZE.y - AREA_BOTTOM + 20.0)
+	scroll = want if snap else scroll.lerp(want, minf(delta * 4.0, 1.0))
+	_world2d.position = -scroll
 
 
 func _process(delta: float) -> void:
 	_update_shake(delta)
+	_follow(delta)
+	_range_ring.queue_redraw()
 	if in_boss:
 		_process_boss(delta)
-	else:
-		_process_field(delta)
+	_process_floor(delta)
+	_process_zombies(delta)
 	_process_wire(delta)
 	_process_turret(delta)
 	_process_mines(delta)
 	_process_hero(delta)
+
+
+func _wake_zombies(delta: float) -> void:
+	if manual or in_boss:
+		return
+	var sleeping: Array[Zombie] = []
+	var awake := 0
+	for z in _zombies():
+		if z.is_alert():
+			awake += 1
+		else:
+			sleeping.append(z)
+	if sleeping.is_empty():
+		return
+	# Sooner when nothing is coming.
+	_wake_timer -= delta * (2.0 if awake == 0 else 1.0)
+	if _wake_timer <= 0.0:
+		_wake_timer = WAKE_INTERVAL * _rng.randf_range(0.8, 1.2)
+		_alert(sleeping[_rng.randi() % sleeping.size()])
+
+
+func _process_floor(delta: float) -> void:
+	_wake_zombies(delta)
+	if _boss_delay > 0.0:
+		_boss_delay -= delta
+		if _boss_delay <= 0.0:
+			_start_boss()
+		return
+	if _farming and GameState.auto_boss and not in_boss:
+		# "보스 도전" pressed while farming: the boss comes now.
+		_farming = false
+		for z in _zombies():
+			if not z.is_alert():
+				z.retreat()
+	if in_boss or not _zombies().is_empty():
+		return
+	if _reset_delay > 0.0:
+		_reset_delay -= delta
+		if _reset_delay <= 0.0:
+			_new_floor()
+		return
+	if GameState.boss_ready() and GameState.auto_boss:
+		_boss_delay = 0.8
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "보스 좀비 등장!", Color("ff6b70"), true)
+	elif not GameState.boss_ready() or not GameState.auto_boss:
+		# Floor searched (or the boss is on hold): search it again.
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "다음 수색", Color("e8e8e8"), true)
+		_reset_delay = 1.5
 
 
 # --- Zombies ---------------------------------------------------------------
@@ -187,32 +320,9 @@ func _zombies() -> Array[Zombie]:
 	return out
 
 
-func _stop_line() -> float:
-	return hero.position.y - 46.0 if wall.broken else wall.front_y()
-
-
-func _process_field(delta: float) -> void:
-	if _boss_delay > 0.0:
-		_boss_delay -= delta
-		if _boss_delay <= 0.0:
-			_start_boss()
-		return
-	if GameState.boss_ready() and GameState.auto_boss:
-		for z in _zombies():
-			z.retreat()
-		_target = null
-		_boss_delay = 0.8
-		DamagePopup.spawn(_fx_layer, Vector2(360, 300), "보스 좀비 등장!", Color("ffb4b4"), true)
-		return
-	_spawn_timer -= delta
-	if _spawn_timer <= 0.0 and _zombies().size() < MAX_ON_FIELD:
-		_spawn_timer = SPAWN_GAP * randf_range(0.7, 1.3)
-		_spawn_zombie(false)
-
-
-func _spawn_zombie(as_boss: bool) -> Zombie:
+func _spawn_zombie(as_boss: bool, at: Vector2) -> Zombie:
 	var stage := GameState.stage
-	var hp := Balance.monster_hp(stage)
+	var hp := Balance.monster_hp(stage) * Balance.ZOMBIE_HP_MULT
 	var kind := ""
 	if as_boss:
 		var bt := Balance.boss_type(stage)
@@ -221,53 +331,125 @@ func _spawn_zombie(as_boss: bool) -> Zombie:
 	var z := Zombie.new()
 	_spawn_count += 1
 	z.setup(hp, as_boss, _spawn_count, kind)
-	var x := (ROAD_LEFT + ROAD_RIGHT) / 2.0 if as_boss else randf_range(ROAD_LEFT + 30, ROAD_RIGHT - 30)
-	z.position = Vector2(x, SPAWN_Y + (90.0 if as_boss else 0.0))
-	z.stop_y = _stop_line()
+	z.position = at
 	if as_boss:
 		z.attack_interval = Balance.BOSS_ATTACK_INTERVAL
+		z.home_room = FloorMap.room_of(at)
 	z.attacked.connect(_on_zombie_attack.bind(z))
 	_entities.add_child(z)
+	if as_boss:
+		z.alert()
 	return z
+
+
+## How far a sound made at `from` reaches a zombie at `to`.
+func _heard(from: Vector2, to: Vector2, loudness: float) -> bool:
+	var reach := loudness
+	if FloorMap.room_of(from) != FloorMap.room_of(to):
+		reach *= WALL_DAMPING
+	return from.distance_to(to) <= reach
+
+
+## Quieter with better boots (전투화).
+func step_noise() -> float:
+	return STEP_NOISE / (1.0 + 0.03 * int(GameState.equip["boots"])) * float(GameState.suit_info()["noise"])
+
+
+func _process_zombies(_delta: float) -> void:
+	var moving := hero.running
+	for z in _zombies():
+		z.target_hint = hero.position
+		if not z.is_alert():
+			if z.lurking and z.position.distance_to(hero.position) < AMBUSH_RANGE \
+					and (FloorMap.room_of(z.position) == FloorMap.room_of(hero.position) or z.position.distance_to(hero.position) < 80.0):
+				_alert(z)
+			elif moving and _heard(hero.position, z.position, _footstep_noise()):
+				_alert(z)
+			else:
+				continue
+		# Charge: through the doors, up to the cover if it is in the way,
+		# otherwise straight at the survivor.
+		var dest := hero.position
+		z.reach = 34.0 * (1.4 if z.is_boss else 1.0)
+		if wall.blocks(z.position):
+			dest = wall.front_point(z.position)
+			z.reach = 8.0
+		var way := FloorMap.path(z.position, dest)
+		z.goal = way[0]
+		if way.size() > 1:
+			z.reach = 0.0
+			if z.position.distance_to(way[0]) < 6.0:
+				z.goal = way[1]
+
+
+func _alert(z: Zombie) -> void:
+	if z.is_alert():
+		return
+	var ambush := z.lurking
+	z.alert()
+	if ambush:
+		DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -60), "크아악!", Color("ff3a40"), true)
+		if z.position.distance_to(hero.position) < 400.0:
+			_shake = maxf(_shake, 6.0)
+	else:
+		DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -50), "!", Color("ff3a40"), true)
 
 
 func _on_zombie_attack(z: Zombie) -> void:
 	if not z.alive:
 		return
-	var dmg := Balance.zombie_damage(GameState.stage)
+	var dmg := Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT
 	if z.is_boss:
 		dmg = Balance.boss_damage(GameState.stage) * float(Balance.boss_type(GameState.stage)["atk"])
-	var to_hero := 0.0
-	if wall.broken:
-		to_hero = dmg
-	else:
+	if wall.deployed and not wall.broken and z.position.distance_to(wall.front_point(z.position)) < 20.0:
 		wall.take_damage(dmg)
-	if to_hero > 0.0:
-		_hero_hp -= to_hero
-		hero.hurt()
-		_shake = maxf(_shake, 5.0)
-		DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -110), Balance.format_num(to_hero), Color("ff6b6b"))
-		if _hero_hp <= 0.0:
-			_on_hero_down()
+		return
+	_hero_hp -= dmg
+	hero.hurt()
+	_shake = maxf(_shake, 5.0)
+	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -60), Balance.format_num(dmg), Color("ff6b6b"))
+	if _hero_hp <= 0.0:
+		_on_hero_down()
 
 
 func _on_wall_broke() -> void:
-	DamagePopup.spawn(_fx_layer, WALL_POS + Vector2(0, -60), "방벽 붕괴!", Color("ffb4b4"), true)
+	DamagePopup.spawn(_fx_layer, wall.position + Vector2(0, -50), "방벽 붕괴!", Color("ffb4b4"), true)
 	_shake = 10.0
-	for z in _zombies():
-		z.set_stop_y(_stop_line())
 
 
-func _on_wall_rebuilt() -> void:
-	for z in _zombies():
-		if z.position.y < wall.front_y():
-			z.set_stop_y(_stop_line())
-		elif z.position.y < WALL_POS.y + 20.0:
-			z.position.y = wall.front_y()
-			z.set_stop_y(_stop_line())
+# --- Gear ------------------------------------------------------------------
+
+## Set the gear up facing the threat.
+func _deploy_gear(dir: Vector2) -> void:
+	_threat_dir = dir
+	var rot := Vector2.UP.angle_to(dir)
+	wall.position = hero.position + dir * 52.0
+	wall.rotation = rot
+	if not wall.deployed:
+		wall.deployed = true
+		wall.visible = true
+		if wall.broken:
+			wall.visible = true
+	if wire.level > 0:
+		wire.deployed = true
+		wire.visible = true
+		wire.position = hero.position + dir * 120.0
+		wire.rotation = rot
+	if turret.level > 0:
+		turret.deployed = true
+		turret.visible = true
+		turret.position = hero.position + dir.rotated(-PI / 2.0) * 46.0 + dir * 8.0
+	_mine_timer = minf(_mine_timer, 0.3)
 
 
-# --- Defenses --------------------------------------------------------------
+func _pack_gear() -> void:
+	wall.deployed = false
+	wall.visible = false
+	wire.deployed = false
+	wire.visible = false
+	turret.deployed = false
+	turret.visible = false
+
 
 func _process_wire(delta: float) -> void:
 	for z in _zombies():
@@ -281,9 +463,9 @@ func _process_wire(delta: float) -> void:
 
 
 func _process_turret(delta: float) -> void:
-	if turret.level <= 0:
+	if turret.level <= 0 or not turret.deployed:
 		return
-	var z := _closest_zombie()
+	var z := _closest_threat(Balance.TURRET_RANGE)
 	if z == null:
 		return
 	var aim := _aim_point(z)
@@ -293,7 +475,7 @@ func _process_turret(delta: float) -> void:
 		turret.timer = 0.0
 		turret.kick()
 		var dmg := _hero_dps() * Balance.turret_ratio(turret.level) * Balance.TURRET_INTERVAL
-		Bullet.fire(_fx_layer, turret.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
+		Bullet.fire(_fx_layer, view.turret_muzzle() if view else turret.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
 
 
 func _mines() -> Array[Mine]:
@@ -310,16 +492,18 @@ func _process_mines(delta: float) -> void:
 		return
 	var mines := _mines()
 	_mine_timer -= delta
-	if _mine_timer <= 0.0 and mines.size() < Balance.MINE_MAX_ACTIVE:
+	# Thrown toward the threat while fighting.
+	if _fighting and _mine_timer <= 0.0 and mines.size() < Balance.MINE_MAX_ACTIVE:
 		_mine_timer = Balance.MINE_COOLDOWN
 		var m := Mine.new()
-		m.position = Vector2(randf_range(MINE_ZONE.position.x, MINE_ZONE.end.x), randf_range(MINE_ZONE.position.y, MINE_ZONE.end.y))
+		var d := _threat_dir.rotated(_rng.randf_range(-0.35, 0.35))
+		m.position = hero.position + d * _rng.randf_range(150.0, 200.0)
 		_ground_fx.add_child(m)
 	for m in mines:
 		if not m.armed:
 			continue
 		for z in _zombies():
-			if z.position.distance_to(m.position) <= Mine.TRIGGER_RADIUS:
+			if z.is_alert() and z.position.distance_to(m.position) <= Mine.TRIGGER_RADIUS:
 				_explode(m, GameState.attack_power() * Balance.mine_mult(lv))
 				break
 
@@ -338,49 +522,302 @@ func _explode(m: Mine, dmg: float) -> void:
 				_on_zombie_dead(z, was_boss)
 	if in_boss:
 		_emit_boss_update()
+	_noise(at, SHOT_NOISE * 1.3)
+
+
+# --- Direct control ----------------------------------------------------------
+
+## Touching the battle field takes over; letting go hands back to idle
+## mode a few seconds later (unless direct control is locked on).
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.position.distance_to(PAD_CENTER) < PAD_GRAB:
+			_touching = true
+			_stick_origin = PAD_CENTER
+			stick = ((mb.position - PAD_CENTER) / STICK_RADIUS).limit_length(1.0)
+			set_manual(true)
+			get_viewport().set_input_as_handled()
+		elif not mb.pressed and _touching:
+			_touching = false
+			stick = Vector2.ZERO
+			_manual_idle = 0.0
+		_stick_draw.queue_redraw()
+	elif event is InputEventMouseMotion and _touching:
+		var v := ((event as InputEventMouseMotion).position - _stick_origin) / STICK_RADIUS
+		stick = v.limit_length(1.0)
+		_stick_draw.queue_redraw()
+
+
+func set_manual(on: bool) -> void:
+	if on == manual:
+		return
+	manual = on
+	_manual_idle = 0.0
+	_route.clear()
+	if on:
+		_pack_gear()
+		_fighting = false
+
+
+func toggle_manual_lock() -> void:
+	manual_locked = not manual_locked
+	set_manual(manual_locked)
+
+
+## The gun's reach, faint on the floor around the survivor.
+func _draw_range() -> void:
+	var r := GameState.weapon_range()
+	var c := hero.position
+	var n := 48
+	for i in n:
+		if i % 2 == 1:
+			continue
+		var a := TAU * i / n
+		_range_ring.draw_arc(c, r, a, a + TAU / n, 4, Color(0.88, 0.13, 0.16, 0.35), 2.0)
+
+
+func _draw_stick() -> void:
+	var o := PAD_CENTER
+	if not _touching:
+		_stick_draw.draw_circle(o, STICK_RADIUS + 18.0, Color(1, 1, 1, 0.04))
+		_stick_draw.draw_arc(o, STICK_RADIUS, 0.0, TAU, 48, Color(1, 1, 1, 0.22), 3.0)
+		_stick_draw.draw_circle(o, 30.0, Color(1, 1, 1, 0.3))
+		return
+	_stick_draw.draw_arc(o, STICK_RADIUS, 0.0, TAU, 48, Color(1, 1, 1, 0.35), 3.0)
+	_stick_draw.draw_arc(o, STICK_RADIUS * STICK_RUN_FROM, 0.0, TAU, 40, Color(1, 1, 1, 0.12), 2.0)
+	var run := stick.length() >= STICK_RUN_FROM
+	_stick_draw.draw_circle(o + stick * STICK_RADIUS, 26.0, Color(0.88, 0.13, 0.16, 0.8) if run else Color(1, 1, 1, 0.55))
+
+
+## Steer by the stick, sliding along walls. Returns true while moving.
+func _move_manual(delta: float) -> bool:
+	var amount := stick.length()
+	if amount < 0.12:
+		hero.running = false
+		return false
+	var run := amount >= STICK_RUN_FROM or not _tour.is_empty()
+	var speed := RUN_SPEED if run else SNEAK_SPEED * clampf(amount / STICK_RUN_FROM, 0.4, 1.0)
+	speed *= float(GameState.suit_info()["speed"])
+	var step := stick.normalized() * speed * delta
+	var p := hero.position
+	if FloorMap.walkable(p + step):
+		p += step
+	elif FloorMap.walkable(p + Vector2(step.x, 0)):
+		p.x += step.x
+	elif FloorMap.walkable(p + Vector2(0, step.y)):
+		p.y += step.y
+	hero.position = p
+	hero.running = true
+	hero.in_cover = false
+	_running = run
+	return true
+
+
+var _running := false
+
+
+## How far the survivor's steps carry right now.
+func _footstep_noise() -> float:
+	return step_noise() * (RUN_NOISE_MULT if manual and _running else 1.0)
 
 
 # --- Survivor --------------------------------------------------------------
 
-func _process_hero(delta: float) -> void:
-	_hero_hp = minf(_hero_hp + _hero_hp_max * Balance.HERO_REGEN_PER_SEC * delta, _hero_hp_max)
-	hero.hp_ratio = _hero_hp / _hero_hp_max
-	if _target == null or not is_instance_valid(_target) or not _target.alive:
-		_target = _closest_zombie()
-	if _target == null:
-		hero.facing = Hero.Facing.UP
-		hero.aim_angle = lerp_angle(hero.aim_angle, -PI / 2.0, minf(delta * 6.0, 1.0))
-		return
-	hero.aim_at(_aim_point(_target))
-	_attack_timer += delta
-	if _attack_timer >= Balance.ATTACK_INTERVAL and not hero.firing:
-		_attack_timer = 0.0
-		_fire_at(_target)
+## A loud sound: every zombie that hears it charges.
+func _noise(at: Vector2, loudness: float) -> void:
+	for z in _zombies():
+		if _heard(at, z.position, loudness):
+			_alert(z)
 
 
-func _closest_zombie() -> Zombie:
-	if in_boss and boss != null and boss.alive:
+## Can the survivor see this zombie? Same room or close by, within range.
+## A zombie hidden in a corner stays unseen until it springs.
+func _can_see(z: Zombie, reach := -1.0) -> bool:
+	var d := z.position.distance_to(hero.position)
+	if reach < 0.0:
+		reach = GameState.weapon_range()
+	if d > reach or z.lurking:
+		return false
+	if z.is_alert():
+		return true
+	return FloorMap.room_of(z.position) == FloorMap.room_of(hero.position) or d < 120.0
+
+
+## Nearest zombie the gun (or the turret, with its own reach) can hit.
+func _closest_threat(reach := -1.0) -> Zombie:
+	if in_boss and boss != null and boss.alive and _can_see(boss, reach):
 		return boss
 	var best: Zombie = null
 	var best_d := INF
 	for z in _zombies():
+		if not _can_see(z, reach):
+			continue
 		var d := z.position.distance_squared_to(hero.position)
+		if z.is_alert():
+			d *= 0.5
 		if d < best_d:
 			best_d = d
 			best = z
 	return best
 
 
+## The closest zombie charging at the survivor, in range or not.
+func _nearest_charger() -> Zombie:
+	var best: Zombie = null
+	var best_d := 520.0
+	for z in _zombies():
+		if z.is_alert() and not z.is_screaming():
+			var d := z.position.distance_to(hero.position)
+			if d < best_d:
+				best_d = d
+				best = z
+	return best
+
+
+func _process_hero(delta: float) -> void:
+	_hero_hp = minf(_hero_hp + _hero_hp_max * Balance.HERO_REGEN_PER_SEC * delta, _hero_hp_max)
+	hero.hp_ratio = _hero_hp / _hero_hp_max
+	visited[FloorMap.room_of(hero.position)] = true
+	if _target == null or not is_instance_valid(_target) or not _target.alive or not _can_see(_target):
+		_target = _closest_threat()
+	var alert_count := 0
+	for z in _zombies():
+		if z.is_alert():
+			alert_count += 1
+	if manual:
+		_process_manual(delta)
+		return
+	if _target != null:
+		_calm = 0.0
+		# Idle: the gear is set up once, toward the first threat, and then
+		# stays where it stands until the survivor moves on.
+		if not _fighting:
+			_fighting = true
+			_deploy_gear((_target.position - hero.position).normalized())
+		hero.running = false
+		hero.in_cover = true
+		hero.aim_at(_aim_point(_target))
+		_attack_timer += delta
+		if _attack_timer >= GameState.fire_interval() and not hero.firing:
+			_attack_timer = 0.0
+			_fire_at(_target)
+		return
+	# Idle mode: hold this spot with the gear set out; the floor's zombies
+	# come out to it a few at a time (see _wake_zombies).
+	hero.running = false
+	hero.in_cover = true
+	_attack_timer = minf(_attack_timer + delta, GameState.fire_interval())
+	var coming := _nearest_charger()
+	if coming != null:
+		# Out of reach still: face it, gear toward it, wait for range.
+		var cdir := (coming.position - hero.position).normalized()
+		hero.aim_at(_aim_point(coming))
+		if not _fighting:
+			_fighting = true
+			_deploy_gear(cdir)
+
+
+func _room_has_zombies(room: int) -> bool:
+	for z in _zombies():
+		if z.home_room == room:
+			return true
+	return false
+
+
+## Direct control: the player walks, the survivor still aims and fires
+## on their own. Gear is set out only while standing still.
+func _process_manual(delta: float) -> void:
+	_running = false
+	if not _tour.is_empty():
+		var d := _tour[0] - hero.position
+		if d.length() < 8.0:
+			_tour.remove_at(0)
+		stick = d.normalized() if d.length() >= 8.0 else Vector2.ZERO
+		_manual_idle = 0.0
+	var moving := _move_manual(delta)
+	if moving:
+		if _fighting:
+			_fighting = false
+			_pack_gear()
+		if _target == null:
+			hero.aim_angle = lerp_angle(hero.aim_angle, stick.angle(), minf(delta * 8.0, 1.0))
+	if not _touching and not manual_locked:
+		_manual_idle += delta
+		if _manual_idle >= MANUAL_TIMEOUT:
+			set_manual(false)
+	if _target == null:
+		_calm += delta
+		if _fighting and _calm >= FIGHT_COOLDOWN:
+			_fighting = false
+			_pack_gear()
+		return
+	_calm = 0.0
+	var dir := (_target.position - hero.position).normalized()
+	if not moving and not _fighting:
+		_fighting = true
+		_deploy_gear(dir)
+	hero.in_cover = not moving
+	hero.aim_at(_aim_point(_target))
+	_attack_timer += delta
+	if _attack_timer >= GameState.fire_interval() and not hero.firing:
+		_attack_timer = 0.0
+		_fire_at(_target)
+
+
+func _any_at_wall() -> bool:
+	for z in _zombies():
+		if z.is_at_cover() and wall.blocks(z.position):
+			return true
+	return false
+
+
+## A room is cleared once the survivor has been in it and none of its
+## zombies are left (its lights come back on).
+func room_cleared(room: int) -> bool:
+	if room == FloorMap.START:
+		return true
+	# While steering, a room shows as cleared only once walked into.
+	if manual and not visited.has(room):
+		return false
+	for z in _zombies():
+		if z.home_room == room:
+			return false
+	return true
+
+
+## True while the survivor is walking (for the 3D walk cycle).
+func hero_moving() -> bool:
+	return hero.running
+
+
 func _aim_point(z: Zombie) -> Vector2:
+	if view:
+		return view.aim_point(z)
 	return z.position + Vector2(0, -32.0 * z.scale.y * (1.8 if z.is_boss else 1.0))
 
 
 func _fire_at(z: Zombie) -> void:
 	hero.shoot()
-	var crit := randf() < GameState.crit_chance()
-	var dmg := GameState.attack_power() * randf_range(0.9, 1.1) * (Balance.CRIT_MULT if crit else 1.0)
-	Bullet.fire(_fx_layer, hero.muzzle_position(), _aim_point(z), _on_bullet_hit.bind(z, dmg, crit, true))
-	_shake = maxf(_shake, 2.0)
+	var w := GameState.weapon_info()
+	var from := view.hero_muzzle() if view else hero.muzzle_position()
+	var pellets := int(w["pellets"])
+	# Shotgun pellets spread over the target and up to two zombies near it.
+	var targets: Array[Zombie] = [z]
+	if pellets > 1:
+		for other in _zombies():
+			if other != z and targets.size() < 3 and other.position.distance_to(z.position) < 130.0:
+				targets.append(other)
+	for i in pellets:
+		var t: Zombie = targets[0] if i < 3 or targets.size() == 1 else targets[1 + i % (targets.size() - 1)]
+		var crit := randf() < GameState.crit_chance()
+		var dmg := GameState.attack_power() * float(w["dmg"]) * randf_range(0.9, 1.1) * (Balance.CRIT_MULT if crit else 1.0)
+		var to := _aim_point(t)
+		if pellets > 1:
+			to += Vector2(randf_range(-10, 10), randf_range(-8, 8))
+		Bullet.fire(_fx_layer, from, to, _on_bullet_hit.bind(t, dmg, crit, true))
+	_shake = maxf(_shake, 2.0 if pellets == 1 else 5.0)
+	_noise(hero.position, SHOT_NOISE * GameState.shot_noise_mult())
 
 
 func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool) -> void:
@@ -392,10 +829,10 @@ func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool) -> void:
 		_shake = 12.0
 		_hit_stop(0.07)
 	else:
-		DamagePopup.spawn(_fx_layer, at, Balance.format_num(dmg), Color.WHITE if from_hero else Color("9fd3ff"))
+		DamagePopup.spawn(_fx_layer, at, Balance.format_num(dmg), Color.WHITE if from_hero else Color("c8c8cc"))
 	_spark(_aim_point(z))
 	var was_boss := z.is_boss
-	var killed := z.take_hit(dmg)
+	var killed := z.take_hit(dmg, hero.position)
 	if in_boss:
 		_emit_boss_update()
 	if killed:
@@ -426,30 +863,26 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		_target = null
 	if was_boss:
 		_end_boss(true)
-		DamagePopup.spawn(_fx_layer, Vector2(360, 300), "스테이지 클리어!", Color("9be7a8"), true)
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "층 클리어!", Color("e8e8e8"), true)
+		_reset_delay = 1.6
 	else:
 		GameState.register_kill()
 
 
 func _on_hero_down() -> void:
 	hero_down.emit()
-	DamagePopup.spawn(_fx_layer, Vector2(360, 330), "후퇴! 이전 스테이지로", Color("ffb4b4"), true)
+	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "후퇴! 이전 스테이지로", Color("ffb4b4"), true)
 	_shake = 14.0
-	for z in _zombies():
-		z.retreat()
-	for m in _mines():
-		m.queue_free()
 	var was_boss := in_boss
 	in_boss = false
 	boss = null
 	_target = null
 	_boss_delay = 0.0
 	GameState.retreat_stage()
-	queue_redraw()
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
 	wall.refill()
-	_spawn_timer = 2.0
+	_new_floor()
 	if was_boss:
 		boss_ended.emit(false)
 
@@ -462,9 +895,9 @@ func _start_boss() -> void:
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
 	wall.refill()
-	boss = _spawn_zombie(true)
+	boss = _spawn_zombie(true, FloorMap.BOSS_SPAWN)
 	_target = boss
-	DamagePopup.spawn(_fx_layer, Vector2(360, 360), "%s형 보스" % boss.boss_kind, Color("ffd0a0"), true)
+	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 360)), "%s형 보스" % boss.boss_kind, Color("ff8a8e"), true)
 	boss_started.emit()
 	_emit_boss_update()
 
@@ -489,15 +922,14 @@ func _end_boss(cleared: bool) -> void:
 	if cleared:
 		GameState.boss_cleared()
 		wall.refill()
-		queue_redraw()
 	else:
 		GameState.boss_failed()
 		if boss != null and boss.alive:
 			boss.retreat()
-		DamagePopup.spawn(_fx_layer, Vector2(360, 300), "보스 도전 실패", Color("ffb4b4"), true)
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "보스 도전 실패", Color("ffb4b4"), true)
+		_reset_delay = 1.6
 	boss = null
 	_target = null
-	_spawn_timer = 1.0
 	boss_ended.emit(cleared)
 
 

@@ -5,17 +5,20 @@ extends Node3D
 ## height in meters, whatever units the source model used.
 
 ## Clips that repeat; everything else plays once and holds the last frame.
-const LOOPING := ["idle", "shoot", "walk", "run", "crawl", "attack", "bite"]
+const LOOPING := ["idle", "shoot", "crouch", "cwalk", "walk", "run", "crawl", "attack", "bite"]
 
 var anim: AnimationPlayer
 var model: Node3D
 var model_scale := 1.0
+## Standing height in meters.
+var height := 1.0
 var current := ""
 var _meshes: Array[MeshInstance3D] = []
 var _overlay: StandardMaterial3D
 
 
 func _init(scene: PackedScene, height_m: float) -> void:
+	height = height_m
 	model = scene.instantiate() as Node3D
 	add_child(model)
 	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -60,6 +63,12 @@ func tint(color: Color) -> void:
 			var m := src.duplicate() as BaseMaterial3D
 			m.albedo_color = src.albedo_color * color
 			mi.set_surface_override_material(s, m)
+
+
+## One material for every surface (zombie silhouettes).
+func override_material(m: Material) -> void:
+	for mi in _meshes:
+		mi.material_override = m
 
 
 ## White flash on hit; amount 0..1.

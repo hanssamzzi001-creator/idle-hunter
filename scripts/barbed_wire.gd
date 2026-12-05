@@ -3,15 +3,21 @@ extends Node2D
 ## A strip of barbed wire across the road in front of the wall.
 ## Zombies inside the strip walk slower and take damage over time.
 
-const HALF_WIDTH := 280.0
+const HALF_WIDTH := 72.0
 const HALF_DEPTH := 18.0
 
 var level := 0
 var _wobble := 0.0
 
 
+var deployed := false
+
+
 func covers(p: Vector2) -> bool:
-	return level > 0 and absf(p.y - position.y) <= HALF_DEPTH and absf(p.x - position.x) <= HALF_WIDTH
+	if level <= 0 or not deployed:
+		return false
+	var local := (p - position).rotated(-rotation)
+	return absf(local.y) <= HALF_DEPTH and absf(local.x) <= HALF_WIDTH
 
 
 func twang() -> void:

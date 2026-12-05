@@ -10,6 +10,8 @@ var aim_angle := -PI / 2.0
 var recoil := 0.0
 var flash := 0.0
 var timer := 0.0
+## Set up beside the survivor while a fight is on.
+var deployed := false
 
 
 func muzzle() -> Vector2:

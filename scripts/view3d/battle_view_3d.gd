@@ -9,8 +9,11 @@ extends SubViewportContainer
 const HERO_SCENE := preload("res://assets/models/hero.glb")
 const ZOMBIE_SCENE := preload("res://assets/models/zombie.glb")
 const DEF := "res://assets/models/defense/"
-const HERO_HEIGHT := 1.85
-const ZOMBIE_HEIGHT := 1.75
+## Characters are drawn at half life size so more of the street shows.
+const HERO_HEIGHT := 1.11  # 60% of a 1.85 m person (이드: 50% read small)
+const ZOMBIE_HEIGHT := 1.06
+## Props shrink by the same amount in height and depth; walls still span the road.
+const PROP_SCALE := 0.5
 ## Root motion of the zombie clips in model units per second, measured
 ## from the source FBX, so feet don't slide when the speed changes.
 const CLIP_SPEED := {"walk": 1.4708 / 4.0333, "run": 2.6696 / 0.8}
@@ -40,13 +43,55 @@ var _turret_root: Node3D
 var _turret_head: Node3D
 var _turret_tier := -1
 var _hero_light: OmniLight3D
+var _gun_tip: Node3D
+var _gun: Node3D
+var _arm_aim: ArmAim
+var _gun_rest := Vector3.ZERO
 var _turret_light: OmniLight3D
-var _building_mats: Array[StandardMaterial3D] = []
-var _chapter := -1
+var _env: Environment
+## The survivor's flashlight: the only real shadowed light in the scene.
+var _flash: SpotLight3D
+## A faint additive beam on the floor that sells the flashlight.
+var _beam: MeshInstance3D
+var _halo: OmniLight3D
+var _dark := true
+## Rooms of the floor being searched; each lights up once it is cleared.
+var _rooms: Array[Dictionary] = []
+var _stage := -1
+var _blood: Array[Dictionary] = []
+## 2D layer above the 3D view (laser sight). The battle adds it.
+var overlay: Control
+var _laser: Line2D
 
-
+const RED := Color("e0202a")
 func _init(b: Battle) -> void:
 	battle = b
+	overlay = Control.new()
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.size = Vector2(720, Battle.AREA_BOTTOM)
+	_laser = Line2D.new()
+	_laser.width = 2.0
+	_laser.default_color = Color(RED, 0.7)
+	_laser.points = PackedVector2Array([Vector2.ZERO, Vector2.ZERO])
+	_laser.visible = false
+	overlay.add_child(_laser)
+
+
+# --- Quality settings (performance test panel) -------------------------------
+
+func set_shadows(on: bool) -> void:
+	_flash.shadow_enabled = on
+
+
+func set_render_scale(scale_3d: float) -> void:
+	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	viewport.scaling_3d_scale = scale_3d
+
+
+## Off = every room lit, for checking the layout.
+func set_dark(on: bool) -> void:
+	_dark = on
+	_env.ambient_light_energy = 0.025 if on else 0.9
 
 
 func _ready() -> void:
@@ -62,23 +107,54 @@ func _ready() -> void:
 	world = Node3D.new()
 	viewport.add_child(world)
 	_build_lights_and_camera()
-	_build_street()
+	_build_floor()
 	_build_defenses()
 	_build_hero()
+	# Debug: "-- closeup" looks at the survivor from close by (projection
+	# still uses the main camera).
+	if "closeup" in OS.get_cmdline_user_args():
+		var close := Camera3D.new()
+		close.fov = 32.0
+		world.add_child(close)
+		var hp := hero3d.position
+		if "turret" in OS.get_cmdline_user_args():
+			hp = ground(battle.turret.position)
+		if "zombies" in OS.get_cmdline_user_args():
+			hp = ground(Vector2(360, 330))
+		if "front" in OS.get_cmdline_user_args():
+			close.look_at_from_position(hp + Vector3(0.8, 2.0, -1.6), hp + Vector3(0, 0.35, -0.3))
+		else:
+			close.look_at_from_position(hp + Vector3(1.6, 2.4, 2.2), hp + Vector3(0, 0.4, -0.8))
+		close.current = true
+		if "front" in OS.get_cmdline_user_args():
+			_close_cam = close
 	battle.hero.shot_fired.connect(_on_hero_shot)
 	battle.hero_down.connect(_on_hero_down)
 	battle.mine_exploded.connect(_on_mine_exploded)
-	GameState.changed.connect(_apply_chapter)
-	_apply_chapter()
 
 
-## The point on the 3D ground under a pixel of the 2D battle field.
+## The point on the 3D ground under a world pixel. The camera is
+## orthographic, so this is a fixed linear map, and scrolling the camera
+## by some world pixels moves everything on screen by exactly that much.
 func ground(p: Vector2) -> Vector3:
-	var origin := camera.project_ray_origin(p)
-	var dir := camera.project_ray_normal(p)
-	if absf(dir.y) < 0.0001:
-		return origin
+	return _g0 + _gx * p.x + _gy * p.y
+
+
+var _g0 := Vector3.ZERO
+var _gx := Vector3.RIGHT
+var _gy := Vector3.BACK
+var _cam_home := Vector3.ZERO
+
+
+func _ground_ray(cam: Camera3D, p: Vector2) -> Vector3:
+	var origin := cam.project_ray_origin(p)
+	var dir := cam.project_ray_normal(p)
 	return origin + dir * (-origin.y / dir.y)
+
+
+## World pixel -> screen pixel, for 2D things drawn over the view.
+func to_screen(p: Vector2) -> Vector2:
+	return p - battle.scroll
 
 
 func _heading(from: Vector3, to: Vector3) -> float:
@@ -89,33 +165,32 @@ func _heading(from: Vector3, to: Vector3) -> float:
 # --- Building the scene ----------------------------------------------------
 
 func _build_lights_and_camera() -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("1b1f27")
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("8a9ab4")
-	env.ambient_light_energy = 0.75
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_COLOR
+	_env.background_color = Color("050506")
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color("b8c0d0")
+	_env.ambient_light_energy = 0.025
+	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var we := WorldEnvironment.new()
-	we.environment = env
+	we.environment = _env
 	world.add_child(we)
 
-	var sun := DirectionalLight3D.new()
-	sun.light_color = Color("e6ecff")
-	sun.light_energy = 1.25
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 45.0
-	world.add_child(sun)
-	sun.look_at_from_position(Vector3(-5, 12, 4), Vector3.ZERO)
-
 	camera = Camera3D.new()
-	camera.fov = 32.0
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 8.6 * Battle.AREA_BOTTOM / 720.0  # same scale whatever the field height
 	camera.near = 1.0
-	camera.far = 120.0
+	camera.far = 60.0
 	world.add_child(camera)
-	camera.look_at_from_position(Vector3(0, 12.74, 7.52), Vector3.ZERO)
+	# Almost straight down, like searching a floor plan.
+	camera.look_at_from_position(Vector3(0, 14.2, 4.3), Vector3.ZERO)
 	camera.current = true
+	_cam_home = camera.position
+	_g0 = _ground_ray(camera, Vector2.ZERO)
+	_gx = _ground_ray(camera, Vector2(100, 0)) - _g0
+	_gx /= 100.0
+	_gy = _ground_ray(camera, Vector2(0, 100)) - _g0
+	_gy /= 100.0
 
 
 func _mat(color: Color, rough := 0.9, metal := 0.0) -> StandardMaterial3D:
@@ -137,98 +212,162 @@ func _box(size3: Vector3, pos: Vector3, mat: Material, parent: Node3D = null) ->
 	return mi
 
 
-func _road_half_width() -> float:
-	var y := Battle.WALL_POS.y
-	return (ground(Vector2(Battle.ROAD_RIGHT, y)).x - ground(Vector2(Battle.ROAD_LEFT, y)).x) / 2.0
+## Meters per battle-field pixel near the middle of the floor.
+func _px_m() -> float:
+	return (ground(Vector2(460, 450)).x - ground(Vector2(360, 450)).x) / 100.0
 
 
-func _build_street() -> void:
-	var cx := ground(Vector2(360, Battle.WALL_POS.y)).x
-	var hw := _road_half_width()
-	_box(Vector3(80, 0.1, 90), Vector3(cx, -0.05, -20), _mat(Color("8d8a83")))
-	_box(Vector3(hw * 2.0, 0.1, 90), Vector3(cx, 0.0, -20), _mat(Color("43464d")))
-	var curb := _mat(Color("b9b4aa"))
-	for side in [-1.0, 1.0]:
-		_box(Vector3(0.25, 0.18, 90), Vector3(cx + side * (hw + 0.12), 0.09, -20), curb)
-	var dash := _mat(Color("e2b93b"), 0.6)
-	var z := -60.0
-	while z < 20.0:
-		_box(Vector3(0.14, 0.02, 1.1), Vector3(cx, 0.06, z), dash)
-		z += 2.2
+## Small grey floor textures, made in code so the build stays light.
+func _floor_texture(kind: String) -> ImageTexture:
+	var n := 64
+	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 7741
-	var crack := _mat(Color("2f3237"))
-	for i in 10:
-		var c := _box(Vector3(rng.randf_range(0.6, 1.4), 0.02, 0.05), Vector3(cx + rng.randf_range(-hw + 0.5, hw - 0.5), 0.055, rng.randf_range(-22, 8)), crack)
-		c.rotation.y = rng.randf_range(0, PI)
-	# Buildings line both sides; their colours follow the chapter.
-	for side in [-1.0, 1.0]:
-		var bz := -46.0
-		var k := 0
-		while bz < 16.0:
-			var depth := rng.randf_range(4.5, 7.0)
-			var h := rng.randf_range(3.5, 8.5)
-			var m := _mat(Color.WHITE)
-			_building_mats.append(m)
-			var x: float = cx + side * (hw + 1.0 + 3.5)
-			var b := _box(Vector3(7.0, h, depth - 0.3), Vector3(x, h / 2.0, bz + depth / 2.0), m)
-			b.set_meta("k", k)
-			_box(Vector3(6.2, 0.3, depth - 1.0), Vector3(x, h + 0.15, bz + depth / 2.0), _mat(Color("2b2b2b")))
-			if rng.randf() < 0.6:
-				_box(Vector3(1.0, 0.6, 0.8), Vector3(x + rng.randf_range(-2, 2), h + 0.6, bz + depth / 2.0), _mat(Color("8a8d90"), 0.6, 0.3))
-			var lit := rng.randf() < 0.35
-			var win := _mat(Color("ffcf7a") if lit else Color("1a2026"), 0.4)
-			if lit:
-				win.emission_enabled = true
-				win.emission = Color("ffb050")
-				win.emission_energy_multiplier = 0.8
-			_box(Vector3(0.05, 0.9, 1.2), Vector3(x - side * 3.52, h * 0.55, bz + depth / 2.0), win)
-			bz += depth
-			k += 1
-	# A few wrecked cars and crates on the sidewalks.
-	var car_cols: Array[Color] = [Color("7a2e2a"), Color("2e4f7a"), Color("6b6b6b")]
-	for i in 3:
-		var side := -1.0 if i % 2 == 0 else 1.0
-		var car := Node3D.new()
-		world.add_child(car)
-		var body := _mat(car_cols[i], 0.5, 0.4)
-		_box(Vector3(1.8, 0.55, 4.0), Vector3(0, 0.45, 0), body, car)
-		_box(Vector3(1.6, 0.5, 2.0), Vector3(0, 0.95, -0.1), _mat(Color("20262c"), 0.2, 0.6), car)
-		car.position = Vector3(cx + side * (hw + 1.4), 0, -14.0 + i * 7.5)
-		car.rotation.y = side * 0.25 + rng.randf_range(-0.1, 0.1)
-	var crate := _mat(Color("8a6332"))
-	for i in 4:
-		var side := -1.0 if i % 2 == 0 else 1.0
-		var c := _box(Vector3(0.7, 0.7, 0.7), Vector3(cx + side * (hw + 1.0), 0.35, rng.randf_range(-18, 6)), crate)
-		c.rotation.y = rng.randf_range(0, 1)
-	# Warm street light behind the survivor.
-	var lamp := OmniLight3D.new()
-	lamp.light_color = Color("ffb050")
-	lamp.light_energy = 2.2
-	lamp.omni_range = 7.0
-	lamp.position = ground(Vector2(150, 690)) + Vector3(0, 2.5, 0)
-	world.add_child(lamp)
+	rng.seed = hash(kind)
+	for y in n:
+		for x in n:
+			var v := 0.5
+			match kind:
+				"wood":
+					var plank := y / 8
+					v = 0.42 + float((plank * 37) % 5) * 0.03 + sin(float(x + plank * 13) * 0.4) * 0.015
+					if y % 8 == 0 or (x + plank * 23) % 64 == 0:
+						v = 0.2
+				"tile":
+					v = 0.62 if ((x / 16) + (y / 16)) % 2 == 0 else 0.55
+					if x % 16 == 0 or y % 16 == 0:
+						v = 0.32
+				"check":
+					v = 0.78 if ((x / 8) + (y / 8)) % 2 == 0 else 0.22
+				_:
+					v = 0.45
+			v += rng.randf_range(-0.03, 0.03)
+			img.set_pixel(x, y, Color(v, v, v))
+	if kind == "concrete":
+		for i in 14:
+			var cx := rng.randi() % n
+			var cy := rng.randi() % n
+			for k in 10:
+				img.set_pixel((cx + k) % n, (cy + k / 3) % n, Color(0.25, 0.25, 0.25))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## A material whose own glow is the room's light. Rooms are lit by
+## emission instead of real lights, which costs almost nothing.
+func _room_mat(tex: Texture2D, color := Color.WHITE) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = 0.95
+	m.emission_enabled = true
+	m.emission = color
+	m.emission_energy_multiplier = 0.0
+	if tex:
+		m.albedo_texture = tex
+		m.emission_texture = tex
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return m
+
+
+## Ground quad under a rectangle of the battle field; UVs follow world
+## meters so tiles keep one size.
+func _floor_quad(r: Rect2, mat: Material, tile := 1.6) -> void:
+	var pts: Array[Vector3] = [ground(r.position), ground(Vector2(r.end.x, r.position.y)), ground(r.end), ground(Vector2(r.position.x, r.end.y))]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in [0, 1, 2, 0, 2, 3]:
+		var p: Vector3 = pts[i]
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(p.x, p.z) / tile)
+		st.add_vertex(p)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	world.add_child(mi)
+
+
+## A wall along the floor between two field points: black block with a
+## grey rim, like a floor plan.
+func _wall(a: Vector2, b: Vector2) -> void:
+	var p := ground(a)
+	var q := ground(b)
+	var len := p.distance_to(q)
+	var node := Node3D.new()
+	world.add_child(node)
+	node.position = (p + q) / 2.0
+	node.rotation.y = _heading(p, q)
+	_box(Vector3(0.2, 0.5, len + 0.2), Vector3(0, 0.25, 0), _wall_rim, node)
+	_box(Vector3(0.12, 0.5, len + 0.12), Vector3(0, 0.255, 0), _wall_top, node)
+
+
+var _wall_rim: StandardMaterial3D
+var _wall_top: StandardMaterial3D
+
+
+func _build_floor() -> void:
+	_wall_rim = StandardMaterial3D.new()
+	_wall_rim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wall_rim.albedo_color = Color("6c6c70")
+	_wall_top = StandardMaterial3D.new()
+	_wall_top.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wall_top.albedo_color = Color("070708")
+	var textures := {}
+	for i in FloorMap.ROOMS.size():
+		var kind: String = FloorMap.FLOORS[i]
+		if not textures.has(kind):
+			textures[kind] = _floor_texture(kind)
+		var m := _room_mat(textures[kind])
+		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6)
+		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
+	for seg in FloorMap.walls():
+		_wall(seg[0], seg[1])
+	# Furniture, grey, part of its room's light.
+	var grey := _floor_texture("concrete")
+	var rug := _floor_texture("check")
+	for f in FloorMap.FURNITURE:
+		var room: Dictionary = _rooms[f[0]]
+		var rr: Rect2 = f[1]
+		var h: float = f[2]
+		var p := ground(rr.position)
+		var q := ground(rr.end)
+		var m := _room_mat(rug if h < 0.05 else grey, Color(0.5, 0.5, 0.54) if h < 0.05 else Color(0.8, 0.8, 0.82))
+		room["mats"].append(m)
+		_box(Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0), m)
 	for n in world.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 
-func _apply_chapter() -> void:
-	var chapter := Balance.chapter(GameState.stage)
-	if chapter == _chapter:
-		return
-	_chapter = chapter
-	var palette: Array[Color] = [Color("8a5a50"), Color("5b6f8c"), Color("8c7a4f"), Color("5f7f63"), Color("7d6080")]
-	var hue_shift := fmod(0.05 + (chapter - 1) * 0.13, 1.0)
-	for i in _building_mats.size():
-		var c := palette[(i + chapter) % palette.size()]
-		c.h = fmod(c.h + hue_shift * 0.3, 1.0)
-		_building_mats[i].albedo_color = c
+## Rooms ahead light up as the stage's kills come in; a new stage is a
+## new, dark floor (the survivor's own room keeps a dim light).
+func _sync_rooms(delta: float) -> void:
+	for i in _rooms.size():
+		var r := _rooms[i]
+		var on: bool = not _dark or battle.room_cleared(i)
+		var want: float = r["lit"] if on else 0.0
+		r["level"] = move_toward(r["level"], want, delta * (0.8 if on else 2.0))
+		var flicker := 1.0
+		if on and r["level"] < want:
+			flicker = 0.4 + 0.6 * float(fmod(_time * 13.0, 1.0) > 0.35)
+		for m in r["mats"]:
+			(m as StandardMaterial3D).emission_energy_multiplier = r["level"] * flicker
 
 
+## Defenses are drawn in greys so red stays the only colour on screen.
 func _load_model(file: String) -> Node3D:
 	var n := (load(DEF + file) as PackedScene).instantiate() as Node3D
-	for mi in n.find_children("*", "MeshInstance3D", true, false):
-		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for node in n.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		for i in mi.mesh.get_surface_count():
+			var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
+			if src == null:
+				continue
+			var m := src.duplicate() as BaseMaterial3D
+			var v := src.albedo_color.get_luminance()
+			var is_led := src.emission_enabled
+			m.albedo_color = RED if is_led else Color(v, v, v).lerp(Color(0.55, 0.55, 0.58), 0.3)
+			if is_led:
+				m.emission = RED
+			mi.set_surface_override_material(i, m)
 	return n
 
 
@@ -252,26 +391,23 @@ func _model_width(n: Node3D) -> float:
 func _build_defenses() -> void:
 	_wall_root = Node3D.new()
 	world.add_child(_wall_root)
-	_wall_root.position = ground(Battle.WALL_POS)
 	_rubble = Node3D.new()
 	_wall_root.add_child(_rubble)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
-	var hw := _road_half_width()
-	var stone := _mat(Color("7d7870"))
+	var hw := Wall.HALF_WIDTH * _px_m()
+	var stone := _mat(Color("5f5a52"))
 	for i in 14:
-		var s := rng.randf_range(0.25, 0.5)
+		var s := rng.randf_range(0.12, 0.25)
 		var r := _box(Vector3(s, s * 0.6, s), Vector3(rng.randf_range(-hw, hw), s * 0.3, rng.randf_range(-0.4, 0.4)), stone, _rubble)
 		r.rotation = Vector3(rng.randf(), rng.randf() * 3.0, rng.randf())
 	_rubble.visible = false
 
 	_wire_root = Node3D.new()
 	world.add_child(_wire_root)
-	_wire_root.position = ground(Battle.WIRE_POS)
 
 	_turret_root = Node3D.new()
 	world.add_child(_turret_root)
-	_turret_root.position = ground(Battle.TURRET_POS)
 	_turret_light = OmniLight3D.new()
 	_turret_light.light_color = Color("ffc070")
 	_turret_light.omni_range = 4.0
@@ -289,7 +425,13 @@ func _sync_defenses(delta: float) -> void:
 			_wall_model.queue_free()
 		_wall_model = _load_model("cover_lv%d.glb" % tier)
 		_wall_root.add_child(_wall_model)
-		_wall_model.scale = Vector3.ONE * (_road_half_width() * 2.0 / _model_width(_wall_model))
+		var ws := Wall.HALF_WIDTH * 2.0 * _px_m() / _model_width(_wall_model)
+		_wall_model.scale = Vector3(ws, ws * PROP_SCALE, ws * PROP_SCALE)
+	# Portable gear: follows the battle's placement, pops up when set out.
+	_place(_wall_root, w, w.deployed, delta)
+	_place(_wire_root, battle.wire, battle.wire.deployed and battle.wire.level > 0, delta)
+	_place(_turret_root, battle.turret, battle.turret.deployed and battle.turret.level > 0, delta)
+	_turret_root.rotation.y = 0.0
 	_wall_model.visible = not w.broken
 	_rubble.visible = w.broken
 	_wall_model.position.x = randf_range(-1.0, 1.0) * w._shake * 0.06
@@ -303,7 +445,8 @@ func _sync_defenses(delta: float) -> void:
 		if wt > 0:
 			var m := _load_model("wire_lv%d.glb" % wt)
 			_wire_root.add_child(m)
-			m.scale = Vector3.ONE * (_road_half_width() * 2.0 / _model_width(m))
+			var s := BarbedWire.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
+			m.scale = Vector3(s, s * PROP_SCALE, s * PROP_SCALE)
 	_wire_root.rotation.z = sin(_time * 30.0) * battle.wire._wobble * 0.03
 
 	var tu := battle.turret
@@ -316,20 +459,24 @@ func _sync_defenses(delta: float) -> void:
 		_turret_head = null
 		if tt > 0:
 			var holder := Node3D.new()
-			holder.scale = Vector3.ONE * 0.011
+			holder.scale = Vector3.ONE * 0.011 * 0.65
 			_turret_root.add_child(holder)
 			holder.add_child(_load_model("turret_base.glb"))
 			_turret_head = Node3D.new()
-			_turret_head.position.y = 58.0
 			holder.add_child(_turret_head)
-			_turret_head.add_child(_load_model("turret_head_lv%d.glb" % tt))
+			var head := _load_model("turret_head_lv%d.glb" % tt)
+			# The exported head carries a stray 90-degree tilt on its root that
+			# points the barrel at the sky; its height (58) is already built in.
+			if head.get_child_count() > 0 and head.get_child(0) is Node3D:
+				(head.get_child(0) as Node3D).rotation = Vector3.ZERO
+			_turret_head.add_child(head)
 	if _turret_head:
 		var target := ground(tu.position + Vector2(0, -14) + Vector2.from_angle(tu.aim_angle) * 80.0)
 		_turret_head.rotation.y = _heading(_turret_root.position, target) + PI
 		_turret_head.get_child(0).position.z = tu.recoil * 12.0
 	_turret_light.light_energy = tu.flash * 3.0
 	if _turret_head:
-		_turret_light.position = Vector3(0, 0.75, 0) + Vector3(0, 0, -1.2).rotated(Vector3.UP, _turret_head.rotation.y)
+		_turret_light.position = Vector3(0, 0.5, 0) + Vector3(0, 0, -0.8).rotated(Vector3.UP, _turret_head.rotation.y)
 
 	# Mines.
 	var lv := int(GameState.defenses["mine"])
@@ -343,7 +490,7 @@ func _sync_defenses(delta: float) -> void:
 			_mines[id] = node
 		var n: Node3D = _mines[id]
 		n.position = ground(m.position)
-		n.scale = Vector3.ONE * 0.012 * m.scale.x
+		n.scale = Vector3.ONE * 0.008 * m.scale.x
 		var led := n.find_child("led", true, false) as Node3D
 		if led:
 			led.visible = m.armed and fmod(_time + float(id % 7) * 0.1, 0.8) < 0.4
@@ -351,6 +498,14 @@ func _sync_defenses(delta: float) -> void:
 		if not seen.has(id):
 			(_mines[id] as Node3D).queue_free()
 			_mines.erase(id)
+
+
+func _place(root: Node3D, n: Node2D, on: bool, delta: float) -> void:
+	root.position = ground(n.position)
+	root.rotation.y = -n.rotation
+	var k := move_toward(root.scale.x, 1.0 if on else 0.0, delta * 6.0)
+	root.scale = Vector3.ONE * maxf(k, 0.001)
+	root.visible = k > 0.01
 
 
 func _flash_at(pos: Vector3, color: Color, energy: float, radius: float, time: float) -> void:
@@ -366,7 +521,8 @@ func _flash_at(pos: Vector3, color: Color, energy: float, radius: float, time: f
 
 
 func _on_mine_exploded(at: Vector2) -> void:
-	_flash_at(ground(at), Color("ff9a40"), 6.0, 6.0, 0.45)
+	_flash_at(ground(at), Color("ff7040"), 6.0, 6.0, 0.45)
+	_splatter(ground(at), false)
 
 
 # --- Survivor ----------------------------------------------------------------
@@ -378,38 +534,312 @@ func _build_hero() -> void:
 	hero3d.rotation.y = PI
 	hero3d.play("idle", 0.0)
 	_attach_gun()
+	# Muzzle flash.
 	_hero_light = OmniLight3D.new()
-	_hero_light.light_color = Color("ffd08a")
-	_hero_light.omni_range = 4.5
+	_hero_light.light_color = Color("ffd8b0")
+	_hero_light.omni_range = 3.0
 	_hero_light.light_energy = 0.0
 	world.add_child(_hero_light)
-	var rim := OmniLight3D.new()
-	rim.light_color = Color("6ad0ff")
-	rim.light_energy = 0.8
-	rim.omni_range = 3.0
-	rim.position = hero3d.position + Vector3(0, 1.2, 0.6)
-	world.add_child(rim)
+	# Soft pool of light around the survivor (no shadow).
+	_halo = OmniLight3D.new()
+	_halo.light_color = Color("f2f0ea")
+	_halo.light_energy = 2.2
+	_halo.omni_range = 2.6
+	_halo.omni_attenuation = 1.4
+	world.add_child(_halo)
+	# Flashlight: the one shadowed light.
+	_flash = SpotLight3D.new()
+	_flash.light_color = Color("fff6e6")
+	_flash.light_energy = 2.4
+	_flash.spot_range = 16.0
+	_flash.spot_angle = 21.0
+	_flash.spot_angle_attenuation = 0.6
+	_flash.spot_attenuation = 0.7
+	_flash.shadow_enabled = true
+	_flash.shadow_bias = 0.04
+	world.add_child(_flash)
+	_beam = MeshInstance3D.new()
+	_beam.mesh = _beam_mesh(7.0, deg_to_rad(21.0))
+	var bm := StandardMaterial3D.new()
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bm.vertex_color_use_as_albedo = true
+	bm.no_depth_test = false
+	_beam.material_override = bm
+	_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(_beam)
+	# Red ring at the survivor's feet.
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.21
+	tm.outer_radius = 0.24
+	tm.rings = 32
+	ring.mesh = tm
+	ring.scale = Vector3(1, 0.15, 1)
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.albedo_color = RED
+	ring.material_override = rm
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = Vector3(0, 0.02, 0)
+	hero3d.add_child(ring)
 
 
-## The shooting clip aims one-handed with the left arm, so the rifle goes
-## in the left hand, pointing along the forearm.
+## Flat fan along +Z, bright at the survivor and fading out.
+func _beam_mesh(length: float, half_angle: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var steps := 10
+	var near := Color(1, 0.97, 0.9, 0.16)
+	var far := Color(1, 0.97, 0.9, 0.0)
+	for i in steps:
+		var a0 := lerpf(-half_angle, half_angle, float(i) / steps)
+		var a1 := lerpf(-half_angle, half_angle, float(i + 1) / steps)
+		st.set_color(near)
+		st.add_vertex(Vector3(0, 0.03, 0.3))
+		st.set_color(far)
+		st.add_vertex(Vector3(sin(a1), 0, cos(a1)) * length + Vector3(0, 0.03, 0))
+		st.set_color(far)
+		st.add_vertex(Vector3(sin(a0), 0, cos(a0)) * length + Vector3(0, 0.03, 0))
+	return st.commit()
+
+
+## The packed clips have no two-handed rifle pose, so the rifle is fixed
+## to the chest, pointing where the body faces, ArmAim brings both hands
+## onto it, and the survivor kneels behind the barricade while firing.
 func _attach_gun() -> void:
-	var hand := hero3d.bone_attachment("mixamorig_LeftHand")
-	if hand == null:
+	var chest := hero3d.bone_attachment("mixamorig_Spine2")
+	if chest == null:
 		return
-	var skel := hand.get_parent() as Skeleton3D
-	var fore := skel.get_bone_global_rest(skel.find_bone("mixamorig_LeftForeArm"))
-	var palm := skel.get_bone_global_rest(skel.find_bone("mixamorig_LeftHand"))
-	var along := (palm.basis.inverse() * (palm.origin - fore.origin)).normalized()
+	var skel := chest.get_parent() as Skeleton3D
+	var rest := skel.get_bone_global_rest(skel.find_bone("mixamorig_Spine2"))
+	var k := (HERO_HEIGHT / 1.85) / hero3d.model_scale  # meters on a 1.85 m person -> model units
 	var gun := Node3D.new()
-	hand.add_child(gun)
-	var up := Vector3.UP if absf(along.dot(Vector3.UP)) < 0.9 else Vector3.RIGHT
-	gun.basis = Basis.looking_at(-along, up).scaled(Vector3.ONE / hero3d.model_scale)
+	chest.add_child(gun)
+	# Barrel (-Z) toward the model's front (+Z), raised to make up for the
+	# kneeling pose leaning forward.
+	var want := Basis.looking_at(Vector3(0, 0.5, 1).normalized(), Vector3.UP)
+	gun.basis = (rest.basis.inverse() * want).scaled(Vector3.ONE * k * 1.3)
+	gun.position = rest.basis.inverse() * (Vector3(0.0, -0.1, 0.16) * k)
+	_gun = gun
+	_build_gun_mesh()
+	# Both arms reach forward to hold it.
+	_arm_aim = ArmAim.new()
+	_arm_aim.grip_offset = Vector3(0, -0.1, 0.42) * k
+	_arm_aim.influence = 0.0
+	skel.add_child(_arm_aim)
+	_build_armor()
+	GameState.changed.connect(_on_gear_changed)
+
+
+var _gun_kind := ""
+var _helmet_tier := -1
+var _vest_tier := -1
+var _armor_nodes: Array[Node3D] = []
+
+
+func _gun_signature() -> String:
+	var sig := GameState.weapon
+	for p in Balance.GUN_PARTS:
+		sig += str(Balance.part_tier(GameState.equip[p]))
+	return sig
+
+
+func _on_gear_changed() -> void:
+	if _gun_signature() != _gun_kind:
+		_build_gun_mesh()
+	if Balance.armor_tier(GameState.equip["helmet"]) != _helmet_tier or Balance.armor_tier(GameState.equip["armor"]) != _vest_tier or GameState.suit != _suit:
+		_build_armor()
+
+
+var _suit := ""
+
+
+## Gun shape follows the equipped weapon (meters on a 1.85 m person;
+## barrel along -Z).
+func _build_gun_mesh() -> void:
+	_gun_kind = _gun_signature()
+	for c in _gun.get_children():
+		c.queue_free()
 	var metal := _mat(Color("23272e"), 0.4, 0.6)
-	_box(Vector3(0.05, 0.08, 0.62), Vector3(0, 0.02, -0.16), metal, gun)
-	_box(Vector3(0.035, 0.035, 0.22), Vector3(0, 0.03, -0.56), metal, gun)
-	_box(Vector3(0.04, 0.12, 0.05), Vector3(0, -0.07, -0.08), metal, gun)
-	_box(Vector3(0.05, 0.09, 0.2), Vector3(0, 0.0, 0.2), _mat(Color("3a3f48"), 0.6), gun)
+	var dark := _mat(Color("3a3f48"), 0.6)
+	var tip := -0.68
+	match GameState.weapon:
+		"pistol":
+			_box(Vector3(0.045, 0.07, 0.2), Vector3(0, 0.0, -0.36), metal, _gun)
+			_box(Vector3(0.04, 0.11, 0.05), Vector3(0, -0.07, -0.3), dark, _gun)
+			tip = -0.47
+		"smg":
+			_box(Vector3(0.06, 0.1, 0.34), Vector3(0, 0.01, -0.2), metal, _gun)
+			_box(Vector3(0.035, 0.035, 0.14), Vector3(0, 0.03, -0.43), metal, _gun)
+			_box(Vector3(0.04, 0.2, 0.05), Vector3(0, -0.12, -0.18), dark, _gun)
+			_box(Vector3(0.03, 0.05, 0.16), Vector3(0, 0.0, 0.05), dark, _gun)
+			tip = -0.51
+		"shotgun":
+			_box(Vector3(0.07, 0.09, 0.42), Vector3(0, 0.02, -0.12), metal, _gun)
+			_box(Vector3(0.06, 0.06, 0.36), Vector3(0, 0.04, -0.5), metal, _gun)
+			_box(Vector3(0.075, 0.06, 0.16), Vector3(0, -0.03, -0.46), dark, _gun)
+			_box(Vector3(0.07, 0.11, 0.24), Vector3(0, -0.01, 0.2), dark, _gun)
+			tip = -0.7
+		_:
+			_box(Vector3(0.06, 0.09, 0.62), Vector3(0, 0.02, -0.16), metal, _gun)
+			_box(Vector3(0.04, 0.04, 0.22), Vector3(0, 0.03, -0.56), metal, _gun)
+			_box(Vector3(0.05, 0.13, 0.06), Vector3(0, -0.08, -0.08), metal, _gun)
+			_box(Vector3(0.06, 0.1, 0.22), Vector3(0, 0.0, 0.22), dark, _gun)
+	# Parts: each shows once fitted and grows with its tier.
+	var red := _mat(RED, 0.5)
+	var bt := Balance.part_tier(GameState.equip["weapon"])
+	if bt > 0:  # heavy barrel shroud with cooling slots
+		_box(Vector3(0.07, 0.07, 0.12 + bt * 0.04), Vector3(0, 0.03, tip + 0.1), dark, _gun)
+		if bt >= 3:
+			_box(Vector3(0.075, 0.012, 0.1), Vector3(0, 0.07, tip + 0.1), red, _gun)
+	var mt := Balance.part_tier(GameState.equip["gloves"])
+	if mt > 0:  # longer magazine, a drum at the top tier
+		if mt >= 3:
+			_box(Vector3(0.12, 0.14, 0.14), Vector3(0, -0.12, tip * 0.45), metal, _gun)
+		else:
+			_box(Vector3(0.045, 0.14 + mt * 0.06, 0.06), Vector3(0, -0.1 - mt * 0.03, tip * 0.45), metal, _gun)
+	var st := Balance.part_tier(GameState.equip["ring"])
+	if st > 0:  # scope on top, red lens at the top tier
+		_box(Vector3(0.05 + st * 0.01, 0.06, 0.16 + st * 0.05), Vector3(0, 0.1, tip * 0.4), metal, _gun)
+		if st >= 3:
+			_box(Vector3(0.05, 0.05, 0.01), Vector3(0, 0.1, tip * 0.4 - 0.12), red, _gun)
+	var ct := Balance.part_tier(GameState.equip["silencer"])
+	if ct > 0:  # suppressor on the muzzle
+		var len := 0.14 + ct * 0.06
+		_box(Vector3(0.06, 0.06, len), Vector3(0, 0.03, tip - len / 2.0), dark, _gun)
+		tip -= len
+	_gun_tip = Node3D.new()
+	_gun_tip.position = Vector3(0, 0.03, tip)
+	_gun.add_child(_gun_tip)
+
+
+## Helmet and plate vest, bigger and heavier with each tier. Greys, with
+## a red stripe on the top tier.
+func _build_armor() -> void:
+	for n in _armor_nodes:
+		n.queue_free()
+	_armor_nodes.clear()
+	_helmet_tier = Balance.armor_tier(GameState.equip["helmet"])
+	_vest_tier = Balance.armor_tier(GameState.equip["armor"])
+	_suit = GameState.suit
+	var k := (HERO_HEIGHT / 1.85) / hero3d.model_scale
+	# The suit sets the outline seen from above: a dark slim scout, the
+	# standard kit, or a bulky heavy suit with oversized plates.
+	hero3d.tint(Color(0.35, 0.37, 0.4) if _suit == "scout" else Color(1.35, 1.33, 1.3) if _suit == "heavy" else Color.WHITE)
+	if _suit == "scout":
+		var hood := _part("mixamorig_Head", Vector3(0, 0.07, -0.03), k)
+		if hood:
+			var hm := MeshInstance3D.new()
+			var hs := SphereMesh.new()
+			hs.radius = 0.17
+			hs.height = 0.3
+			hm.mesh = hs
+			var black := StandardMaterial3D.new()
+			black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			black.albedo_color = Color("0c0d10")
+			hm.material_override = black
+			hood.add_child(hm)
+			_box(Vector3(0.1, 0.02, 0.01), Vector3(0, 0.0, 0.135), _mat(RED, 0.5), hood)
+		var cape := _part("mixamorig_Spine2", Vector3(0, 0.0, -0.14), k)
+		if cape:
+			_box(Vector3(0.42, 0.5, 0.03), Vector3(0, -0.15, 0), _mat(Color("0c0d10"), 1.0), cape)
+		return
+	var big := 1.4 if _suit == "heavy" else 1.0
+	if _suit == "heavy":
+		_helmet_tier = maxi(_helmet_tier, 1)
+		_vest_tier = maxi(_vest_tier, 1)
+		var back := _part("mixamorig_Spine2", Vector3(0, -0.02, -0.17), k)
+		if back:
+			_box(Vector3(0.5, 0.5, 0.1), Vector3.ZERO, _mat(Color("8a8d94"), 0.9), back)
+			_box(Vector3(0.36, 0.03, 0.02), Vector3(0, 0.12, -0.045), _mat(RED, 0.5), back)
+	var shell := _mat(Color("44474d"), 0.95)
+	var plate := _mat(Color("7a7d84") if _suit == "heavy" else Color("2c2e33"), 0.95)
+	var red := _mat(RED, 0.5)
+	if _helmet_tier > 0:
+		var node := _part("mixamorig_Head", Vector3(0, 0.135, -0.015), k)
+		if node:
+			var r := ([0.0, 0.122, 0.128, 0.134][_helmet_tier] as float) * (1.12 if big > 1.0 else 1.0)
+			var dome := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = r
+			sm.height = r * 1.6
+			sm.is_hemisphere = false
+			dome.mesh = sm
+			dome.material_override = shell
+			node.add_child(dome)
+			if _helmet_tier >= 2:
+				_box(Vector3(r * 2.1, 0.025, r * 1.6), Vector3(0, -0.06, 0.0), shell, node)
+			if _helmet_tier >= 3:
+				var band := MeshInstance3D.new()
+				var tm := TorusMesh.new()
+				tm.inner_radius = r * 0.93
+				tm.outer_radius = r * 1.03
+				band.mesh = tm
+				band.material_override = red
+				band.position = Vector3(0, -0.035, 0)
+				band.scale = Vector3(1, 0.6, 1)
+				node.add_child(band)
+	if _vest_tier > 0:
+		# The model already wears a backpack and webbing, so the vest shows
+		# where the top-down camera sees it: plates riding the upper arms.
+		var t := _vest_tier
+		for arm in ["mixamorig_LeftArm", "mixamorig_RightArm"]:
+			var node := _part(arm, Vector3(0, 0.035, 0), k)
+			if node == null:
+				continue
+			var w := ([0.0, 0.1, 0.12, 0.14][t] as float) * big
+			_box(Vector3(w, (0.03 + t * 0.012) * big, (0.1 + t * 0.015) * big), Vector3.ZERO, plate, node)
+			if t >= 3:
+				_box(Vector3(w * 0.9, 0.012, 0.025), Vector3(0, 0.03, 0), red, node)
+
+
+## A node riding a bone, offset in meters in the model's rest frame, with
+## the bone's rest rotation undone so boxes line up with the body.
+func _part(bone: String, offset_m: Vector3, k: float) -> Node3D:
+	var ba := hero3d.bone_attachment(bone)
+	if ba == null:
+		return null
+	var skel := ba.get_parent() as Skeleton3D
+	var rest := skel.get_bone_global_rest(skel.find_bone(bone))
+	var node := Node3D.new()
+	node.basis = rest.basis.inverse().scaled(Vector3.ONE * k)
+	node.position = rest.basis.inverse() * (offset_m * k)
+	ba.add_child(node)
+	_armor_nodes.append(ba)
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	return node
+
+
+## Screen point of the rifle's muzzle, for tracers.
+func hero_muzzle() -> Vector2:
+	if _gun_tip:
+		return camera.unproject_position(_gun_tip.global_position) + battle.scroll
+	return battle.hero.position + Vector2(0, -20)
+
+
+## Screen point of a zombie's chest, where shots aim.
+func aim_point(z: Zombie) -> Vector2:
+	var c: Character3D = _zombies.get(z.get_instance_id())
+	if c:
+		return camera.unproject_position(c.global_position + Vector3(0, c.height * 0.75, 0)) + battle.scroll
+	return z.position + Vector2(0, -20)
+
+
+## Screen point of the turret's barrel end.
+func turret_muzzle() -> Vector2:
+	if _turret_head:
+		return camera.unproject_position(_turret_root.global_position + _turret_light.position) + battle.scroll
+	return battle.turret.position
+
+
+func _sync_laser() -> void:
+	var t: Variant = battle._target
+	_laser.visible = t != null and is_instance_valid(t) and (t as Zombie).alive and _hero_dead <= 0.0
+	if _laser.visible:
+		_laser.points = PackedVector2Array([to_screen(hero_muzzle()), to_screen(aim_point(t))])
 
 
 func _on_hero_shot(_muzzle: Vector2) -> void:
@@ -423,12 +853,21 @@ func _on_hero_down() -> void:
 
 func _sync_hero(delta: float) -> void:
 	var h := battle.hero
-	# Stand a step back so the body clears the barricade.
-	hero3d.position = ground(h.position) + Vector3(0, 0, 0.3)
+	var prev := hero3d.position
+	hero3d.position = ground(h.position)
+	var walk_speed := (hero3d.position - prev).length() / maxf(delta, 0.0001)
 	var target := ground(h.position + Vector2.from_angle(h.aim_angle) * 120.0)
 	hero3d.rotation.y = lerp_angle(hero3d.rotation.y, _heading(hero3d.position, target), minf(delta * 14.0, 1.0))
 	_hero_light.light_energy = move_toward(_hero_light.light_energy, 0.0, delta * 14.0)
-	_hero_light.position = hero3d.position + Vector3(0, 1.4, 0) + Vector3(0, 0, 0.9).rotated(Vector3.UP, hero3d.rotation.y)
+	_hero_light.position = hero3d.position + Vector3(0, 0.8, 0) + Vector3(0, 0, 0.6).rotated(Vector3.UP, hero3d.rotation.y)
+	_halo.position = hero3d.position + Vector3(0, HERO_HEIGHT * 1.8, 0.3)
+	var yaw := hero3d.rotation.y
+	var fwd := Vector3(sin(yaw), 0, cos(yaw))
+	_flash.position = hero3d.position + Vector3(0, HERO_HEIGHT * 0.9, 0) + fwd * 0.5
+	_flash.look_at(hero3d.position + fwd * 6.0, Vector3.UP)
+	_beam.position = hero3d.position + fwd * 0.1
+	_beam.rotation.y = yaw
+	_sync_laser()
 	if h.hp_ratio < _last_hp - 0.001:
 		_hurt_flash = 1.0
 	_last_hp = h.hp_ratio
@@ -437,34 +876,122 @@ func _sync_hero(delta: float) -> void:
 	if _hero_dead > 0.0:
 		_hero_dead -= delta
 		return
-	var any_target := not battle.zombies().is_empty()
-	hero3d.play("shoot" if any_target else "idle", 0.3)
-	# The shooting pose stands side-on; turn the body so the arm points ahead.
-	var yaw := PI / 2.0 if any_target else 0.0
-	hero3d.model.rotation.y = lerp_angle(hero3d.model.rotation.y, yaw, minf(delta * 8.0, 1.0))
+	var any_target := battle._target != null and is_instance_valid(battle._target)
+	if battle.hero_moving():
+		# Crouched sneak; the clip covers about 0.32 m/s on this body.
+		hero3d.play("cwalk", 0.25, clampf(walk_speed / 0.32, 0.5, 2.5))
+	else:
+		hero3d.play("crouch" if any_target else "idle", 0.3)
+	if _arm_aim:
+		_arm_aim.influence = move_toward(_arm_aim.influence, 1.0 if any_target or battle.hero_moving() else 0.0, delta * 4.0)
+	# Recoil: the rifle kicks back along its own axis on each shot.
+	if _gun:
+		if _gun_rest == Vector3.ZERO:
+			_gun_rest = _gun.position
+		var back := _gun.basis.z.normalized() * battle.hero.recoil * 0.06 / hero3d.model_scale
+		_gun.position = _gun_rest + back
 
 
 # --- Zombies -------------------------------------------------------------------
 
+var _shade_mat: StandardMaterial3D
+var _boss_mat: StandardMaterial3D
+var _eye_mat: StandardMaterial3D
+var _blood_mat: StandardMaterial3D
+
+
+## Zombies are black silhouettes with glowing red eyes.
 func _new_zombie(z: Zombie) -> Character3D:
+	if _shade_mat == null:
+		_shade_mat = StandardMaterial3D.new()
+		_shade_mat.albedo_color = Color("141416")
+		_shade_mat.roughness = 1.0
+		_boss_mat = _shade_mat.duplicate()
+		_boss_mat.albedo_color = Color("1e0c0d")
+		_eye_mat = StandardMaterial3D.new()
+		_eye_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_eye_mat.albedo_color = Color("ff2a30")
 	var height := ZOMBIE_HEIGHT
-	var tint := Color.WHITE.darkened(randf_range(0.0, 0.2))
 	if z.is_boss and z.boss_kind == Balance.BOSS_TANK["name"]:
 		height *= 1.45
-		tint = Color(0.75, 0.95, 0.6)
 	elif z.is_boss:
 		height *= 1.3
-		tint = Color(1.0, 0.55, 0.5)
 	var c := Character3D.new(ZOMBIE_SCENE, height)
 	world.add_child(c)
 	c.position = ground(z.position)
 	c.rotation.y = 0.0
-	if tint != Color.WHITE:
-		c.tint(tint)
+	c.override_material(_boss_mat if z.is_boss else _shade_mat)
+	_add_eyes(c, z.is_boss)
 	c.play("run" if _is_charger(z) else "walk", 0.0)
 	if c.anim:
 		c.anim.seek(randf() * c.anim.current_animation_length, true)
 	return c
+
+
+func _add_eyes(c: Character3D, big: bool) -> void:
+	var head := c.bone_attachment("mixamorig_Head")
+	if head == null:
+		return
+	var skel := head.get_parent() as Skeleton3D
+	var rest := skel.get_bone_global_rest(skel.find_bone("mixamorig_Head"))
+	var k := (c.height / 1.8) / c.model_scale
+	var r := (0.03 if big else 0.024) * k
+	var eyes: Array = []
+	c.set_meta("eyes", eyes)
+	for side in [-1.0, 1.0]:
+		var e := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = r
+		sm.height = r * 2.0
+		sm.radial_segments = 8
+		sm.rings = 4
+		e.mesh = sm
+		e.material_override = _eye_mat
+		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		e.position = rest.basis.inverse() * (Vector3(side * 0.034, 0.085, 0.095) * k)
+		head.add_child(e)
+		eyes.append(e)
+
+
+func _splatter(at: Vector3, big: bool) -> void:
+	if _blood_mat == null:
+		_blood_mat = StandardMaterial3D.new()
+		_blood_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_blood_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_blood_mat.albedo_color = Color("b0141c")
+	var node := Node3D.new()
+	world.add_child(node)
+	node.position = at
+	var mat := _blood_mat.duplicate() as StandardMaterial3D
+	var count := 7 if big else 5
+	for i in count:
+		var d := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		var r := randf_range(0.04, 0.14) * (1.6 if big else 1.0)
+		cm.top_radius = r
+		cm.bottom_radius = r
+		cm.height = 0.004
+		cm.radial_segments = 10
+		cm.rings = 1
+		d.mesh = cm
+		d.material_override = mat
+		d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		d.position = Vector3(randf_range(-0.3, 0.3), 0.012 + i * 0.0005, randf_range(-0.35, 0.15))
+		d.scale = Vector3(randf_range(0.8, 1.4), 1, randf_range(0.7, 1.2))
+		node.add_child(d)
+	_blood.append({"n": node, "m": mat, "t": 0.0})
+	while _blood.size() > 14:
+		(_blood.pop_front()["n"] as Node3D).queue_free()
+
+
+func _sync_blood(delta: float) -> void:
+	for b in _blood.duplicate():
+		b["t"] += delta
+		if b["t"] > 7.0:
+			(b["m"] as StandardMaterial3D).albedo_color.a = clampf(1.0 - (b["t"] - 7.0) / 2.0, 0.0, 1.0)
+		if b["t"] > 9.0:
+			(b["n"] as Node3D).queue_free()
+			_blood.erase(b)
 
 
 func _is_charger(z: Zombie) -> bool:
@@ -477,6 +1004,10 @@ func _sync_zombies(delta: float) -> void:
 		var id := z.get_instance_id()
 		seen[id] = true
 		if not _zombies.has(id):
+			# A dead zombie stays in the field for its fall; its body is
+			# already in _dying, so never build a second one for it.
+			if not z.alive and z.hp <= 0.0:
+				continue
 			_zombies[id] = _new_zombie(z)
 		var c: Character3D = _zombies[id]
 		var pos := ground(z.position)
@@ -484,17 +1015,31 @@ func _sync_zombies(delta: float) -> void:
 		c.position = pos
 		c.set_flash(z.flash)
 		if z.alive:
-			c.rotation.y = lerp_angle(c.rotation.y, _heading(pos, hero3d.position), minf(delta * 6.0, 1.0))
-			if z.is_at_cover():
+			var hd := z.heading()
+			if hd.length() > 1.0:
+				c.rotation.y = lerp_angle(c.rotation.y, _heading(pos, ground(z.position + hd.normalized() * 40.0)), minf(delta * 6.0, 1.0))
+			var mv := z.current_speed()
+			for e in c.get_meta("eyes", []):
+				(e as Node3D).visible = not z.lurking
+			if z.lurking:
+				# Crouched low in its corner, eyes shut, barely moving.
+				c.play("crawl", 0.3, 0.06)
+			elif z.is_screaming():
+				if c.current != "scream":
+					c.replay("scream", 0.08, 1.9)
+			elif z.is_at_cover():
 				c.play("attack", 0.2, 1.5)
+			elif mv <= 0.01:
+				c.play("idle", 0.3, 1.0)
 			else:
-				var clip := "run" if _is_charger(z) else "walk"
+				var clip := "run" if _is_charger(z) or (z.is_alert() and mv > 45.0) else "walk"
 				var ref: float = CLIP_SPEED[clip] * c.model_scale
-				c.play(clip, 0.25, clampf(speed / ref, 0.6, 3.0) if speed > 0.01 else 1.0)
+				c.play(clip, 0.25, clampf(speed / ref, 0.4, 3.0) if speed > 0.01 else 1.0)
 		elif z.hp <= 0.0:
 			_zombies.erase(id)
 			c.set_flash(0.0)
 			c.play("death" if randf() < 0.5 else "death2", 0.12, 1.3)
+			_splatter(c.position, z.is_boss)
 			_dying.append({"c": c, "t": 0.0})
 		else:
 			# Leaving (the boss fight was lost or the survivor fell).
@@ -514,8 +1059,18 @@ func _sync_zombies(delta: float) -> void:
 			_dying.erase(d)
 
 
+var _close_cam: Camera3D
+
+
 func _process(delta: float) -> void:
 	_time += delta
+	camera.position = _cam_home + _gx * battle.scroll.x + _gy * battle.scroll.y
+	if _close_cam and _gun:
+		var c := _gun.global_position
+		var yaw := hero3d.rotation.y
+		_close_cam.look_at_from_position(c + Vector3(sin(yaw + 0.6), 0.9, cos(yaw + 0.6)) * 1.3, c)
 	_sync_hero(delta)
 	_sync_zombies(delta)
 	_sync_defenses(delta)
+	_sync_rooms(delta)
+	_sync_blood(delta)

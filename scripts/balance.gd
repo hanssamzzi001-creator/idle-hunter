@@ -4,6 +4,13 @@ extends RefCounted
 ## never needs to touch game logic. Values match the design doc draft.
 
 const KILLS_PER_STAGE := 10
+## Floor zombies hit harder and take more to bring down than the base
+## curve (bosses keep their own numbers).
+const ZOMBIE_HP_MULT := 1.6
+const ZOMBIE_DMG_MULT := 1.5
+## Share of a floor's zombies that hide in corners and ambush.
+const LURK_SHARE := 0.7
+const TURRET_RANGE := 320.0
 const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
 const BOSS_TIME_LIMIT := 30.0
@@ -26,17 +33,71 @@ const OFFLINE_MAX_SEC := 12 * 3600
 const OFFLINE_MIN_SEC := 60
 const OFFLINE_EFFICIENCY := 0.6
 
-const EQUIP_SLOTS: Array[String] = ["weapon", "gloves", "ring", "helmet", "armor", "boots"]
+const EQUIP_SLOTS: Array[String] = ["weapon", "gloves", "ring", "silencer", "helmet", "armor", "boots"]
+## Gun parts (shared by every gun) and body armor; each shows on the survivor.
+const GUN_PARTS: Array[String] = ["weapon", "gloves", "ring", "silencer"]
+const ARMOR_PARTS: Array[String] = ["helmet", "armor", "boots"]
 const ATTACK_SLOTS: Array[String] = ["weapon", "gloves", "ring"]
 const DEFENSE_SLOTS: Array[String] = ["helmet", "armor", "boots"]
 const EQUIP_NAMES := {
-	"weapon": "총",
-	"gloves": "탄창",
+	"weapon": "강화 총열",
+	"gloves": "확장 탄창",
 	"ring": "조준경",
+	"silencer": "소음기",
 	"helmet": "헬멧",
 	"armor": "방탄조끼",
 	"boots": "전투화",
 }
+
+
+## Weapons: damage per pellet and seconds between shots, relative to the
+## pistol. Each one unlocks when the survivor first reaches its stage
+## (beating a chapter boss). Later guns are a little stronger overall.
+const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun"]
+const WEAPONS := {
+	"pistol": {"name": "권총", "dmg": 1.0, "interval": 0.8, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게"},
+	"smg": {"name": "기관단총", "dmg": 0.42, "interval": 0.32, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리"},
+	"rifle": {"name": "돌격소총", "dmg": 0.95, "interval": 0.62, "pellets": 1, "unlock": 16, "range": 380, "desc": "강한 연사, 긴 사거리"},
+	"shotgun": {"name": "산탄총", "dmg": 0.36, "interval": 1.1, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께"},
+}
+## Suits change how the survivor plays (and looks): a light scout suit
+## is quiet, heavy armor is tough but loud and slow.
+const SUIT_ORDER: Array[String] = ["assault", "scout", "heavy"]
+const SUITS := {
+	"assault": {"name": "전투복", "hp": 1.0, "noise": 1.0, "speed": 1.0, "unlock": 1, "desc": "균형형"},
+	"scout": {"name": "정찰복", "hp": 0.9, "noise": 0.65, "speed": 1.12, "unlock": 4, "desc": "발소리 35%↓ 이동 12%↑ 체력 10%↓"},
+	"heavy": {"name": "중장갑복", "hp": 1.3, "noise": 1.35, "speed": 0.85, "unlock": 11, "desc": "체력 30%↑ 발소리 35%↑ 이동 15%↓"},
+}
+## Part side effects per level, on top of the +15% stat each level gives.
+const MAG_RATE_PER_LEVEL := 0.01
+const MAG_RATE_CAP := 0.25
+const SCOPE_CRIT_PER_LEVEL := 0.005
+const SILENCER_PER_LEVEL := 0.03
+const SILENCER_CAP := 0.6
+
+
+## Gun part look: 0 none, then 1..3 by level (same steps as armor).
+static func part_tier(level: int) -> int:
+	return armor_tier(level)
+
+
+## Helmet and vest look: tier by slot level (0 = not worn).
+const ARMOR_TIER_LEVELS: Array[int] = [1, 10, 25]
+const ARMOR_TIER_NAMES: Array[String] = ["", "경량", "방탄", "중장갑"]
+
+
+## Damage per second relative to the pistol, all pellets on one target.
+static func weapon_dps_mult(key: String) -> float:
+	var w: Dictionary = WEAPONS[key]
+	return float(w["dmg"]) * int(w["pellets"]) * ATTACK_INTERVAL / float(w["interval"])
+
+
+static func armor_tier(level: int) -> int:
+	var t := 0
+	for need in ARMOR_TIER_LEVELS:
+		if level >= need:
+			t += 1
+	return t
 
 
 static func exp_to_next(level: int) -> float:
