@@ -173,7 +173,7 @@ func _draw() -> void:
 func _draw_hp_bar() -> void:
 	var bar := Rect2(Vector2(-22, 8), Vector2(44, 6))
 	draw_rect(bar, Color(0, 0, 0, 0.5))
-	var hp_color := Color("3fb950") if hp_ratio > 0.35 else Color("e5534b")
+	var hp_color := Color("e0202a") if Battle.use_3d else (Color("3fb950") if hp_ratio > 0.35 else Color("e5534b"))
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(hp_ratio, 0.0, 1.0), bar.size.y)), hp_color)
 
 

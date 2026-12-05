@@ -11,7 +11,7 @@ var _shadows := true
 var _scales: Array[float] = [1.0, 0.75, 0.5]
 var _scale_i := 0
 var _fps_cap := 60
-var _dark := false
+var _dark := true
 var _shadow_btn: Button
 var _scale_btn: Button
 var _fps_btn: Button
@@ -46,9 +46,9 @@ func _ready() -> void:
 	_dark_btn = _add("", _toggle_dark)
 	Engine.max_fps = _fps_cap
 	_update_labels()
-	# Command-line switches for screenshots: -- dark open noshadow
+	# Command-line switches for screenshots: -- bright open noshadow
 	var args := OS.get_cmdline_user_args()
-	if "dark" in args:
+	if "bright" in args:
 		_toggle_dark()
 	if "noshadow" in args:
 		_toggle_shadows()

@@ -34,6 +34,6 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	draw_line(-_dir * _trail, Vector2.ZERO, Color(1.0, 0.9, 0.5, 0.35), 5.0)
-	draw_line(-_dir * minf(_trail, 18.0), Vector2.ZERO, Color(1.0, 0.95, 0.7), 3.0)
-	draw_circle(Vector2.ZERO, 3.0, Color.WHITE)
+	draw_line(-_dir * _trail, Vector2.ZERO, Color(0.88, 0.12, 0.16, 0.4), 4.0)
+	draw_line(-_dir * minf(_trail, 18.0), Vector2.ZERO, Color(1.0, 0.45, 0.45), 2.5)
+	draw_circle(Vector2.ZERO, 2.5, Color(1.0, 0.85, 0.85))

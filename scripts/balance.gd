@@ -30,13 +30,42 @@ const EQUIP_SLOTS: Array[String] = ["weapon", "gloves", "ring", "helmet", "armor
 const ATTACK_SLOTS: Array[String] = ["weapon", "gloves", "ring"]
 const DEFENSE_SLOTS: Array[String] = ["helmet", "armor", "boots"]
 const EQUIP_NAMES := {
-	"weapon": "총",
+	"weapon": "총기 개조",
 	"gloves": "탄창",
 	"ring": "조준경",
 	"helmet": "헬멧",
 	"armor": "방탄조끼",
 	"boots": "전투화",
 }
+
+
+## Weapons: damage per pellet and seconds between shots, relative to the
+## pistol. Each one unlocks when the survivor first reaches its stage
+## (beating a chapter boss). Later guns are a little stronger overall.
+const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun"]
+const WEAPONS := {
+	"pistol": {"name": "권총", "dmg": 1.0, "interval": 0.8, "pellets": 1, "unlock": 1, "desc": "한 발씩 정확하게"},
+	"smg": {"name": "기관단총", "dmg": 0.42, "interval": 0.32, "pellets": 1, "unlock": 6, "desc": "빠른 연사"},
+	"rifle": {"name": "돌격소총", "dmg": 0.95, "interval": 0.62, "pellets": 1, "unlock": 16, "desc": "강한 연사"},
+	"shotgun": {"name": "산탄총", "dmg": 0.36, "interval": 1.1, "pellets": 5, "unlock": 31, "desc": "가까운 좀비 여럿을 함께"},
+}
+## Helmet and vest look: tier by slot level (0 = not worn).
+const ARMOR_TIER_LEVELS: Array[int] = [1, 10, 25]
+const ARMOR_TIER_NAMES: Array[String] = ["", "경량", "방탄", "중장갑"]
+
+
+## Damage per second relative to the pistol, all pellets on one target.
+static func weapon_dps_mult(key: String) -> float:
+	var w: Dictionary = WEAPONS[key]
+	return float(w["dmg"]) * int(w["pellets"]) * ATTACK_INTERVAL / float(w["interval"])
+
+
+static func armor_tier(level: int) -> int:
+	var t := 0
+	for need in ARMOR_TIER_LEVELS:
+		if level >= need:
+			t += 1
+	return t
 
 
 static func exp_to_next(level: int) -> float:

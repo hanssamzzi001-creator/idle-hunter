@@ -5,10 +5,10 @@ extends Control
 
 const PANEL_HEIGHT := 560.0
 const ROW_HEIGHT := 92.0
-const BG := Color("1b2238")
-const PANEL_BG := Color("252e4a")
-const ROW_BG := Color("2f3a5c")
-const ACCENT := Color("4f8cff")
+const BG := Color("0b0b0d")
+const PANEL_BG := Color("141417")
+const ROW_BG := Color("1f1f24")
+const ACCENT := Color("e0202a")
 const GOLD := Color("f2c94c")
 
 var battle: Battle
@@ -27,6 +27,7 @@ var _boss_button: Button
 var _stat_points_label: Label
 var _stat_rows := {}
 var _equip_rows := {}
+var _weapon_rows := {}
 var _defense_rows := {}
 
 
@@ -77,7 +78,7 @@ func _make_theme() -> Theme:
 	t.set_stylebox("normal", "Button", _box(ACCENT))
 	t.set_stylebox("hover", "Button", _box(ACCENT.lightened(0.1)))
 	t.set_stylebox("pressed", "Button", _box(ACCENT.darkened(0.2)))
-	t.set_stylebox("disabled", "Button", _box(Color("4a5270")))
+	t.set_stylebox("disabled", "Button", _box(Color("2a2a30")))
 	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	t.set_color("font_color", "Button", Color.WHITE)
 	t.set_color("font_disabled_color", "Button", Color(1, 1, 1, 0.45))
@@ -134,7 +135,7 @@ func _build_top_bar() -> void:
 func _build_battle_overlay() -> void:
 	_kill_label = Label.new()
 	_kill_label.position = Vector2(24, Battle.AREA_TOP + 16)
-	_kill_label.add_theme_color_override("font_color", Color(0.1, 0.12, 0.2))
+	_kill_label.add_theme_color_override("font_color", Color(0.85, 0.85, 0.87))
 	add_child(_kill_label)
 
 	_boss_box = VBoxContainer.new()
@@ -144,11 +145,11 @@ func _build_battle_overlay() -> void:
 	add_child(_boss_box)
 	_boss_time_label = Label.new()
 	_boss_time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_boss_time_label.add_theme_color_override("font_color", Color(0.1, 0.12, 0.2))
+	_boss_time_label.add_theme_color_override("font_color", Color(0.85, 0.85, 0.87))
 	_boss_box.add_child(_boss_time_label)
-	_boss_bar = _make_bar(Color("e5534b"))
+	_boss_bar = _make_bar(Color("e0202a"))
 	_boss_box.add_child(_boss_bar)
-	_hero_bar = _make_bar(Color("3fb950"))
+	_hero_bar = _make_bar(Color("d0d0d4"))
 	_hero_bar.custom_minimum_size = Vector2(0, 16)
 	_boss_box.add_child(_hero_bar)
 
@@ -156,9 +157,9 @@ func _build_battle_overlay() -> void:
 	_boss_button.text = "보스 도전"
 	_boss_button.position = Vector2(230, Battle.AREA_TOP + 20)
 	_boss_button.size = Vector2(260, 84)
-	_boss_button.add_theme_stylebox_override("normal", _box(Color("e5534b")))
-	_boss_button.add_theme_stylebox_override("hover", _box(Color("e5534b").lightened(0.1)))
-	_boss_button.add_theme_stylebox_override("pressed", _box(Color("e5534b").darkened(0.2)))
+	_boss_button.add_theme_stylebox_override("normal", _box(Color("e0202a")))
+	_boss_button.add_theme_stylebox_override("hover", _box(Color("e0202a").lightened(0.1)))
+	_boss_button.add_theme_stylebox_override("pressed", _box(Color("e0202a").darkened(0.2)))
 	_boss_button.pressed.connect(GameState.request_boss)
 	add_child(_boss_button)
 
@@ -183,7 +184,7 @@ func _build_bottom_panel() -> void:
 
 	var growth := _make_tab_list(tabs, "성장")
 	_stat_points_label = Label.new()
-	_stat_points_label.add_theme_color_override("font_color", Color("8fd3ff"))
+	_stat_points_label.add_theme_color_override("font_color", Color("e8e8e8"))
 	growth.add_child(_stat_points_label)
 	for key in ["atk", "hp", "crit"]:
 		var row := _make_row(growth, "+1")
@@ -191,6 +192,10 @@ func _build_bottom_panel() -> void:
 		_stat_rows[key] = row
 
 	var gear := _make_tab_list(tabs, "장비")
+	for key in Balance.WEAPON_ORDER:
+		var wrow := _make_row(gear, "장착")
+		wrow["button"].pressed.connect(func() -> void: GameState.equip_weapon(key))
+		_weapon_rows[key] = wrow
 	for slot in Balance.EQUIP_SLOTS:
 		var row := _make_row(gear, "강화")
 		row["button"].pressed.connect(func() -> void: GameState.upgrade_equip(slot))
@@ -270,12 +275,25 @@ func _refresh() -> void:
 		row["detail"].text = stat_info[key][1]
 		row["button"].disabled = gs.stat_points <= 0 or (key == "crit" and gs.crit_chance() >= Balance.CRIT_CAP)
 
+	for key in _weapon_rows:
+		var wrow: Dictionary = _weapon_rows[key]
+		var w: Dictionary = Balance.WEAPONS[key]
+		var owned: bool = gs.weapon_owned(key)
+		var on: bool = gs.weapon == key
+		wrow["title"].text = str(w["name"]) + ("  (장착 중)" if on else "" if owned else "  (잠김)")
+		wrow["detail"].text = "%s · 초당 피해 x%.2f" % [w["desc"], Balance.weapon_dps_mult(key)]
+		wrow["button"].text = "장착 중" if on else "장착" if owned else "%s\n도달 시 획득" % Balance.stage_label(int(w["unlock"]))
+		wrow["button"].disabled = on or not owned
+
 	for slot in _equip_rows:
 		var row: Dictionary = _equip_rows[slot]
 		var lv: int = gs.equip[slot]
 		var kind := "화력" if slot in Balance.ATTACK_SLOTS else "체력"
 		var cost := gs.upgrade_cost(slot)
-		row["title"].text = "%s  +%d" % [Balance.EQUIP_NAMES[slot], lv]
+		var tier_name := ""
+		if slot in ["helmet", "armor"]:
+			tier_name = Balance.ARMOR_TIER_NAMES[Balance.armor_tier(lv)]
+		row["title"].text = "%s%s  +%d" % [(tier_name + " ") if tier_name != "" else "", Balance.EQUIP_NAMES[slot], lv]
 		row["detail"].text = "%s +%d%%" % [kind, roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)]
 		row["button"].text = "강화\n%s G" % Balance.format_num(cost)
 		row["button"].disabled = gs.gold < cost

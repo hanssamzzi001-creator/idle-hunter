@@ -3,7 +3,7 @@ extends Node2D
 ## A strip of barbed wire across the road in front of the wall.
 ## Zombies inside the strip walk slower and take damage over time.
 
-const HALF_WIDTH := 280.0
+const HALF_WIDTH := 210.0
 const HALF_DEPTH := 18.0
 
 var level := 0

@@ -19,8 +19,8 @@ static var use_3d := false
 
 const AREA_TOP := 110.0
 const AREA_BOTTOM := 720.0
-const ROAD_LEFT := 80.0
-const ROAD_RIGHT := 640.0
+const ROAD_LEFT := 150.0
+const ROAD_RIGHT := 570.0
 const SPAWN_Y := AREA_TOP + 70.0
 const MAX_ON_FIELD := 6
 const SPAWN_GAP := 0.9
@@ -28,7 +28,7 @@ const WALL_POS := Vector2(360, 560)
 const WIRE_POS := Vector2(360, 485)
 const HERO_POS := Vector2(360, 655)
 const TURRET_POS := Vector2(205, 668)
-const MINE_ZONE := Rect2(ROAD_LEFT + 40, 280, ROAD_RIGHT - ROAD_LEFT - 80, 150)
+const MINE_ZONE := Rect2(ROAD_LEFT + 30, 290, ROAD_RIGHT - ROAD_LEFT - 60, 140)
 
 ## The 3D view, when use_3d is on.
 var view: BattleView3D
@@ -86,12 +86,14 @@ func _ready() -> void:
 	_sync_defenses()
 	wall.refill()
 	GameState.changed.connect(_sync_defenses)
+	GameState.weapon_unlocked.connect(func(key: String) -> void:
+		DamagePopup.spawn(_fx_layer, Vector2(360, 380), "새 무기 획득: " + str(Balance.WEAPONS[key]["name"]), Color("ff5a60"), true))
 	if use_3d:
 		view = BattleView3D.new(self)
 		add_child(view)
 		move_child(view, 0)
-		add_child(view.dark_overlay)
-		move_child(view.dark_overlay, 1)
+		add_child(view.overlay)
+		move_child(view.overlay, 1)
 
 
 func _sync_defenses() -> void:
@@ -107,7 +109,7 @@ func _sync_defenses() -> void:
 
 ## Survivor damage per second, used to scale turret and wire (balance v2).
 func _hero_dps() -> float:
-	return GameState.average_hit() / Balance.ATTACK_INTERVAL
+	return GameState.hero_dps()
 
 
 func _draw() -> void:
@@ -357,7 +359,7 @@ func _process_hero(delta: float) -> void:
 		return
 	hero.aim_at(_aim_point(_target))
 	_attack_timer += delta
-	if _attack_timer >= Balance.ATTACK_INTERVAL and not hero.firing:
+	if _attack_timer >= float(GameState.weapon_info()["interval"]) and not hero.firing:
 		_attack_timer = 0.0
 		_fire_at(_target)
 
@@ -383,11 +385,24 @@ func _aim_point(z: Zombie) -> Vector2:
 
 func _fire_at(z: Zombie) -> void:
 	hero.shoot()
-	var crit := randf() < GameState.crit_chance()
-	var dmg := GameState.attack_power() * randf_range(0.9, 1.1) * (Balance.CRIT_MULT if crit else 1.0)
+	var w := GameState.weapon_info()
 	var from := view.hero_muzzle() if view else hero.muzzle_position()
-	Bullet.fire(_fx_layer, from, _aim_point(z), _on_bullet_hit.bind(z, dmg, crit, true))
-	_shake = maxf(_shake, 2.0)
+	var pellets := int(w["pellets"])
+	# Shotgun pellets spread over the target and up to two zombies near it.
+	var targets: Array[Zombie] = [z]
+	if pellets > 1:
+		for other in _zombies():
+			if other != z and targets.size() < 3 and other.position.distance_to(z.position) < 130.0:
+				targets.append(other)
+	for i in pellets:
+		var t: Zombie = targets[0] if i < 3 or targets.size() == 1 else targets[1 + i % (targets.size() - 1)]
+		var crit := randf() < GameState.crit_chance()
+		var dmg := GameState.attack_power() * float(w["dmg"]) * randf_range(0.9, 1.1) * (Balance.CRIT_MULT if crit else 1.0)
+		var to := _aim_point(t)
+		if pellets > 1:
+			to += Vector2(randf_range(-10, 10), randf_range(-8, 8))
+		Bullet.fire(_fx_layer, from, to, _on_bullet_hit.bind(t, dmg, crit, true))
+	_shake = maxf(_shake, 2.0 if pellets == 1 else 5.0)
 
 
 func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool) -> void:

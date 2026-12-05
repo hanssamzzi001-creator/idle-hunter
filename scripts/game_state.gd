@@ -4,6 +4,7 @@ extends Node
 
 signal changed
 signal leveled_up(new_level: int)
+signal weapon_unlocked(key: String)
 signal offline_reward_ready(seconds: int, xp_gain: float, gold_gain: float)
 
 const SAVE_PATH := "user://save.json"
@@ -18,6 +19,8 @@ var stats := {"atk": 0, "hp": 0, "crit": 0}
 var equip := {"weapon": 0, "gloves": 0, "ring": 0, "helmet": 0, "armor": 0, "boots": 0}
 ## Defense levels. 0 means not built yet; the wall starts built.
 var defenses := {"wall": 1, "turret": 0, "mine": 0, "wire": 0}
+## Equipped weapon (Balance.WEAPONS key).
+var weapon := "pistol"
 var stage := 1
 var max_stage := 1
 var kills_in_stage := 0
@@ -80,9 +83,30 @@ func average_hit() -> float:
 	return attack_power() * (1.0 + crit_chance() * (Balance.CRIT_MULT - 1.0))
 
 
+func weapon_info() -> Dictionary:
+	return Balance.WEAPONS[weapon]
+
+
+func weapon_owned(key: String) -> bool:
+	return max_stage >= int(Balance.WEAPONS[key]["unlock"])
+
+
+func equip_weapon(key: String) -> void:
+	if weapon_owned(key) and key != weapon:
+		weapon = key
+		changed.emit()
+
+
+## Survivor damage per second (the turret and wire scale with it).
+func hero_dps() -> float:
+	return average_hit() / Balance.ATTACK_INTERVAL * Balance.weapon_dps_mult(weapon)
+
+
 func kills_per_minute() -> float:
-	var hits := ceilf(Balance.monster_hp(stage) / average_hit())
-	var seconds := hits * Balance.ATTACK_INTERVAL + Balance.WALK_TIME_EST
+	var w := weapon_info()
+	var per_shot := average_hit() * float(w["dmg"]) * int(w["pellets"])
+	var hits := ceilf(Balance.monster_hp(stage) / per_shot)
+	var seconds := hits * float(w["interval"]) + Balance.WALK_TIME_EST
 	return 60.0 / seconds
 
 
@@ -121,7 +145,13 @@ func register_kill() -> void:
 
 func boss_cleared() -> void:
 	stage += 1
-	max_stage = maxi(max_stage, stage)
+	if stage > max_stage:
+		max_stage = stage
+		# A new gun is the chapter boss's drop; switch to it right away.
+		for key in Balance.WEAPON_ORDER:
+			if int(Balance.WEAPONS[key]["unlock"]) == max_stage:
+				weapon = key
+				weapon_unlocked.emit(key)
 	kills_in_stage = 0
 	auto_boss = true
 	changed.emit()
@@ -246,6 +276,7 @@ func to_dict() -> Dictionary:
 		"stats": stats,
 		"equip": equip,
 		"defenses": defenses,
+		"weapon": weapon,
 		"stage": stage,
 		"max_stage": max_stage,
 		"kills_in_stage": kills_in_stage,
@@ -272,6 +303,9 @@ func from_dict(d: Dictionary) -> void:
 	defenses["wall"] = maxi(1, int(defenses["wall"]))
 	stage = maxi(1, int(d.get("stage", 1)))
 	max_stage = maxi(stage, int(d.get("max_stage", stage)))
+	weapon = str(d.get("weapon", "pistol"))
+	if not Balance.WEAPONS.has(weapon) or not weapon_owned(weapon):
+		weapon = "pistol"
 	kills_in_stage = clampi(int(d.get("kills_in_stage", 0)), 0, Balance.KILLS_PER_STAGE)
 	auto_boss = bool(d.get("auto_boss", true))
 	retry_power = float(d.get("retry_power", 0.0))

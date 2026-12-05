@@ -65,6 +65,12 @@ func tint(color: Color) -> void:
 			mi.set_surface_override_material(s, m)
 
 
+## One material for every surface (zombie silhouettes).
+func override_material(m: Material) -> void:
+	for mi in _meshes:
+		mi.material_override = m
+
+
 ## White flash on hit; amount 0..1.
 func set_flash(amount: float) -> void:
 	if _overlay == null:

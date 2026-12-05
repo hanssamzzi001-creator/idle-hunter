@@ -7,7 +7,7 @@ extends Node2D
 signal broke
 signal rebuilt
 
-const HALF_WIDTH := 280.0
+const HALF_WIDTH := 210.0
 
 var level := 1
 var max_hp := 1.0
@@ -80,7 +80,7 @@ func _draw() -> void:
 		if broken:
 			_draw_bar(Color("e5534b"), 1.0 - _rebuild_timer / Balance.WALL_REBUILD_SEC, "재건 중")
 		else:
-			_draw_bar(Color("4f8cff"), hp / max_hp, "")
+			_draw_bar(Color("c8c8cc") if Battle.use_3d else Color("4f8cff"), hp / max_hp, "")
 		return
 	if broken:
 		for i in 9:
@@ -113,7 +113,7 @@ func _draw() -> void:
 			draw_rect(Rect2(o + Vector2(-w, -28), Vector2(2 * w, 10)), Color("bdbab3"))
 			for i in 5:
 				draw_line(o + Vector2(-w + 30 + i * 70, -18), o + Vector2(-w + 30 + i * 70, 18), Color("7f7d77"), 2.0)
-	_draw_bar(Color("4f8cff"), hp / max_hp, "")
+	_draw_bar(Color("c8c8cc") if Battle.use_3d else Color("4f8cff"), hp / max_hp, "")
 
 
 func _draw_bar(color: Color, ratio: float, _label: String) -> void:

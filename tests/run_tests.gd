@@ -14,6 +14,7 @@ func _initialize() -> void:
 	_test_save_roundtrip()
 	_test_defenses()
 	_test_retreat()
+	_test_weapons()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -146,3 +147,27 @@ func _test_retreat() -> void:
 	st.retreat_stage()
 	check(st.stage == 1, "stage never below 1")
 	st.free()
+
+
+func _test_weapons() -> void:
+	var prev := 0.0
+	for key in Balance.WEAPON_ORDER:
+		var m := Balance.weapon_dps_mult(key)
+		check(m >= prev, "later weapon not weaker: " + key)
+		prev = m
+	var st := _new_state()
+	check(st.weapon == "pistol", "start with pistol")
+	st.equip_weapon("rifle")
+	check(st.weapon == "pistol", "locked weapon cannot be equipped")
+	st.stage = 5
+	st.max_stage = 5
+	st.boss_cleared()
+	check(st.weapon == "smg" and st.weapon_owned("smg"), "boss of 1-5 gives the SMG")
+	st.equip_weapon("pistol")
+	check(st.weapon == "pistol", "switch back to pistol")
+	var b := _new_state()
+	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(b.weapon == "pistol" and b.weapon_owned("smg"), "weapon saved")
+	check(Balance.armor_tier(0) == 0 and Balance.armor_tier(1) == 1 and Balance.armor_tier(25) == 3, "armor tiers")
+	st.free()
+	b.free()
