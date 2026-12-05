@@ -30,6 +30,18 @@ const SHOT_NOISE := 230.0
 ## Through a wall, sound carries only this share of the distance.
 const WALL_DAMPING := 0.5
 const SIGHT_RANGE := 320.0
+## Direct control: a full push on the stick runs, which is fast but loud.
+const RUN_SPEED := 105.0
+const RUN_NOISE_MULT := 2.5
+const STICK_RADIUS := 70.0
+const STICK_RUN_FROM := 0.6
+## After letting go, idle mode takes over again after this long.
+const MANUAL_TIMEOUT := 5.0
+## Where the survivor can stand (rooms, plus the two side doors).
+const WALKABLE: Array[Rect2] = [
+	Rect2(20, 572, 680, 140), Rect2(162, 150, 396, 425), Rect2(20, 125, 680, 133),
+	Rect2(18, 282, 120, 266), Rect2(582, 282, 120, 266), Rect2(128, 390, 44, 50), Rect2(548, 390, 44, 50),
+]
 const FIGHT_COOLDOWN := 1.2
 
 ## The 3D view, when use_3d is on.
@@ -62,7 +74,18 @@ var _calm := 0.0
 var _threat_dir := Vector2.UP
 var _reset_delay := 0.0
 var _farming := false
+## Direct control: on while the player steers (or locked on with the button).
+var manual := false
+var manual_locked := false
+var stick := Vector2.ZERO
+var _stick_origin := Vector2.ZERO
+var _touching := false
+var _manual_idle := 0.0
+var _stick_draw: Node2D
 var _rng := RandomNumberGenerator.new()
+var _wake_timer := 2.0
+## Idle mode: one more zombie on the floor notices the survivor this often.
+const WAKE_INTERVAL := 3.0
 
 
 func _ready() -> void:
@@ -87,6 +110,9 @@ func _ready() -> void:
 
 	_fx_layer = Node2D.new()
 	add_child(_fx_layer)
+	_stick_draw = Node2D.new()
+	_stick_draw.draw.connect(_draw_stick)
+	add_child(_stick_draw)
 
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
@@ -144,6 +170,8 @@ func _new_floor() -> void:
 	_route.clear()
 	_fighting = false
 	_pack_gear()
+	_threat_dir = Vector2.UP
+	_wake_timer = 2.0
 	_target = null
 	var count := Balance.KILLS_PER_STAGE - GameState.kills_in_stage
 	# Boss on hold: the floor is searched again for rewards (farming).
@@ -174,7 +202,27 @@ func _process(delta: float) -> void:
 	_process_hero(delta)
 
 
+func _wake_zombies(delta: float) -> void:
+	if manual or in_boss:
+		return
+	var sleeping: Array[Zombie] = []
+	var awake := 0
+	for z in _zombies():
+		if z.is_alert():
+			awake += 1
+		else:
+			sleeping.append(z)
+	if sleeping.is_empty():
+		return
+	# Sooner when nothing is coming.
+	_wake_timer -= delta * (2.0 if awake == 0 else 1.0)
+	if _wake_timer <= 0.0:
+		_wake_timer = WAKE_INTERVAL * _rng.randf_range(0.8, 1.2)
+		_alert(sleeping[_rng.randi() % sleeping.size()])
+
+
 func _process_floor(delta: float) -> void:
+	_wake_zombies(delta)
 	if _boss_delay > 0.0:
 		_boss_delay -= delta
 		if _boss_delay <= 0.0:
@@ -194,10 +242,6 @@ func _process_floor(delta: float) -> void:
 			_new_floor()
 		return
 	if GameState.boss_ready() and GameState.auto_boss:
-		if hero.position.distance_to(FloorMap.BOSS_SPOT) > 4.0:
-			if _route.is_empty() or _route.back() != FloorMap.BOSS_SPOT:
-				_route = FloorMap.path(hero.position, FloorMap.BOSS_SPOT)
-			return
 		_boss_delay = 0.8
 		DamagePopup.spawn(_fx_layer, Vector2(360, 300), "보스 좀비 등장!", Color("ff6b70"), true)
 	elif not GameState.boss_ready() or not GameState.auto_boss:
@@ -269,10 +313,10 @@ func step_noise() -> float:
 
 
 func _process_zombies(_delta: float) -> void:
-	var moving := not _fighting and not _route.is_empty()
+	var moving := hero.running
 	for z in _zombies():
 		if not z.is_alert():
-			if moving and _heard(hero.position, z.position, step_noise()):
+			if moving and _heard(hero.position, z.position, _footstep_noise()):
 				_alert(z)
 			else:
 				continue
@@ -428,6 +472,94 @@ func _explode(m: Mine, dmg: float) -> void:
 	_noise(at, SHOT_NOISE * 1.3)
 
 
+# --- Direct control ----------------------------------------------------------
+
+## Touching the battle field takes over; letting go hands back to idle
+## mode a few seconds later (unless direct control is locked on).
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.position.y > AREA_TOP + 60.0 and mb.position.y < AREA_BOTTOM:
+			_touching = true
+			_stick_origin = mb.position
+			stick = Vector2.ZERO
+			set_manual(true)
+			get_viewport().set_input_as_handled()
+		elif not mb.pressed and _touching:
+			_touching = false
+			stick = Vector2.ZERO
+			_manual_idle = 0.0
+		_stick_draw.queue_redraw()
+	elif event is InputEventMouseMotion and _touching:
+		var v := ((event as InputEventMouseMotion).position - _stick_origin) / STICK_RADIUS
+		stick = v.limit_length(1.0)
+		_stick_draw.queue_redraw()
+
+
+func set_manual(on: bool) -> void:
+	if on == manual:
+		return
+	manual = on
+	_manual_idle = 0.0
+	_route.clear()
+	if on:
+		_pack_gear()
+		_fighting = false
+
+
+func toggle_manual_lock() -> void:
+	manual_locked = not manual_locked
+	set_manual(manual_locked)
+
+
+func _draw_stick() -> void:
+	if not _touching:
+		return
+	var o := _stick_origin
+	_stick_draw.draw_arc(o, STICK_RADIUS, 0.0, TAU, 48, Color(1, 1, 1, 0.35), 3.0)
+	_stick_draw.draw_arc(o, STICK_RADIUS * STICK_RUN_FROM, 0.0, TAU, 40, Color(1, 1, 1, 0.12), 2.0)
+	var run := stick.length() >= STICK_RUN_FROM
+	_stick_draw.draw_circle(o + stick * STICK_RADIUS, 26.0, Color(0.88, 0.13, 0.16, 0.8) if run else Color(1, 1, 1, 0.55))
+
+
+func _walkable(p: Vector2) -> bool:
+	for r in WALKABLE:
+		if r.has_point(p):
+			return true
+	return false
+
+
+## Steer by the stick, sliding along walls. Returns true while moving.
+func _move_manual(delta: float) -> bool:
+	var amount := stick.length()
+	if amount < 0.12:
+		hero.running = false
+		return false
+	var run := amount >= STICK_RUN_FROM
+	var speed := RUN_SPEED if run else SNEAK_SPEED * clampf(amount / STICK_RUN_FROM, 0.4, 1.0)
+	var step := stick.normalized() * speed * delta
+	var p := hero.position
+	if _walkable(p + step):
+		p += step
+	elif _walkable(p + Vector2(step.x, 0)):
+		p.x += step.x
+	elif _walkable(p + Vector2(0, step.y)):
+		p.y += step.y
+	hero.position = p
+	hero.running = true
+	hero.in_cover = false
+	_running = run
+	return true
+
+
+var _running := false
+
+
+## How far the survivor's steps carry right now.
+func _footstep_noise() -> float:
+	return step_noise() * (RUN_NOISE_MULT if manual and _running else 1.0)
+
+
 # --- Survivor --------------------------------------------------------------
 
 ## A loud sound: every zombie that hears it charges.
@@ -474,6 +606,9 @@ func _process_hero(delta: float) -> void:
 	for z in _zombies():
 		if z.is_alert():
 			alert_count += 1
+	if manual:
+		_process_manual(delta)
+		return
 	if _target != null:
 		_calm = 0.0
 		var dir := (_target.position - hero.position).normalized()
@@ -488,17 +623,13 @@ func _process_hero(delta: float) -> void:
 			_attack_timer = 0.0
 			_fire_at(_target)
 		return
-	if alert_count > 0:
-		# Something is coming but not in sight yet: hold position.
-		hero.running = false
-		return
-	_calm += delta
-	if _fighting and _calm >= FIGHT_COOLDOWN:
-		_fighting = false
-		_pack_gear()
-	if _fighting:
-		return
-	_move_along(delta)
+	# Idle mode: hold this spot with the gear set out; the floor's zombies
+	# come out to it a few at a time (see _wake_zombies).
+	hero.running = false
+	hero.in_cover = true
+	if not _fighting:
+		_fighting = true
+		_deploy_gear(_threat_dir)
 
 
 func _room_has_zombies(room: int) -> bool:
@@ -506,6 +637,40 @@ func _room_has_zombies(room: int) -> bool:
 		if z.home_room == room:
 			return true
 	return false
+
+
+## Direct control: the player walks, the survivor still aims and fires
+## on their own. Gear is set out only while standing still.
+func _process_manual(delta: float) -> void:
+	_running = false
+	var moving := _move_manual(delta)
+	if moving:
+		if _fighting:
+			_fighting = false
+			_pack_gear()
+		if _target == null:
+			hero.aim_angle = lerp_angle(hero.aim_angle, stick.angle(), minf(delta * 8.0, 1.0))
+	if not _touching and not manual_locked:
+		_manual_idle += delta
+		if _manual_idle >= MANUAL_TIMEOUT:
+			set_manual(false)
+	if _target == null:
+		_calm += delta
+		if _fighting and _calm >= FIGHT_COOLDOWN:
+			_fighting = false
+			_pack_gear()
+		return
+	_calm = 0.0
+	var dir := (_target.position - hero.position).normalized()
+	if not moving and (not _fighting or (_threat_dir.angle_to(dir) > 1.0 and not _any_at_wall())):
+		_fighting = true
+		_deploy_gear(dir)
+	hero.in_cover = not moving
+	hero.aim_at(_aim_point(_target))
+	_attack_timer += delta
+	if _attack_timer >= float(GameState.weapon_info()["interval"]) and not hero.firing:
+		_attack_timer = 0.0
+		_fire_at(_target)
 
 
 func _any_at_wall() -> bool:
@@ -554,7 +719,8 @@ func _move_along(delta: float) -> void:
 func room_cleared(room: int) -> bool:
 	if room == FloorMap.START:
 		return true
-	if not visited.has(room):
+	# While steering, a room shows as cleared only once walked into.
+	if manual and not visited.has(room):
 		return false
 	for z in _zombies():
 		if z.home_room == room:

@@ -28,11 +28,14 @@ var _stat_points_label: Label
 var _stat_rows := {}
 var _equip_rows := {}
 var _weapon_rows := {}
+var _mode_button: Button
+var _mode_text := ""
 var _defense_rows := {}
 
 
 func _ready() -> void:
 	theme = _make_theme()
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var bg := ColorRect.new()
 	bg.color = BG
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -142,6 +145,7 @@ func _build_battle_overlay() -> void:
 	_boss_box.position = Vector2(40, Battle.AREA_TOP + 16)
 	_boss_box.size = Vector2(640, 0)
 	_boss_box.add_theme_constant_override("separation", 6)
+	_boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_boss_box)
 	_boss_time_label = Label.new()
 	_boss_time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -152,6 +156,15 @@ func _build_battle_overlay() -> void:
 	_hero_bar = _make_bar(Color("d0d0d4"))
 	_hero_bar.custom_minimum_size = Vector2(0, 16)
 	_boss_box.add_child(_hero_bar)
+
+	# Idle / direct control. Touching the field switches on its own; the
+	# button locks direct control on (or hands back to idle).
+	_mode_button = Button.new()
+	_mode_button.position = Vector2(20, Battle.AREA_BOTTOM - 66)
+	_mode_button.custom_minimum_size = Vector2(150, 52)
+	_mode_button.add_theme_font_size_override("font_size", 20)
+	_mode_button.pressed.connect(battle.toggle_manual_lock)
+	add_child(_mode_button)
 
 	_boss_button = Button.new()
 	_boss_button.text = "보스 도전"
@@ -246,6 +259,16 @@ func _make_row(parent: VBoxContainer, button_text: String) -> Dictionary:
 
 
 # --- Refresh ---------------------------------------------------------------
+
+func _process(_delta: float) -> void:
+	var t := "수동 고정" if battle.manual_locked else "직접 조작" if battle.manual else "방치 중"
+	if t != _mode_text:
+		_mode_text = t
+		_mode_button.text = t
+		var col := Color("e0202a") if battle.manual else Color("2a2a30")
+		_mode_button.add_theme_stylebox_override("normal", _box(col, 14, 8))
+		_mode_button.add_theme_stylebox_override("hover", _box(col.lightened(0.1), 14, 8))
+
 
 func _refresh() -> void:
 	var gs := GameState
