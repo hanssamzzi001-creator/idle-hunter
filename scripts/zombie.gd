@@ -158,6 +158,8 @@ func _ellipse(c: Vector2, r: Vector2, color: Color) -> void:
 
 
 func _draw() -> void:
+	if Battle.use_3d:
+		return
 	var s := _size
 	_ellipse(Vector2.ZERO, Vector2(20, 7) * s, Color(0, 0, 0, 0.25 * (1.0 - fall * 0.5)))
 

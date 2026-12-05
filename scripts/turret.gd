@@ -33,6 +33,8 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if Battle.use_3d:
+		return
 	if level <= 0:
 		return
 	draw_circle(Vector2(0, 2), 20.0, Color(0, 0, 0, 0.2))

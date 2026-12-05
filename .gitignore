@@ -11,3 +11,5 @@ export_credentials.cfg
 # OS
 .DS_Store
 Thumbs.db
+# Raw Mixamo files must not be redistributed; commit only the packed GLB
+*.fbx

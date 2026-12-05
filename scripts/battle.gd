@@ -10,19 +10,25 @@ extends Node2D
 signal boss_started
 signal boss_updated(boss_ratio: float, hero_ratio: float, time_left: float)
 signal boss_ended(cleared: bool)
+signal hero_down
+signal mine_exploded(at: Vector2)
+
+## Draw bodies and props in 3D (BattleView3D); the 2D field keeps the
+## logic and overlays (bars, numbers, tracers). Set before adding a Battle.
+static var use_3d := false
 
 const AREA_TOP := 110.0
 const AREA_BOTTOM := 720.0
-const ROAD_LEFT := 190.0
-const ROAD_RIGHT := 530.0
+const ROAD_LEFT := 80.0
+const ROAD_RIGHT := 640.0
 const SPAWN_Y := AREA_TOP + 70.0
 const MAX_ON_FIELD := 6
 const SPAWN_GAP := 0.9
-const WALL_POS := Vector2(360, 585)
-const WIRE_POS := Vector2(360, 515)
+const WALL_POS := Vector2(360, 560)
+const WIRE_POS := Vector2(360, 485)
 const HERO_POS := Vector2(360, 655)
-const TURRET_POS := Vector2(262, 662)
-const MINE_ZONE := Rect2(ROAD_LEFT + 30, 300, ROAD_RIGHT - ROAD_LEFT - 60, 170)
+const TURRET_POS := Vector2(205, 668)
+const MINE_ZONE := Rect2(ROAD_LEFT + 40, 280, ROAD_RIGHT - ROAD_LEFT - 80, 150)
 
 var hero: Hero
 var wall: Wall
@@ -78,6 +84,10 @@ func _ready() -> void:
 	_sync_defenses()
 	wall.refill()
 	GameState.changed.connect(_sync_defenses)
+	if use_3d:
+		var view := BattleView3D.new(self)
+		add_child(view)
+		move_child(view, 0)
 
 
 func _sync_defenses() -> void:
@@ -97,6 +107,8 @@ func _hero_dps() -> float:
 
 
 func _draw() -> void:
+	if use_3d:
+		return
 	var chapter := Balance.chapter(GameState.stage)
 	var tint := Color.from_hsv(fmod(0.05 + (chapter - 1) * 0.13, 1.0), 0.25, 1.0)
 	var h := AREA_BOTTOM - AREA_TOP
@@ -149,6 +161,23 @@ func _process(delta: float) -> void:
 
 
 # --- Zombies ---------------------------------------------------------------
+
+## Every zombie on the field, including dying or leaving ones.
+func all_zombies() -> Array[Zombie]:
+	var out: Array[Zombie] = []
+	for c in _entities.get_children():
+		if c is Zombie:
+			out.append(c)
+	return out
+
+
+func zombies() -> Array[Zombie]:
+	return _zombies()
+
+
+func mines() -> Array[Mine]:
+	return _mines()
+
 
 func _zombies() -> Array[Zombie]:
 	var out: Array[Zombie] = []
@@ -298,6 +327,7 @@ func _process_mines(delta: float) -> void:
 func _explode(m: Mine, dmg: float) -> void:
 	var at := m.position
 	m.queue_free()
+	mine_exploded.emit(at)
 	Explosion.spawn(_fx_layer, at, Balance.MINE_RADIUS)
 	_shake = maxf(_shake, 9.0)
 	DamagePopup.spawn(_fx_layer, at + Vector2(0, -60), "펑! " + Balance.format_num(dmg), Color("ffb347"), true)
@@ -402,6 +432,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 
 
 func _on_hero_down() -> void:
+	hero_down.emit()
 	DamagePopup.spawn(_fx_layer, Vector2(360, 330), "후퇴! 이전 스테이지로", Color("ffb4b4"), true)
 	_shake = 14.0
 	for z in _zombies():

@@ -38,6 +38,8 @@ func _ready() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 
+	# Headless runs (tests, balance sims) keep the light 2D path.
+	Battle.use_3d = DisplayServer.get_name() != "headless"
 	battle = Battle.new()
 	add_child(battle)
 

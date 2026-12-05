@@ -22,6 +22,8 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if Battle.use_3d:
+		return
 	draw_circle(Vector2(0, 2), 13.0, Color(0, 0, 0, 0.2))
 	draw_circle(Vector2.ZERO, 12.0, Color("556b3a"))
 	draw_circle(Vector2.ZERO, 7.0, Color("6f8a4b"))

@@ -7,7 +7,7 @@ extends Node2D
 signal broke
 signal rebuilt
 
-const HALF_WIDTH := 170.0
+const HALF_WIDTH := 280.0
 
 var level := 1
 var max_hp := 1.0
@@ -76,6 +76,12 @@ func tier() -> int:
 func _draw() -> void:
 	var o := Vector2(randf_range(-3.0, 3.0), randf_range(-1.5, 1.5)) * _shake
 	var w := HALF_WIDTH
+	if Battle.use_3d:
+		if broken:
+			_draw_bar(Color("e5534b"), 1.0 - _rebuild_timer / Balance.WALL_REBUILD_SEC, "재건 중")
+		else:
+			_draw_bar(Color("4f8cff"), hp / max_hp, "")
+		return
 	if broken:
 		for i in 9:
 			var x := -w + 20.0 + i * (2.0 * w - 40.0) / 8.0
