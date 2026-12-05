@@ -1,0 +1,335 @@
+extends Control
+## Main screen, portrait and built for one thumb:
+## status bar on top, the auto battle in the middle, and all growth
+## controls in a bottom panel within thumb reach.
+
+const PANEL_HEIGHT := 560.0
+const ROW_HEIGHT := 92.0
+const BG := Color("1b2238")
+const PANEL_BG := Color("252e4a")
+const ROW_BG := Color("2f3a5c")
+const ACCENT := Color("4f8cff")
+const GOLD := Color("f2c94c")
+
+var battle: Battle
+
+var _level_label: Label
+var _stage_label: Label
+var _gold_label: Label
+var _xp_bar: ProgressBar
+var _xp_label: Label
+var _kill_label: Label
+var _boss_box: VBoxContainer
+var _boss_bar: ProgressBar
+var _hero_bar: ProgressBar
+var _boss_time_label: Label
+var _boss_button: Button
+var _stat_points_label: Label
+var _stat_rows := {}
+var _equip_rows := {}
+
+
+func _ready() -> void:
+	theme = _make_theme()
+	var bg := ColorRect.new()
+	bg.color = BG
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+
+	battle = Battle.new()
+	add_child(battle)
+
+	_build_top_bar()
+	_build_battle_overlay()
+	_build_bottom_panel()
+
+	GameState.changed.connect(_refresh)
+	GameState.leveled_up.connect(battle.celebrate_level_up)
+	GameState.offline_reward_ready.connect(_show_offline_popup)
+	battle.boss_started.connect(_refresh)
+	battle.boss_ended.connect(func(_cleared: bool) -> void: _refresh())
+	battle.boss_updated.connect(_on_boss_updated)
+	_refresh()
+	GameState.check_offline()
+
+
+# --- Theme -----------------------------------------------------------------
+
+func _box(color: Color, radius := 18, pad := 12) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(radius)
+	sb.set_content_margin_all(pad)
+	return sb
+
+
+func _make_theme() -> Theme:
+	var t := Theme.new()
+	t.default_font_size = 28
+	t.set_stylebox("normal", "Button", _box(ACCENT))
+	t.set_stylebox("hover", "Button", _box(ACCENT.lightened(0.1)))
+	t.set_stylebox("pressed", "Button", _box(ACCENT.darkened(0.2)))
+	t.set_stylebox("disabled", "Button", _box(Color("4a5270")))
+	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
+	t.set_color("font_color", "Button", Color.WHITE)
+	t.set_color("font_disabled_color", "Button", Color(1, 1, 1, 0.45))
+	t.set_stylebox("panel", "PanelContainer", _box(PANEL_BG, 0, 16))
+	t.set_stylebox("background", "ProgressBar", _box(Color(0, 0, 0, 0.35), 10, 0))
+	t.set_stylebox("fill", "ProgressBar", _box(ACCENT, 10, 0))
+	t.set_stylebox("panel", "TabContainer", _box(PANEL_BG, 0, 8))
+	t.set_stylebox("tab_selected", "TabContainer", _box(ROW_BG, 14, 14))
+	t.set_stylebox("tab_unselected", "TabContainer", _box(PANEL_BG, 14, 14))
+	t.set_stylebox("tab_hovered", "TabContainer", _box(ROW_BG, 14, 14))
+	t.set_font_size("font_size", "TabContainer", 30)
+	return t
+
+
+# --- Layout ----------------------------------------------------------------
+
+func _build_top_bar() -> void:
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	panel.offset_bottom = Battle.AREA_TOP
+	add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	panel.add_child(col)
+
+	var row := HBoxContainer.new()
+	col.add_child(row)
+	_level_label = Label.new()
+	_level_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_level_label.add_theme_font_size_override("font_size", 32)
+	row.add_child(_level_label)
+	_stage_label = Label.new()
+	_stage_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stage_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row.add_child(_stage_label)
+	_gold_label = Label.new()
+	_gold_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_gold_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_gold_label.add_theme_color_override("font_color", GOLD)
+	row.add_child(_gold_label)
+
+	_xp_bar = ProgressBar.new()
+	_xp_bar.show_percentage = false
+	_xp_bar.custom_minimum_size = Vector2(0, 26)
+	col.add_child(_xp_bar)
+	_xp_label = Label.new()
+	_xp_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_xp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_xp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_xp_label.add_theme_font_size_override("font_size", 18)
+	_xp_bar.add_child(_xp_label)
+
+
+func _build_battle_overlay() -> void:
+	_kill_label = Label.new()
+	_kill_label.position = Vector2(24, Battle.AREA_TOP + 16)
+	_kill_label.add_theme_color_override("font_color", Color(0.1, 0.12, 0.2))
+	add_child(_kill_label)
+
+	_boss_box = VBoxContainer.new()
+	_boss_box.position = Vector2(40, Battle.AREA_TOP + 16)
+	_boss_box.size = Vector2(640, 0)
+	_boss_box.add_theme_constant_override("separation", 6)
+	add_child(_boss_box)
+	_boss_time_label = Label.new()
+	_boss_time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_time_label.add_theme_color_override("font_color", Color(0.1, 0.12, 0.2))
+	_boss_box.add_child(_boss_time_label)
+	_boss_bar = _make_bar(Color("e5534b"))
+	_boss_box.add_child(_boss_bar)
+	_hero_bar = _make_bar(Color("3fb950"))
+	_hero_bar.custom_minimum_size = Vector2(0, 16)
+	_boss_box.add_child(_hero_bar)
+
+	_boss_button = Button.new()
+	_boss_button.text = "보스 도전"
+	_boss_button.position = Vector2(230, Battle.AREA_TOP + 20)
+	_boss_button.size = Vector2(260, 84)
+	_boss_button.add_theme_stylebox_override("normal", _box(Color("e5534b")))
+	_boss_button.add_theme_stylebox_override("hover", _box(Color("e5534b").lightened(0.1)))
+	_boss_button.add_theme_stylebox_override("pressed", _box(Color("e5534b").darkened(0.2)))
+	_boss_button.pressed.connect(GameState.request_boss)
+	add_child(_boss_button)
+
+
+func _make_bar(fill: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.max_value = 1.0
+	bar.step = 0.0
+	bar.custom_minimum_size = Vector2(0, 26)
+	bar.add_theme_stylebox_override("fill", _box(fill, 10, 0))
+	return bar
+
+
+func _build_bottom_panel() -> void:
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	panel.offset_top = -PANEL_HEIGHT
+	add_child(panel)
+	var tabs := TabContainer.new()
+	panel.add_child(tabs)
+
+	var growth := _make_tab_list(tabs, "성장")
+	_stat_points_label = Label.new()
+	_stat_points_label.add_theme_color_override("font_color", Color("8fd3ff"))
+	growth.add_child(_stat_points_label)
+	for key in ["atk", "hp", "crit"]:
+		var row := _make_row(growth, "+1")
+		row["button"].pressed.connect(func() -> void: GameState.spend_stat(key))
+		_stat_rows[key] = row
+
+	var gear := _make_tab_list(tabs, "장비")
+	for slot in Balance.EQUIP_SLOTS:
+		var row := _make_row(gear, "강화")
+		row["button"].pressed.connect(func() -> void: GameState.upgrade_equip(slot))
+		_equip_rows[slot] = row
+
+
+func _make_tab_list(tabs: TabContainer, title: String) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = title
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 10)
+	scroll.add_child(list)
+	return list
+
+
+func _make_row(parent: VBoxContainer, button_text: String) -> Dictionary:
+	var row_panel := PanelContainer.new()
+	row_panel.add_theme_stylebox_override("panel", _box(ROW_BG, 16, 12))
+	parent.add_child(row_panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row_panel.add_child(row)
+	var texts := VBoxContainer.new()
+	texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	texts.add_theme_constant_override("separation", 0)
+	row.add_child(texts)
+	var title := Label.new()
+	texts.add_child(title)
+	var detail := Label.new()
+	detail.add_theme_font_size_override("font_size", 22)
+	detail.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
+	texts.add_child(detail)
+	var button := Button.new()
+	button.text = button_text
+	button.custom_minimum_size = Vector2(190, ROW_HEIGHT - 24)
+	button.add_theme_font_size_override("font_size", 24)
+	row.add_child(button)
+	return {"title": title, "detail": detail, "button": button}
+
+
+# --- Refresh ---------------------------------------------------------------
+
+func _refresh() -> void:
+	var gs := GameState
+	_level_label.text = "Lv.%d" % gs.level
+	_stage_label.text = "스테이지 " + Balance.stage_label(gs.stage)
+	_gold_label.text = Balance.format_num(gs.gold) + " G"
+	var need := Balance.exp_to_next(gs.level)
+	_xp_bar.max_value = need
+	_xp_bar.value = gs.xp
+	_xp_label.text = "%s / %s" % [Balance.format_num(gs.xp), Balance.format_num(need)]
+
+	var in_boss := battle.in_boss
+	_boss_box.visible = in_boss
+	_kill_label.visible = not in_boss
+	_kill_label.text = "처치 %d / %d" % [gs.kills_in_stage, Balance.KILLS_PER_STAGE]
+	_boss_button.visible = not in_boss and gs.boss_ready() and not gs.auto_boss
+
+	_stat_points_label.text = "남은 스탯 포인트: %d" % gs.stat_points
+	var stat_info := {
+		"atk": ["공격력 " + Balance.format_num(gs.attack_power()), "포인트당 +5%%  (현재 +%d%%)" % (gs.stats["atk"] * 5)],
+		"hp": ["체력 " + Balance.format_num(gs.max_hp()), "포인트당 +5%%  (현재 +%d%%)" % (gs.stats["hp"] * 5)],
+		"crit": ["치명타 확률 %d%%" % roundi(gs.crit_chance() * 100.0), "포인트당 +1%%, 최대 %d%%" % roundi(Balance.CRIT_CAP * 100.0)],
+	}
+	for key in _stat_rows:
+		var row: Dictionary = _stat_rows[key]
+		row["title"].text = stat_info[key][0]
+		row["detail"].text = stat_info[key][1]
+		row["button"].disabled = gs.stat_points <= 0 or (key == "crit" and gs.crit_chance() >= Balance.CRIT_CAP)
+
+	for slot in _equip_rows:
+		var row: Dictionary = _equip_rows[slot]
+		var lv: int = gs.equip[slot]
+		var kind := "공격력" if slot in Balance.ATTACK_SLOTS else "체력"
+		var cost := gs.upgrade_cost(slot)
+		row["title"].text = "%s  +%d" % [Balance.EQUIP_NAMES[slot], lv]
+		row["detail"].text = "%s +%d%%" % [kind, roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)]
+		row["button"].text = "강화\n%s G" % Balance.format_num(cost)
+		row["button"].disabled = gs.gold < cost
+
+
+func _on_boss_updated(boss_ratio: float, hero_ratio: float, time_left: float) -> void:
+	_boss_bar.value = boss_ratio
+	_hero_bar.value = hero_ratio
+	_boss_time_label.text = "보스  %.1f초" % time_left
+
+
+# --- Offline reward popup --------------------------------------------------
+
+func _show_offline_popup(seconds: int, xp_gain: float, gold_gain: float) -> void:
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _box(PANEL_BG, 24, 32))
+	card.custom_minimum_size = Vector2(560, 0)
+	dim.add_child(card)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 18)
+	card.add_child(col)
+
+	var title := Label.new()
+	title.text = "오프라인 보상"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 38)
+	col.add_child(title)
+	var when := Label.new()
+	when.text = "%d시간 %d분 동안 사냥했어요" % [seconds / 3600, (seconds % 3600) / 60]
+	when.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(when)
+	var gains := Label.new()
+	gains.text = "경험치 +%s\n골드 +%s" % [Balance.format_num(xp_gain), Balance.format_num(gold_gain)]
+	gains.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gains.add_theme_color_override("font_color", GOLD)
+	col.add_child(gains)
+
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 16)
+	col.add_child(buttons)
+	var take := Button.new()
+	take.text = "받기"
+	take.custom_minimum_size = Vector2(0, 88)
+	take.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	buttons.add_child(take)
+	var double := Button.new()
+	double.text = "광고 보고 2배"
+	double.custom_minimum_size = Vector2(0, 88)
+	double.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	double.add_theme_stylebox_override("normal", _box(Color("2ea043")))
+	double.disabled = not Ads.is_available()
+	buttons.add_child(double)
+
+	take.pressed.connect(func() -> void:
+		GameState.claim_offline(1.0)
+		dim.queue_free())
+	double.pressed.connect(func() -> void:
+		take.disabled = true
+		double.disabled = true
+		Ads.show_rewarded(func(ok: bool) -> void:
+			GameState.claim_offline(2.0 if ok else 1.0)
+			dim.queue_free()))
+
+	await get_tree().process_frame
+	card.position = (dim.size - card.size) / 2.0
