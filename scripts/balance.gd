@@ -10,6 +10,8 @@ const ZOMBIE_HP_MULT := 1.6
 const ZOMBIE_DMG_MULT := 1.5
 ## Share of a floor's zombies that hide in corners and ambush.
 const LURK_SHARE := 0.7
+## Idle mode: this many zombies wake together (see Battle.WAKE_INTERVAL).
+const WAKE_PACK := 3
 const TURRET_RANGE := 320.0
 ## The survivor takes this long to bring the gun onto a new target.
 const AIM_TIME := 0.4
@@ -28,8 +30,8 @@ const CRIT_PER_POINT := 0.01
 const CRIT_CAP := 0.6
 
 const STAT_POINTS_PER_LEVEL := 3
-const STAT_BONUS_PER_POINT := 0.05
-const EQUIP_BONUS_PER_LEVEL := 0.15
+const STAT_BONUS_PER_POINT := 0.03
+const EQUIP_BONUS_PER_LEVEL := 0.05
 
 const OFFLINE_MAX_SEC := 12 * 3600
 const OFFLINE_MIN_SEC := 60
@@ -111,11 +113,11 @@ static func kill_exp(stage: int) -> float:
 
 
 static func kill_gold(stage: int) -> float:
-	return 5.0 * pow(1.07, stage - 1)
+	return 5.0 * pow(1.08, stage - 1)
 
 
 static func monster_hp(stage: int) -> float:
-	return 20.0 * pow(1.08, stage - 1)
+	return 25.0 * pow(1.11, stage - 1)
 
 
 static func boss_hp(stage: int) -> float:
@@ -123,7 +125,7 @@ static func boss_hp(stage: int) -> float:
 
 
 static func boss_damage(stage: int) -> float:
-	return 5.0 * pow(1.08, stage - 1)
+	return 15.0 * pow(1.11, stage - 1)
 
 
 static func base_attack(level: int) -> float:
@@ -135,7 +137,7 @@ static func base_hp(level: int) -> float:
 
 
 static func equip_cost(current_level: int) -> float:
-	return 20.0 * pow(1.12, current_level)
+	return 20.0 * pow(1.15, current_level)
 
 
 ## Stage 1..10 is chapter 1, 11..20 chapter 2, and so on.
@@ -183,7 +185,7 @@ const DEFENSE_BASE_COST := {"wall": 100.0, "turret": 2000.0, "mine": 15000.0, "w
 const DEFENSE_COST_GROWTH := 1.25
 
 const ZOMBIE_ATTACK_INTERVAL := 1.2
-const HERO_REGEN_PER_SEC := 0.02
+const HERO_REGEN_PER_SEC := 0.005
 const WALL_REBUILD_SEC := 8.0
 const WALL_REBUILD_RATIO := 0.4
 const TURRET_INTERVAL := 0.6
@@ -206,7 +208,7 @@ static func boss_type(stage: int) -> Dictionary:
 
 
 static func zombie_damage(stage: int) -> float:
-	return 1.0 * pow(1.08, stage - 1)
+	return 4.0 * pow(1.11, stage - 1)
 
 
 ## Wall durability as a share of the survivor's max health.

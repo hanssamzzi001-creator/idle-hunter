@@ -46,13 +46,17 @@ func _test_format() -> void:
 func _test_curves() -> void:
 	check(is_equal_approx(Balance.exp_to_next(1), 100.0), "exp L1")
 	check(Balance.exp_to_next(50) > Balance.exp_to_next(49), "exp grows")
-	check(is_equal_approx(Balance.monster_hp(1), 20.0), "monster hp s1")
-	check(is_equal_approx(Balance.boss_hp(1), 200.0), "boss hp s1")
-	# A level-matched hero should beat the stage boss inside the time limit
-	# for the early game, with some margin.
+	check(is_equal_approx(Balance.monster_hp(1), 25.0), "monster hp s1")
+	check(is_equal_approx(Balance.boss_hp(1), 250.0), "boss hp s1")
+	# A hero who has spent their points and gold (as the auto-play
+	# simulation does) should beat the early stage bosses in time.
 	for s in [1, 5, 10]:
 		var st := _new_state()
-		st.level = s + 1
+		st.level = s + 2
+		st.stats["atk"] = 2 * (s + 1)
+		st.stats["hp"] = s + 1
+		for slot in st.equip.keys():
+			st.equip[slot] = s
 		var time_to_kill: float = ceilf(Balance.boss_hp(s) * float(Balance.boss_type(s)["hp"]) / st.average_hit()) * Balance.ATTACK_INTERVAL
 		var wall_hp: float = st.max_hp() * Balance.wall_hp_ratio(1)
 		var time_to_die: float = (st.max_hp() + wall_hp) / (Balance.boss_damage(s) * float(Balance.boss_type(s)["atk"])) * Balance.BOSS_ATTACK_INTERVAL

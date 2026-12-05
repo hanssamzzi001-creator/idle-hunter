@@ -92,8 +92,9 @@ var _range_ring: Node2D
 var _aim_left := 0.0
 var _rng := RandomNumberGenerator.new()
 var _wake_timer := 2.0
-## Idle mode: one more zombie on the floor notices the survivor this often.
-const WAKE_INTERVAL := 2.2
+## Idle mode: a pack of the floor's zombies notices the survivor this often
+## (Balance.WAKE_PACK at a time), so a few arrive together.
+const WAKE_INTERVAL := 6.0
 
 
 func _ready() -> void:
@@ -262,7 +263,9 @@ func _wake_zombies(delta: float) -> void:
 	_wake_timer -= delta * (2.0 if awake == 0 else 1.0)
 	if _wake_timer <= 0.0:
 		_wake_timer = WAKE_INTERVAL * _rng.randf_range(0.8, 1.2)
-		_alert(sleeping[_rng.randi() % sleeping.size()])
+		sleeping.shuffle()
+		for i in mini(Balance.WAKE_PACK, sleeping.size()):
+			_alert(sleeping[i])
 
 
 func _process_floor(delta: float) -> void:
@@ -922,7 +925,8 @@ func _start_boss() -> void:
 func _process_boss(delta: float) -> void:
 	if boss == null or not boss.alive:
 		return
-	_boss_time -= delta
+	if _can_see(boss):
+		_boss_time -= delta
 	_emit_boss_update()
 	if _boss_time <= 0.0:
 		_end_boss(false)
