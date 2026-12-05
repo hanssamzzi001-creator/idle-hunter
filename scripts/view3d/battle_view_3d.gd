@@ -532,6 +532,10 @@ func _sync_zombies(delta: float) -> void:
 		var id := z.get_instance_id()
 		seen[id] = true
 		if not _zombies.has(id):
+			# A dead zombie stays in the field for its fall; its body is
+			# already in _dying, so never build a second one for it.
+			if not z.alive and z.hp <= 0.0:
+				continue
 			_zombies[id] = _new_zombie(z)
 		var c: Character3D = _zombies[id]
 		var pos := ground(z.position)
