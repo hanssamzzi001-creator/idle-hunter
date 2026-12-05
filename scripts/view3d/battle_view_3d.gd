@@ -61,7 +61,6 @@ var _stage := -1
 var _blood: Array[Dictionary] = []
 ## 2D layer above the 3D view (laser sight). The battle adds it.
 var overlay: Control
-var _laser: Line2D
 
 const RED := Color("e0202a")
 func _init(b: Battle) -> void:
@@ -69,12 +68,6 @@ func _init(b: Battle) -> void:
 	overlay = Control.new()
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.size = Vector2(720, Battle.AREA_BOTTOM)
-	_laser = Line2D.new()
-	_laser.width = 2.0
-	_laser.default_color = Color(RED, 0.7)
-	_laser.points = PackedVector2Array([Vector2.ZERO, Vector2.ZERO])
-	_laser.visible = false
-	overlay.add_child(_laser)
 
 
 # --- Quality settings (performance test panel) -------------------------------
@@ -297,6 +290,10 @@ func _wall(a: Vector2, b: Vector2) -> void:
 	node.rotation.y = _heading(p, q)
 	_box(Vector3(0.2, 0.5, len + 0.2), Vector3(0, 0.25, 0), _wall_rim, node)
 	_box(Vector3(0.12, 0.5, len + 0.12), Vector3(0, 0.255, 0), _wall_top, node)
+	# Unseen, tall shadow caster so the flashlight stops at walls.
+	var sc := _box(Vector3(0.14, 3.0, len), Vector3(0, 1.5, 0), _wall_top, node)
+	if sc:
+		sc.set_meta("shadow_only", true)
 
 
 var _wall_rim: StandardMaterial3D
@@ -333,7 +330,8 @@ func _build_floor() -> void:
 		room["mats"].append(m)
 		_box(Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0), m)
 	for n in world.find_children("*", "MeshInstance3D", true, false):
-		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
+				if n.has_meta("shadow_only") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 
 ## Rooms ahead light up as the stage's kills come in; a new stage is a
@@ -559,7 +557,8 @@ func _build_hero() -> void:
 	_flash.shadow_bias = 0.04
 	world.add_child(_flash)
 	_beam = MeshInstance3D.new()
-	_beam.mesh = _beam_mesh(7.0, deg_to_rad(21.0))
+	_beam_im = ImmediateMesh.new()
+	_beam.mesh = _beam_im
 	var bm := StandardMaterial3D.new()
 	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	bm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -586,25 +585,6 @@ func _build_hero() -> void:
 	hero3d.add_child(ring)
 
 
-## Flat fan along +Z, bright at the survivor and fading out.
-func _beam_mesh(length: float, half_angle: float) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var steps := 10
-	var near := Color(1, 0.97, 0.9, 0.16)
-	var far := Color(1, 0.97, 0.9, 0.0)
-	for i in steps:
-		var a0 := lerpf(-half_angle, half_angle, float(i) / steps)
-		var a1 := lerpf(-half_angle, half_angle, float(i + 1) / steps)
-		st.set_color(near)
-		st.add_vertex(Vector3(0, 0.03, 0.3))
-		st.set_color(far)
-		st.add_vertex(Vector3(sin(a1), 0, cos(a1)) * length + Vector3(0, 0.03, 0))
-		st.set_color(far)
-		st.add_vertex(Vector3(sin(a0), 0, cos(a0)) * length + Vector3(0, 0.03, 0))
-	return st.commit()
-
-
 ## The packed clips have no two-handed rifle pose, so the rifle is fixed
 ## to the chest, pointing where the body faces, ArmAim brings both hands
 ## onto it, and the survivor kneels behind the barricade while firing.
@@ -623,6 +603,8 @@ func _attach_gun() -> void:
 	gun.basis = (rest.basis.inverse() * want).scaled(Vector3.ONE * k * 1.3)
 	gun.position = rest.basis.inverse() * (Vector3(0.0, -0.1, 0.16) * k)
 	_gun = gun
+	_gun_home = gun.position
+	_gun_k = k
 	_build_gun_mesh()
 	# Both arms reach forward to hold it.
 	_arm_aim = ArmAim.new()
@@ -713,6 +695,8 @@ func _build_gun_mesh() -> void:
 	_gun_tip = Node3D.new()
 	_gun_tip.position = Vector3(0, 0.03, tip)
 	_gun.add_child(_gun_tip)
+	_muzzle_fx = _make_muzzle_flash()
+	_gun_tip.add_child(_muzzle_fx)
 
 
 ## Helmet and plate vest, bigger and heavier with each tier. Greys, with
@@ -835,15 +819,149 @@ func turret_muzzle() -> Vector2:
 	return battle.turret.position
 
 
-func _sync_laser() -> void:
-	var t: Variant = battle._target
-	_laser.visible = t != null and is_instance_valid(t) and (t as Zombie).alive and _hero_dead <= 0.0
-	if _laser.visible:
-		_laser.points = PackedVector2Array([to_screen(hero_muzzle()), to_screen(aim_point(t))])
+## A short star of fire ahead of the muzzle (shown for a blink per shot).
+func _make_muzzle_flash() -> MeshInstance3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(1.0, 0.72, 0.28)
+	var core := StandardMaterial3D.new()
+	core.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core.albedo_color = Color(1.0, 0.97, 0.85)
+	var root := MeshInstance3D.new()
+	var outer := SphereMesh.new()
+	outer.radius = 0.5
+	outer.height = 1.0
+	outer.radial_segments = 8
+	outer.rings = 4
+	root.mesh = outer
+	root.material_override = m
+	root.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var body := MeshInstance3D.new()
+	body.mesh = outer
+	body.material_override = m
+	body.scale = Vector3(0.16, 0.1, 0.42)
+	body.position = Vector3(0, 0, -0.2)
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(body)
+	var side := MeshInstance3D.new()
+	side.mesh = outer
+	side.material_override = m
+	side.scale = Vector3(0.36, 0.06, 0.1)
+	side.position = Vector3(0, 0, -0.08)
+	side.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(side)
+	var hot := MeshInstance3D.new()
+	hot.mesh = outer
+	hot.material_override = core
+	hot.scale = Vector3(0.08, 0.11, 0.2)
+	hot.position = Vector3(0, 0.01, -0.12)
+	hot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(hot)
+	root.scale = Vector3.ONE
+	root.mesh = null
+	root.visible = false
+	return root
 
 
+## Floor point (world px) under a 3D point.
+func to_floor(v: Vector3) -> Vector2:
+	var d := v - _g0
+	var det := _gx.x * _gy.z - _gx.z * _gy.x
+	return Vector2((d.x * _gy.z - d.z * _gy.x) / det, (_gx.x * d.z - _gx.z * d.x) / det)
+
+
+## The flashlight's fan, each ray cut short where it meets a wall.
+func _update_beam(origin: Vector3, yaw: float) -> void:
+	_beam_im.clear_surfaces()
+	_beam_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	var length := 7.0
+	var half := deg_to_rad(21.0)
+	var steps := 18
+	var o2 := to_floor(Vector3(origin.x, 0, origin.z))
+	var near := Color(1, 0.97, 0.9, 0.16)
+	var ends: Array[Vector3] = []
+	var fades: Array[float] = []
+	for i in steps + 1:
+		var a := yaw + lerpf(-half, half, float(i) / steps)
+		var far3 := origin + Vector3(sin(a), 0, cos(a)) * length
+		var hit := FloorMap.clip(o2, to_floor(Vector3(far3.x, 0, far3.z)))
+		var p := ground(hit)
+		ends.append(Vector3(p.x, 0.03, p.z))
+		fades.append(clampf(Vector2(p.x - origin.x, p.z - origin.z).length() / length, 0.0, 1.0))
+	var o := Vector3(origin.x, 0.03, origin.z) + Vector3(sin(yaw), 0, cos(yaw)) * 0.2
+	for i in steps:
+		_beam_im.surface_set_color(near)
+		_beam_im.surface_add_vertex(o)
+		_beam_im.surface_set_color(Color(1, 0.97, 0.9, 0.16 * (1.0 - fades[i + 1])))
+		_beam_im.surface_add_vertex(ends[i + 1])
+		_beam_im.surface_set_color(Color(1, 0.97, 0.9, 0.16 * (1.0 - fades[i])))
+		_beam_im.surface_add_vertex(ends[i])
+	_beam_im.surface_end()
+
+
+var _beam_im: ImmediateMesh
+var _muzzle_fx: MeshInstance3D
+var _muzzle_t := 0.0
+var _recoil := 0.0
+var _gun_home := Vector3.ZERO
+var _gun_k := 1.0
+var _shells: Array = []
+var _shell_mesh: BoxMesh
+var _shell_mat: StandardMaterial3D
+
+
+## Muzzle flash, the gun kicking back and a spent case flying out.
 func _on_hero_shot(_muzzle: Vector2) -> void:
-	_hero_light.light_energy = 2.5
+	_hero_light.light_energy = 4.0
+	_muzzle_t = 0.07
+	_recoil = 1.0
+	if _muzzle_fx:
+		_muzzle_fx.rotation.z = randf() * TAU
+		_muzzle_fx.scale = Vector3.ONE * randf_range(1.6, 2.2)
+	if _gun_tip == null:
+		return
+	if _shell_mesh == null:
+		_shell_mesh = BoxMesh.new()
+		_shell_mesh.size = Vector3(0.025, 0.025, 0.06)
+		_shell_mat = StandardMaterial3D.new()
+		_shell_mat.albedo_color = Color("c9b27a")
+		_shell_mat.metallic = 0.6
+		_shell_mat.roughness = 0.4
+	var shell := MeshInstance3D.new()
+	shell.mesh = _shell_mesh
+	shell.material_override = _shell_mat
+	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(shell)
+	var yaw := hero3d.rotation.y
+	var right := Vector3(cos(yaw), 0, -sin(yaw))
+	shell.global_position = _gun.global_position + Vector3(0, 0.05, 0)
+	var v := right * randf_range(1.2, 1.8) + Vector3(0, randf_range(1.6, 2.2), 0) - Vector3(sin(yaw), 0, cos(yaw)) * 0.4
+	_shells.append({"n": shell, "v": v, "t": 0.0, "spin": Vector3(randf_range(-20, 20), randf_range(-20, 20), 0)})
+	while _shells.size() > 24:
+		(_shells.pop_front()["n"] as Node3D).queue_free()
+
+
+func _sync_shot_fx(delta: float) -> void:
+	_muzzle_t = maxf(_muzzle_t - delta, 0.0)
+	if _muzzle_fx:
+		_muzzle_fx.visible = _muzzle_t > 0.0
+	_recoil = move_toward(_recoil, 0.0, delta * 7.0)
+	if _gun:
+		var back := ease(_recoil, 0.4)
+		_gun.position = _gun_home + _gun.basis.z.normalized() * back * 0.06 * _gun_k
+	for sh in _shells.duplicate():
+		sh["t"] += delta
+		var n: MeshInstance3D = sh["n"]
+		if n.position.y > 0.02:
+			sh["v"] += Vector3(0, -9.8, 0) * delta
+			n.position += sh["v"] * delta
+			n.rotation += sh["spin"] * delta
+			if n.position.y <= 0.02:
+				n.position.y = 0.02
+				sh["v"] = Vector3.ZERO
+		if sh["t"] > 2.5:
+			n.queue_free()
+			_shells.erase(sh)
 
 
 func _on_hero_down() -> void:
@@ -865,9 +983,8 @@ func _sync_hero(delta: float) -> void:
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	_flash.position = hero3d.position + Vector3(0, HERO_HEIGHT * 0.9, 0) + fwd * 0.5
 	_flash.look_at(hero3d.position + fwd * 6.0, Vector3.UP)
-	_beam.position = hero3d.position + fwd * 0.1
-	_beam.rotation.y = yaw
-	_sync_laser()
+	_update_beam(hero3d.position + fwd * 0.1, yaw)
+	_sync_shot_fx(delta)
 	if h.hp_ratio < _last_hp - 0.001:
 		_hurt_flash = 1.0
 	_last_hp = h.hp_ratio
