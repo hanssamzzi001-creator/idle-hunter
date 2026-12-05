@@ -17,7 +17,9 @@ var is_boss := false
 var alive := true
 var speed := 46.0
 var stop_y := 600.0
-var attack_interval := 1.2
+var attack_interval := Balance.ZOMBIE_ATTACK_INTERVAL
+## Set every frame by the battle (barbed wire slows zombies down).
+var speed_mult := 1.0
 
 ## Animated pose values.
 var flash := 0.0
@@ -32,13 +34,25 @@ var _at_cover := false
 var _stagger := 0.0
 
 
-func setup(hp_value: float, boss: bool, shirt_index: int) -> void:
+var boss_kind := ""
+
+
+func setup(hp_value: float, boss: bool, shirt_index: int, kind := "") -> void:
 	max_hp = hp_value
 	hp = hp_value
 	is_boss = boss
+	boss_kind = kind
 	_size = 1.8 if boss else 1.0
-	_shirt = Color("c0392b") if boss else SHIRTS[shirt_index % SHIRTS.size()]
-	speed = 40.0 if boss else randf_range(40.0, 58.0)
+	_shirt = SHIRTS[shirt_index % SHIRTS.size()]
+	speed = randf_range(40.0, 58.0)
+	if boss and kind == Balance.BOSS_TANK["name"]:
+		_size = 2.0
+		_shirt = Color("6b7a5a")
+		speed = 30.0
+	elif boss:
+		_size = 1.6
+		_shirt = Color("c0392b")
+		speed = 70.0
 
 
 func _ready() -> void:
@@ -58,7 +72,7 @@ func _process(delta: float) -> void:
 		_stagger -= delta
 		return
 	if not _at_cover:
-		position.y += speed * delta
+		position.y += speed * speed_mult * delta
 		position.x += sin(_phase * 0.5) * 6.0 * delta
 		if position.y >= stop_y:
 			position.y = stop_y
@@ -73,6 +87,13 @@ func _process(delta: float) -> void:
 
 func is_at_cover() -> bool:
 	return _at_cover
+
+
+## Move the stopping line (the wall broke, or was rebuilt behind them).
+func set_stop_y(y: float) -> void:
+	if y > position.y + 1.0:
+		_at_cover = false
+	stop_y = y
 
 
 func _swing() -> void:
@@ -93,6 +114,17 @@ func take_hit(damage: float) -> bool:
 	t.tween_property(self, "flash", 0.0, 0.15)
 	if not _at_cover:
 		t.parallel().tween_property(self, "position:y", position.y - (6.0 if is_boss else 16.0), 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if hp <= 0.0:
+		_die()
+		return true
+	return false
+
+
+## Damage over time (barbed wire): no flash or knockback.
+func take_dot(amount: float) -> bool:
+	if not alive:
+		return false
+	hp = maxf(hp - amount, 0.0)
 	if hp <= 0.0:
 		_die()
 		return true

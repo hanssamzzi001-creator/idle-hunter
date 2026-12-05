@@ -31,6 +31,8 @@ var recoil := 0.0
 var flash := 0.0
 var hop := 0.0
 var crouch := 0.0
+## Health shown as a small bar under the survivor (0..1).
+var hp_ratio := 1.0
 
 var _time := 0.0
 
@@ -161,6 +163,11 @@ func _draw() -> void:
 
 	if not gun_behind:
 		_draw_gun(shoulder, aim)
+
+	var bar := Rect2(Vector2(-22, 8), Vector2(44, 6))
+	draw_rect(bar, Color(0, 0, 0, 0.5))
+	var hp_color := Color("3fb950") if hp_ratio > 0.35 else Color("e5534b")
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(hp_ratio, 0.0, 1.0), bar.size.y)), hp_color)
 
 
 func _draw_gun(shoulder: Vector2, aim: Vector2) -> void:

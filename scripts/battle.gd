@@ -1,10 +1,11 @@
 class_name Battle
 extends Node2D
-## Top-down street battle. Zombies shamble down the road toward the
-## survivor, who runs to the best cover on their own and shoots the
-## closest zombie automatically. After enough kills a boss zombie comes;
-## the survivor has a time limit and takes less damage while in cover.
-## Headshots (crits) add hit stop and a small screen shake.
+## Top-down street defense. Zombies shamble down the road toward the
+## survivor, who holds position behind a barricade and shoots the
+## closest zombie automatically. Gold-upgraded defenses help: the wall
+## absorbs hits and reduces damage while it stands, barbed wire slows
+## and wears zombies down, an auto turret adds fire, mines blow up groups.
+## If the survivor falls, the run drops back one stage.
 
 signal boss_started
 signal boss_updated(boss_ratio: float, hero_ratio: float, time_left: float)
@@ -15,25 +16,30 @@ const AREA_BOTTOM := 720.0
 const ROAD_LEFT := 190.0
 const ROAD_RIGHT := 530.0
 const SPAWN_Y := AREA_TOP + 70.0
-const MAX_ON_FIELD := 5
+const MAX_ON_FIELD := 6
 const SPAWN_GAP := 0.9
-const RUN_SPEED := 300.0
-const COVER_CHECK_SEC := 4.0
+const WALL_POS := Vector2(360, 585)
+const WIRE_POS := Vector2(360, 515)
+const HERO_POS := Vector2(360, 655)
+const TURRET_POS := Vector2(262, 662)
+const MINE_ZONE := Rect2(ROAD_LEFT + 30, 300, ROAD_RIGHT - ROAD_LEFT - 60, 170)
 
 var hero: Hero
+var wall: Wall
+var wire: BarbedWire
+var turret: Turret
 var in_boss := false
 var boss: Zombie = null
 
 var _entities: Node2D
+var _ground_fx: Node2D
 var _fx_layer: Node2D
-var _covers: Array[Cover] = []
-var _cover: Cover = null
 var _attack_timer := 0.0
 var _spawn_timer := 0.0
-var _cover_timer := 0.0
+var _mine_timer := 2.0
 var _boss_delay := 0.0
 var _boss_time := 0.0
-var _hero_hp := 0.0
+var _hero_hp := 1.0
 var _hero_hp_max := 1.0
 var _shake := 0.0
 var _target: Zombie = null
@@ -41,28 +47,59 @@ var _spawn_count := 0
 
 
 func _ready() -> void:
+	_ground_fx = Node2D.new()
+	add_child(_ground_fx)
+	wire = BarbedWire.new()
+	wire.position = WIRE_POS
+	add_child(wire)
 	_entities = Node2D.new()
 	_entities.y_sort_enabled = true
 	add_child(_entities)
-	_covers.append(Cover.make(Cover.Kind.SANDBAGS, Vector2(285, 600)))
-	_covers.append(Cover.make(Cover.Kind.CAR, Vector2(450, 590)))
-	for c in _covers:
-		_entities.add_child(c)
+
+	wall = Wall.new()
+	wall.position = WALL_POS
+	_entities.add_child(wall)
+	wall.broke.connect(_on_wall_broke)
+	wall.rebuilt.connect(_on_wall_rebuilt)
+	turret = Turret.new()
+	turret.position = TURRET_POS
+	_entities.add_child(turret)
 	hero = Hero.new()
 	hero.scale = Vector2.ONE * 1.25
-	_cover = _covers[0]
-	hero.position = _cover.hide_spot()
+	hero.position = HERO_POS
 	hero.in_cover = true
 	_entities.add_child(hero)
+
 	_fx_layer = Node2D.new()
 	add_child(_fx_layer)
+
+	_hero_hp_max = GameState.max_hp()
+	_hero_hp = _hero_hp_max
+	_sync_defenses()
+	wall.refill()
+	GameState.changed.connect(_sync_defenses)
+
+
+func _sync_defenses() -> void:
+	var new_max := GameState.max_hp()
+	if not is_equal_approx(new_max, _hero_hp_max):
+		_hero_hp = _hero_hp / _hero_hp_max * new_max
+		_hero_hp_max = new_max
+	wall.setup(int(GameState.defenses["wall"]), _hero_hp_max)
+	wire.level = int(GameState.defenses["wire"])
+	wire.queue_redraw()
+	turret.level = int(GameState.defenses["turret"])
+
+
+## Survivor damage per second, used to scale turret and wire (balance v2).
+func _hero_dps() -> float:
+	return GameState.average_hit() / Balance.ATTACK_INTERVAL
 
 
 func _draw() -> void:
 	var chapter := Balance.chapter(GameState.stage)
 	var tint := Color.from_hsv(fmod(0.05 + (chapter - 1) * 0.13, 1.0), 0.25, 1.0)
 	var h := AREA_BOTTOM - AREA_TOP
-	# Sidewalks and road.
 	draw_rect(Rect2(0, AREA_TOP, 720, h), Color("cfc8bb"))
 	draw_rect(Rect2(ROAD_LEFT, AREA_TOP, ROAD_RIGHT - ROAD_LEFT, h), Color("6b6f78"))
 	draw_rect(Rect2(ROAD_LEFT - 6, AREA_TOP, 6, h), Color("e9e4da"))
@@ -77,7 +114,6 @@ func _draw() -> void:
 	for i in 7:
 		var p := Vector2(rng.randf_range(ROAD_LEFT + 20, ROAD_RIGHT - 20), rng.randf_range(AREA_TOP + 20, AREA_BOTTOM - 20))
 		draw_polyline(PackedVector2Array([p, p + Vector2(10, 6), p + Vector2(14, 18), p + Vector2(26, 22)]), Color(0, 0, 0, 0.25), 2.0)
-	# Buildings on both sides (roofs seen from above).
 	var roofs: Array[Color] = [Color("d0675a"), Color("5b86c4"), Color("d9b44a"), Color("6fb27a"), Color("c27ba0")]
 	for side in 2:
 		var x0 := 0.0 if side == 0 else ROAD_RIGHT + 40.0
@@ -93,7 +129,6 @@ func _draw() -> void:
 			draw_rect(Rect2(r.get_center() - Vector2(10, 10), Vector2(20, 20)), col.darkened(0.35))
 			by += bh
 			k += 1
-	# A few crates on the sidewalk.
 	for i in 3:
 		var px := rng.randf_range(ROAD_LEFT - 34, ROAD_LEFT - 14) if i % 2 == 0 else rng.randf_range(ROAD_RIGHT + 14, ROAD_RIGHT + 34)
 		var p := Vector2(px, rng.randf_range(AREA_TOP + 40, AREA_BOTTOM - 140))
@@ -107,6 +142,9 @@ func _process(delta: float) -> void:
 		_process_boss(delta)
 	else:
 		_process_field(delta)
+	_process_wire(delta)
+	_process_turret(delta)
+	_process_mines(delta)
 	_process_hero(delta)
 
 
@@ -118,6 +156,10 @@ func _zombies() -> Array[Zombie]:
 		if c is Zombie and c.alive:
 			out.append(c)
 	return out
+
+
+func _stop_line() -> float:
+	return hero.position.y - 46.0 if wall.broken else wall.front_y()
 
 
 func _process_field(delta: float) -> void:
@@ -141,74 +183,138 @@ func _process_field(delta: float) -> void:
 
 func _spawn_zombie(as_boss: bool) -> Zombie:
 	var stage := GameState.stage
-	var hp := Balance.boss_hp(stage) if as_boss else Balance.monster_hp(stage)
+	var hp := Balance.monster_hp(stage)
+	var kind := ""
+	if as_boss:
+		var bt := Balance.boss_type(stage)
+		hp = Balance.boss_hp(stage) * float(bt["hp"])
+		kind = bt["name"]
 	var z := Zombie.new()
 	_spawn_count += 1
-	z.setup(hp, as_boss, _spawn_count)
+	z.setup(hp, as_boss, _spawn_count, kind)
 	var x := (ROAD_LEFT + ROAD_RIGHT) / 2.0 if as_boss else randf_range(ROAD_LEFT + 30, ROAD_RIGHT - 30)
 	z.position = Vector2(x, SPAWN_Y + (90.0 if as_boss else 0.0))
-	z.stop_y = _nearest_cover_to(z.position.x).front_y()
+	z.stop_y = _stop_line()
+	if as_boss:
+		z.attack_interval = Balance.BOSS_ATTACK_INTERVAL
 	z.attacked.connect(_on_zombie_attack.bind(z))
 	_entities.add_child(z)
 	return z
 
 
-func _nearest_cover_to(x: float) -> Cover:
-	var best := _covers[0]
-	for c in _covers:
-		if absf(c.position.x - x) < absf(best.position.x - x):
-			best = c
-	return best
-
-
 func _on_zombie_attack(z: Zombie) -> void:
 	if not z.alive:
 		return
-	var c := _nearest_cover_to(z.position.x)
-	c.bump()
-	if in_boss and z == boss:
-		var exposed := hero.running or c != _cover
-		var dmg := Balance.boss_damage(GameState.stage) * (1.0 if exposed else Balance.COVER_DAMAGE_MULT)
-		_hero_hp -= dmg
+	var dmg := Balance.zombie_damage(GameState.stage)
+	if z.is_boss:
+		dmg = Balance.boss_damage(GameState.stage) * float(Balance.boss_type(GameState.stage)["atk"])
+	var to_hero := 0.0
+	if wall.broken:
+		to_hero = dmg
+	else:
+		wall.take_damage(dmg)
+	if to_hero > 0.0:
+		_hero_hp -= to_hero
 		hero.hurt()
-		_shake = maxf(_shake, 6.0)
-		DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -110), Balance.format_num(dmg), Color("ff6b6b"))
+		_shake = maxf(_shake, 5.0)
+		DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -110), Balance.format_num(to_hero), Color("ff6b6b"))
+		if _hero_hp <= 0.0:
+			_on_hero_down()
+
+
+func _on_wall_broke() -> void:
+	DamagePopup.spawn(_fx_layer, WALL_POS + Vector2(0, -60), "방벽 붕괴!", Color("ffb4b4"), true)
+	_shake = 10.0
+	for z in _zombies():
+		z.set_stop_y(_stop_line())
+
+
+func _on_wall_rebuilt() -> void:
+	for z in _zombies():
+		if z.position.y < wall.front_y():
+			z.set_stop_y(_stop_line())
+		elif z.position.y < WALL_POS.y + 20.0:
+			z.position.y = wall.front_y()
+			z.set_stop_y(_stop_line())
+
+
+# --- Defenses --------------------------------------------------------------
+
+func _process_wire(delta: float) -> void:
+	for z in _zombies():
+		if wire.covers(z.position):
+			z.speed_mult = 1.0 - Balance.wire_slow(wire.level)
+			if z.take_dot(_hero_dps() * Balance.wire_ratio(wire.level) * delta):
+				wire.twang()
+				_on_zombie_dead(z, z.is_boss)
+		else:
+			z.speed_mult = 1.0
+
+
+func _process_turret(delta: float) -> void:
+	if turret.level <= 0:
+		return
+	var z := _closest_zombie()
+	if z == null:
+		return
+	var aim := _aim_point(z)
+	turret.turn_towards(aim, delta)
+	turret.timer += delta
+	if turret.timer >= Balance.TURRET_INTERVAL:
+		turret.timer = 0.0
+		turret.kick()
+		var dmg := _hero_dps() * Balance.turret_ratio(turret.level) * Balance.TURRET_INTERVAL
+		Bullet.fire(_fx_layer, turret.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
+
+
+func _mines() -> Array[Mine]:
+	var out: Array[Mine] = []
+	for c in _ground_fx.get_children():
+		if c is Mine:
+			out.append(c)
+	return out
+
+
+func _process_mines(delta: float) -> void:
+	var lv := int(GameState.defenses["mine"])
+	if lv <= 0:
+		return
+	var mines := _mines()
+	_mine_timer -= delta
+	if _mine_timer <= 0.0 and mines.size() < Balance.MINE_MAX_ACTIVE:
+		_mine_timer = Balance.MINE_COOLDOWN
+		var m := Mine.new()
+		m.position = Vector2(randf_range(MINE_ZONE.position.x, MINE_ZONE.end.x), randf_range(MINE_ZONE.position.y, MINE_ZONE.end.y))
+		_ground_fx.add_child(m)
+	for m in mines:
+		if not m.armed:
+			continue
+		for z in _zombies():
+			if z.position.distance_to(m.position) <= Mine.TRIGGER_RADIUS:
+				_explode(m, GameState.attack_power() * Balance.mine_mult(lv))
+				break
+
+
+func _explode(m: Mine, dmg: float) -> void:
+	var at := m.position
+	m.queue_free()
+	Explosion.spawn(_fx_layer, at, Balance.MINE_RADIUS)
+	_shake = maxf(_shake, 9.0)
+	DamagePopup.spawn(_fx_layer, at + Vector2(0, -60), "펑! " + Balance.format_num(dmg), Color("ffb347"), true)
+	for z in _zombies():
+		if z.position.distance_to(at) <= Balance.MINE_RADIUS:
+			var was_boss := z.is_boss
+			if z.take_hit(dmg):
+				_on_zombie_dead(z, was_boss)
+	if in_boss:
+		_emit_boss_update()
 
 
 # --- Survivor --------------------------------------------------------------
 
-## Pick the cover closest to where the zombies are, so the survivor
-## visibly repositions as the horde shifts.
-func _best_cover() -> Cover:
-	var zs := _zombies()
-	if zs.is_empty():
-		return _cover
-	var avg := 0.0
-	for z in zs:
-		avg += z.position.x
-	avg /= zs.size()
-	return _nearest_cover_to(avg)
-
-
 func _process_hero(delta: float) -> void:
-	_cover_timer -= delta
-	if _cover_timer <= 0.0 and not in_boss:
-		_cover_timer = COVER_CHECK_SEC
-		_cover = _best_cover()
-
-	var spot := _cover.hide_spot()
-	var to_spot := spot - hero.position
-	if to_spot.length() > 4.0:
-		hero.running = true
-		hero.in_cover = false
-		hero.face_towards(to_spot)
-		hero.aim_angle = to_spot.angle()
-		hero.position += to_spot.normalized() * minf(RUN_SPEED * delta, to_spot.length())
-		_attack_timer = minf(_attack_timer, Balance.ATTACK_INTERVAL * 0.5)
-		return
-	hero.running = false
-	hero.in_cover = true
-
+	_hero_hp = minf(_hero_hp + _hero_hp_max * Balance.HERO_REGEN_PER_SEC * delta, _hero_hp_max)
+	hero.hp_ratio = _hero_hp / _hero_hp_max
 	if _target == null or not is_instance_valid(_target) or not _target.alive:
 		_target = _closest_zombie()
 	if _target == null:
@@ -243,11 +349,11 @@ func _fire_at(z: Zombie) -> void:
 	hero.shoot()
 	var crit := randf() < GameState.crit_chance()
 	var dmg := GameState.attack_power() * randf_range(0.9, 1.1) * (Balance.CRIT_MULT if crit else 1.0)
-	Bullet.fire(_fx_layer, hero.muzzle_position(), _aim_point(z), _on_bullet_hit.bind(z, dmg, crit))
+	Bullet.fire(_fx_layer, hero.muzzle_position(), _aim_point(z), _on_bullet_hit.bind(z, dmg, crit, true))
 	_shake = maxf(_shake, 2.0)
 
 
-func _on_bullet_hit(z: Zombie, dmg: float, crit: bool) -> void:
+func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool) -> void:
 	if not is_instance_valid(z) or not z.alive:
 		return
 	var at := _aim_point(z) + Vector2(0, -40)
@@ -256,7 +362,7 @@ func _on_bullet_hit(z: Zombie, dmg: float, crit: bool) -> void:
 		_shake = 12.0
 		_hit_stop(0.07)
 	else:
-		DamagePopup.spawn(_fx_layer, at, Balance.format_num(dmg), Color.WHITE)
+		DamagePopup.spawn(_fx_layer, at, Balance.format_num(dmg), Color.WHITE if from_hero else Color("9fd3ff"))
 	_spark(_aim_point(z))
 	var was_boss := z.is_boss
 	var killed := z.take_hit(dmg)
@@ -286,12 +392,35 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	var gold_gain := Balance.kill_gold(stage) * mult
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)
-	_target = null
+	if _target == z:
+		_target = null
 	if was_boss:
 		_end_boss(true)
 		DamagePopup.spawn(_fx_layer, Vector2(360, 300), "스테이지 클리어!", Color("9be7a8"), true)
 	else:
 		GameState.register_kill()
+
+
+func _on_hero_down() -> void:
+	DamagePopup.spawn(_fx_layer, Vector2(360, 330), "후퇴! 이전 스테이지로", Color("ffb4b4"), true)
+	_shake = 14.0
+	for z in _zombies():
+		z.retreat()
+	for m in _mines():
+		m.queue_free()
+	var was_boss := in_boss
+	in_boss = false
+	boss = null
+	_target = null
+	_boss_delay = 0.0
+	GameState.retreat_stage()
+	queue_redraw()
+	_hero_hp_max = GameState.max_hp()
+	_hero_hp = _hero_hp_max
+	wall.refill()
+	_spawn_timer = 2.0
+	if was_boss:
+		boss_ended.emit(false)
 
 
 # --- Boss ------------------------------------------------------------------
@@ -301,10 +430,10 @@ func _start_boss() -> void:
 	_boss_time = Balance.BOSS_TIME_LIMIT
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
+	wall.refill()
 	boss = _spawn_zombie(true)
-	boss.attack_interval = Balance.BOSS_ATTACK_INTERVAL
 	_target = boss
-	_cover = _nearest_cover_to(boss.position.x)
+	DamagePopup.spawn(_fx_layer, Vector2(360, 360), "%s형 보스" % boss.boss_kind, Color("ffd0a0"), true)
 	boss_started.emit()
 	_emit_boss_update()
 
@@ -314,7 +443,7 @@ func _process_boss(delta: float) -> void:
 		return
 	_boss_time -= delta
 	_emit_boss_update()
-	if _hero_hp <= 0.0 or _boss_time <= 0.0:
+	if _boss_time <= 0.0:
 		_end_boss(false)
 
 
@@ -328,6 +457,7 @@ func _end_boss(cleared: bool) -> void:
 	in_boss = false
 	if cleared:
 		GameState.boss_cleared()
+		wall.refill()
 		queue_redraw()
 	else:
 		GameState.boss_failed()

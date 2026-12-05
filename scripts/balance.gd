@@ -8,7 +8,6 @@ const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
 const BOSS_TIME_LIMIT := 30.0
 const BOSS_ATTACK_INTERVAL := 1.0
-const COVER_DAMAGE_MULT := 0.5
 
 const ATTACK_INTERVAL := 0.8
 const RESPAWN_DELAY := 0.4
@@ -61,7 +60,7 @@ static func boss_hp(stage: int) -> float:
 
 
 static func boss_damage(stage: int) -> float:
-	return 9.0 * pow(1.08, stage - 1)
+	return 5.0 * pow(1.08, stage - 1)
 
 
 static func base_attack(level: int) -> float:
@@ -102,3 +101,70 @@ static func format_num(value: float) -> String:
 				text = text.substr(0, text.length() - 2)
 			return prefix + text + u[1]
 	return prefix + str(int(floor(v)))
+
+
+# --- Defenses --------------------------------------------------------------
+# Numbers follow the balance thread's "방어 시설 (v2 초안)": every defense
+# scales with the survivor's own firepower or health, so none falls behind.
+
+const DEFENSES: Array[String] = ["wall", "turret", "mine", "wire"]
+const DEFENSE_NAMES := {
+	"wall": "방벽",
+	"turret": "자동 포탑",
+	"mine": "지뢰",
+	"wire": "철조망",
+}
+## Stage number at which each defense unlocks.
+const DEFENSE_UNLOCK := {"wall": 1, "turret": 20, "mine": 40, "wire": 60}
+const DEFENSE_BASE_COST := {"wall": 100.0, "turret": 2000.0, "mine": 15000.0, "wire": 60000.0}
+const DEFENSE_COST_GROWTH := 1.25
+
+const ZOMBIE_ATTACK_INTERVAL := 1.2
+const HERO_REGEN_PER_SEC := 0.02
+const WALL_REBUILD_SEC := 8.0
+const WALL_REBUILD_RATIO := 0.4
+const TURRET_INTERVAL := 0.6
+const MINE_COOLDOWN := 10.0
+const MINE_MAX_ACTIVE := 3
+const MINE_RADIUS := 90.0
+
+## Boss types alternate: tanks need firepower (turret, mines),
+## chargers need survival (wall, wire).
+const BOSS_TANK := {"name": "탱커", "hp": 1.3, "atk": 0.6}
+const BOSS_CHARGER := {"name": "돌격", "hp": 0.8, "atk": 2.0}
+
+
+static func defense_cost(key: String, current_level: int) -> float:
+	return float(DEFENSE_BASE_COST[key]) * pow(DEFENSE_COST_GROWTH, current_level)
+
+
+static func boss_type(stage: int) -> Dictionary:
+	return BOSS_TANK if stage % 2 == 1 else BOSS_CHARGER
+
+
+static func zombie_damage(stage: int) -> float:
+	return 1.0 * pow(1.08, stage - 1)
+
+
+## Wall durability as a share of the survivor's max health.
+static func wall_hp_ratio(level: int) -> float:
+	return 0.3 + 0.05 * level
+
+
+## Turret damage per second as a share of the survivor's damage per second.
+static func turret_ratio(level: int) -> float:
+	return 0.2 + 0.0025 * level
+
+
+## Mine blast damage as a multiple of the survivor's firepower.
+static func mine_mult(level: int) -> float:
+	return 2.0 + 0.04 * level
+
+
+static func wire_slow(level: int) -> float:
+	return minf(0.2 + 0.003 * level, 0.5)
+
+
+## Wire damage per second as a share of the survivor's damage per second.
+static func wire_ratio(level: int) -> float:
+	return 0.1 + 0.0015 * level

@@ -1,0 +1,44 @@
+class_name BarbedWire
+extends Node2D
+## A strip of barbed wire across the road in front of the wall.
+## Zombies inside the strip walk slower and take damage over time.
+
+const HALF_WIDTH := 170.0
+const HALF_DEPTH := 18.0
+
+var level := 0
+var _wobble := 0.0
+
+
+func covers(p: Vector2) -> bool:
+	return level > 0 and absf(p.y - position.y) <= HALF_DEPTH and absf(p.x - position.x) <= HALF_WIDTH
+
+
+func twang() -> void:
+	_wobble = 1.0
+
+
+func _process(delta: float) -> void:
+	if _wobble > 0.0:
+		_wobble = move_toward(_wobble, 0.0, delta * 3.0)
+		queue_redraw()
+
+
+func _draw() -> void:
+	if level <= 0:
+		return
+	var wire := Color("5a5a5a")
+	for row in 2:
+		var y := -8.0 + row * 14.0
+		var pts := PackedVector2Array()
+		var x := -HALF_WIDTH
+		var i := 0
+		while x <= HALF_WIDTH:
+			pts.append(Vector2(x, y + (5.0 if i % 2 == 0 else -5.0) + sin(x * 0.2) * _wobble * 3.0))
+			x += 14.0
+			i += 1
+		draw_polyline(pts, wire, 2.0)
+		for p in pts:
+			draw_line(p + Vector2(-3, -3), p + Vector2(3, 3), wire, 1.5)
+	for x in [-HALF_WIDTH, -HALF_WIDTH / 2.0, 0.0, HALF_WIDTH / 2.0, HALF_WIDTH]:
+		draw_rect(Rect2(Vector2(x - 3, -14), Vector2(6, 26)), Color("6b4a2a"))

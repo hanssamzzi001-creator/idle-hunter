@@ -27,6 +27,7 @@ var _boss_button: Button
 var _stat_points_label: Label
 var _stat_rows := {}
 var _equip_rows := {}
+var _defense_rows := {}
 
 
 func _ready() -> void:
@@ -189,6 +190,12 @@ func _build_bottom_panel() -> void:
 		row["button"].pressed.connect(func() -> void: GameState.upgrade_equip(slot))
 		_equip_rows[slot] = row
 
+	var defense := _make_tab_list(tabs, "방어")
+	for key in Balance.DEFENSES:
+		var row := _make_row(defense, "강화")
+		row["button"].pressed.connect(func() -> void: GameState.upgrade_defense(key))
+		_defense_rows[key] = row
+
 
 func _make_tab_list(tabs: TabContainer, title: String) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
@@ -266,6 +273,36 @@ func _refresh() -> void:
 		row["detail"].text = "%s +%d%%" % [kind, roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)]
 		row["button"].text = "강화\n%s G" % Balance.format_num(cost)
 		row["button"].disabled = gs.gold < cost
+
+	for key in _defense_rows:
+		var row: Dictionary = _defense_rows[key]
+		var lv: int = gs.defenses[key]
+		var name: String = Balance.DEFENSE_NAMES[key]
+		if not gs.defense_unlocked(key):
+			row["title"].text = name + "  (잠김)"
+			row["detail"].text = _defense_effect(key, 1)
+			row["button"].text = "%s\n해금" % Balance.stage_label(int(Balance.DEFENSE_UNLOCK[key]))
+			row["button"].disabled = true
+			continue
+		var cost := gs.defense_cost(key)
+		row["title"].text = name + ("  Lv.%d" % lv if lv > 0 else "  (미건설)")
+		row["detail"].text = _defense_effect(key, lv)
+		row["button"].text = "%s\n%s G" % ["강화" if lv > 0 else "건설", Balance.format_num(cost)]
+		row["button"].disabled = gs.gold < cost
+
+
+func _defense_effect(key: String, lv: int) -> String:
+	var show := maxi(lv, 1)
+	match key:
+		"wall":
+			return "내구도 체력의 %d%%, 서 있는 동안 공격을 막음" % roundi(Balance.wall_hp_ratio(show) * 100.0)
+		"turret":
+			return "생존자 화력의 %.1f%%로 자동 사격" % (Balance.turret_ratio(show) * 100.0)
+		"mine":
+			return "%d초마다 설치, 밟으면 화력 x%.2f 폭발" % [int(Balance.MINE_COOLDOWN), Balance.mine_mult(show)]
+		"wire":
+			return "좀비 속도 -%d%%, 화력의 %.1f%% 가시 피해" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
+	return ""
 
 
 func _on_boss_updated(boss_ratio: float, hero_ratio: float, time_left: float) -> void:
