@@ -112,6 +112,9 @@ func _ellipse(c: Vector2, r: Vector2, color: Color) -> void:
 
 
 func _draw() -> void:
+	if Battle.use_3d:
+		_draw_hp_bar()
+		return
 	_ellipse(Vector2.ZERO, Vector2(20, 7) * (1.0 - hop / 100.0), Color(0, 0, 0, 0.25))
 	var o := Vector2(0, -hop)
 	var step := sin(walk_phase)
@@ -164,6 +167,10 @@ func _draw() -> void:
 	if not gun_behind:
 		_draw_gun(shoulder, aim)
 
+	_draw_hp_bar()
+
+
+func _draw_hp_bar() -> void:
 	var bar := Rect2(Vector2(-22, 8), Vector2(44, 6))
 	draw_rect(bar, Color(0, 0, 0, 0.5))
 	var hp_color := Color("3fb950") if hp_ratio > 0.35 else Color("e5534b")

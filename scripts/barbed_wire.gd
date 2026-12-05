@@ -3,7 +3,7 @@ extends Node2D
 ## A strip of barbed wire across the road in front of the wall.
 ## Zombies inside the strip walk slower and take damage over time.
 
-const HALF_WIDTH := 170.0
+const HALF_WIDTH := 280.0
 const HALF_DEPTH := 18.0
 
 var level := 0
@@ -25,6 +25,8 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if Battle.use_3d:
+		return
 	if level <= 0:
 		return
 	var wire := Color("5a5a5a")

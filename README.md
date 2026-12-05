@@ -22,7 +22,8 @@
 - 오프라인 보상: 최대 12시간, 접속 중 효율의 60%, 광고 보고 2배 (광고는 아직 가짜 연결)
 - 자동 저장(10초마다, 앱이 백그라운드로 갈 때)
 - 움직임 연출: 4방향 달리기, 웅크려 쏘기, 360도 조준, 반동·총구 섬광, 탄환 궤적·불꽃, 좀비 비틀걸음·방벽 두드리기·쓰러짐, 헤드샷 히트스톱·화면 흔들림, 데미지 팝업
-- 그래픽은 모두 임시 도형입니다. 테마가 정해지면 뼈대(스켈레탈) 애니메이션용 캐릭터 에셋으로 바꿉니다.
+- 3D 그래픽: 위에서 내려다보는 고정 카메라. 생존자(위장복 요원)와 좀비는 Mixamo 캐릭터·동작, 방어 시설은 저폴리 3D 모델. 동작은 부드럽게 섞여 바뀌고(걷기 → 공격 → 쓰러짐), 좀비 걷기 속도에 맞춰 발걸음 속도가 바뀝니다.
+- 전투 계산은 2D 평면에서 그대로 돌고, 3D 화면이 매 프레임 같은 화면 위치에 몸체를 그립니다. 체력 막대·데미지 숫자·탄환 궤적은 2D로 위에 겹쳐 그립니다.
 
 ## 구조
 
@@ -34,6 +35,10 @@
 | `scripts/hero.gd`, `scripts/zombie.gd` | 생존자·좀비 그리기와 동작 (나중에 아트 에셋으로 교체) |
 | `scripts/wall.gd`, `turret.gd`, `mine.gd`, `barbed_wire.gd` | 방어 시설 4종 |
 | `scripts/bullet.gd`, `explosion.gd` | 탄환, 폭발 연출 |
+| `scripts/view3d/battle_view_3d.gd` | 3D 전투 화면 (카메라·조명·거리, 캐릭터·방어 시설 동기화) |
+| `scripts/view3d/character_3d.gd` | Mixamo 캐릭터 래퍼 (키 맞추기, 동작 섞기, 피격 번쩍임) |
+| `assets/models/` | `hero.glb`, `zombie.glb` (캐릭터+동작 묶음), `defense/` 방어 시설 모델 |
+| `tools/convert_mixamo.gd` | Mixamo FBX → GLB 묶기 (원본 FBX는 저장소에 넣지 않음) |
 | `scripts/main.gd` | 세로 화면 UI (상단 상태, 하단 성장·장비·방어 탭) |
 | `scripts/ads.gd` | 보상형 광고 연결 지점 (출시 전 AdMob 플러그인으로 교체) |
 | `tests/run_tests.gd` | 공식·진행 로직 자동 점검 |
@@ -45,9 +50,16 @@ godot --path .                                   # 에디터 없이 바로 실�
 godot --headless --path . -s res://tests/run_tests.gd   # 자동 점검
 ```
 
+Mixamo 캐릭터 다시 묶기 (원본 FBX는 공유 폴더 `models/`에 있음):
+
+```
+godot --headless --path . -s res://tools/convert_mixamo.gd -- assets/models/hero.glb hero_char_skin.fbx \
+  idle=hero_char_skin.fbx shoot=hero_shoot.fbx crouch=hero_crouch.fbx hit=hero_hit.fbx "death!=hero_death.fbx"
+```
+
 ## 다음 할 일
 
 - 안드로이드 내보내기 설정과 테스트용 APK 빌드
 - AdMob 보상형 광고, Google Play 결제 플러그인 연결
-- 테마 결정 후 캐릭터·몬스터·배경 에셋 교체
+- 저사양 안드로이드 폰에서 3D 성능 확인 (그림자·안티에일리어싱 단계 조절)
 - 스킬 2종, 장비 등급, 사운드
