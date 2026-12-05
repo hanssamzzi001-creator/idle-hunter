@@ -21,9 +21,9 @@ signal mine_exploded(at: Vector2)
 static var use_3d := false
 
 const AREA_TOP := 110.0
-const AREA_BOTTOM := 1080.0
-## Bottom control bar: the movement stick sits at its left end.
-const PAD_CENTER := Vector2(140, 1180)
+const AREA_BOTTOM := 1280.0  # the battle runs to the bottom edge; the HUD floats over it
+## Movement stick at the bottom right, under the right thumb.
+const PAD_CENTER := Vector2(590, 1150)
 const PAD_GRAB := 115.0
 ## A lurking zombie springs when the survivor comes this close.
 const AMBUSH_RANGE := 150.0
@@ -558,6 +558,14 @@ func set_manual(on: bool) -> void:
 	if on:
 		_pack_gear()
 		_fighting = false
+
+
+## Hidden while a full-screen menu covers the battle.
+func set_stick_visible(on: bool) -> void:
+	_stick_draw.visible = on
+	if not on and _touching:
+		_touching = false
+		stick = Vector2.ZERO
 
 
 func toggle_manual_lock() -> void:

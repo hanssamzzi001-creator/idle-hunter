@@ -1,0 +1,199 @@
+class_name UiKit
+extends RefCounted
+## Shared look for the HUD and menu screens: monochrome + one red, white
+## outline icons (built from SVG text at runtime, so no import step), round
+## buttons and gun silhouettes.
+
+const BG := Color("0d0d10")
+const PANEL := Color("17171b")
+const TILE := Color("1d1d22")
+const LINE := Color("2e2e34")
+const DIM := Color(1, 1, 1, 0.55)
+const WHITE := Color("f2f2f4")
+const ACCENT := Color("e0202a")
+const GOLD := Color("f2c94c")
+
+const _ICONS := {
+	"person": '<circle cx="12" cy="7" r="3.5"/><path d="M4.5 20c.5-4.5 3.5-7 7.5-7s7 2.5 7.5 7"/>',
+	"bag": '<path d="M5 9h14l-1 11H6z"/><path d="M9 9V7a3 3 0 0 1 6 0v2"/><path d="M9 13h6"/>',
+	"shield": '<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/>',
+	"auto": '<path d="M12 4a8 8 0 1 0 8 8"/><path d="M20 4v5h-5"/>',
+	"hand": '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 10.5V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 10.5V6a1.5 1.5 0 0 1 3 0v8c0 4-2.5 6.5-6 6.5-2.5 0-4-1.2-5.5-3.5L4 14a1.5 1.5 0 0 1 2.5-1.5L8 14"/>',
+	"lock": '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+	"x": '<path d="M6 6l12 12M18 6L6 18"/>',
+	"plus": '<path d="M12 5v14M5 12h14"/>',
+	"barrel": '<path d="M2 10h20v4H2z"/><path d="M6 10v4M18 9v6"/>',
+	"mag": '<path d="M8 3h6l1.5 9L14 21H9.5L11 12z"/><path d="M9 7h5.5"/>',
+	"scope": '<circle cx="12" cy="12" r="7.5"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>',
+	"sil": '<path d="M2 10h4v4H2z"/><rect x="6" y="8.5" width="16" height="7" rx="1.5"/><path d="M10 8.5v7M14 8.5v7M18 8.5v7"/>',
+	"helmet": '<path d="M3.5 16a8.5 8.5 0 0 1 17 0v1.5h-17z"/><path d="M12 7.5v5M3.5 17.5h17"/>',
+	"vest": '<path d="M8 3L4 6v14h16V6l-4-3-1.5 3h-5z"/><path d="M4 12h16M12 6v14"/>',
+	"boot": '<path d="M7 3h5v9l6.5 3v4.5H5V15l2-3z"/><path d="M5 17.5h13.5"/>',
+	"suit": '<path d="M8 3L3 6l2 5 2-1v11h10V10l2 1 2-5-5-3-2 2h-2z"/>',
+	"wall": '<path d="M3 8h18v12H3z"/><path d="M3 14h18M9 8v6M15 8v6M6 14v6M12 14v6M18 14v6"/><path d="M5 8l1-3h12l1 3"/>',
+	"turret": '<circle cx="10" cy="13" r="5"/><path d="M14 11h8v3h-8"/><path d="M6 18l-2 3h12l-2-3"/>',
+	"mine": '<ellipse cx="12" cy="15" rx="8" ry="4"/><path d="M12 11V7"/><circle cx="12" cy="6" r="1.5"/>',
+	"wire": '<path d="M2 12c2-3 4 3 6 0s4 3 6 0 4 3 6 0 2 1 2 1"/><path d="M5 9l1.5 3M9 15l1.5-3M13 9l1.5 3M17 15l1.5-3"/>',
+}
+
+## Gun outlines in a 24 x 9 box, for the HUD and the gun cards.
+const GUNS := {
+	"pistol": [[3, 2], [16, 2], [17, 1], [19.5, 1], [19.5, 4], [13.5, 4], [12, 8.5], [8.5, 8.5], [10, 4], [3, 4]],
+	"smg": [[1, 3], [4, 3], [5, 2], [15, 2], [16, 1.5], [21.5, 1.5], [21.5, 3.5], [15, 3.5], [14, 4.5], [12.5, 4.5], [13.5, 8.5], [11, 8.5], [10, 4.5], [7, 4.5], [5, 5.8], [1, 5.8]],
+	"rifle": [[1, 3], [5, 3], [6, 2], [17, 2], [18, 1], [23, 1], [23, 4], [20, 4], [20, 5], [16, 5], [15, 6], [13, 6], [12, 8.5], [9.5, 8.5], [10.5, 5], [6, 5], [4, 7], [1, 7]],
+	"shotgun": [[1, 3.5], [5, 3.5], [6, 2.5], [23, 2.5], [23, 4], [15, 4], [15, 5.2], [9, 5.2], [8, 4.5], [6, 4.5], [4, 7.2], [1, 7.2]],
+}
+
+static var _cache := {}
+
+
+static func icon(name: String, px: int, color := WHITE, width := 1.8) -> Texture2D:
+	var key := "%s/%d/%s/%.1f" % [name, px, color.to_html(), width]
+	if _cache.has(key):
+		return _cache[key]
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#%s" stroke-width="%.1f" stroke-linecap="round" stroke-linejoin="round">%s</svg>' % [color.to_html(false), width, _ICONS[name]]
+	var img := Image.new()
+	img.load_svg_from_string(svg, px / 24.0)
+	var tex := ImageTexture.create_from_image(img)
+	_cache[key] = tex
+	return tex
+
+
+static func box(color: Color, radius := 18, pad := 12, border := 0, border_color := WHITE) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(radius)
+	sb.set_content_margin_all(pad)
+	if border > 0:
+		sb.set_border_width_all(border)
+		sb.border_color = border_color
+	sb.anti_aliasing = true
+	return sb
+
+
+static func style_button(b: Button, color: Color, radius := 18, border := 0, border_color := WHITE) -> void:
+	b.add_theme_stylebox_override("normal", box(color, radius, 6, border, border_color))
+	b.add_theme_stylebox_override("hover", box(color.lightened(0.08), radius, 6, border, border_color))
+	b.add_theme_stylebox_override("pressed", box(color.darkened(0.25), radius, 6, border, border_color))
+	b.add_theme_stylebox_override("disabled", box(Color("2a2a30"), radius, 6, border, Color(border_color, 0.3)))
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
+
+static func label(text: String, size := 24, color := WHITE) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+
+static func place(c: Control, at: Vector2, sz: Vector2) -> Control:
+	c.position = at
+	c.size = sz
+	return c
+
+
+## A round button: white outline ring, icon over a short label.
+static func round_button(icon_name: String, text: String, diameter: float) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.icon = icon(icon_name, int(diameter * 0.4), WHITE, 2.2)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	b.add_theme_font_size_override("font_size", 20)
+	b.add_theme_color_override("font_color", WHITE)
+	b.add_theme_constant_override("h_separation", 0)
+	b.size = Vector2(diameter, diameter)
+	var pad := int(diameter * 0.16)
+	for state in ["normal", "hover", "pressed"]:
+		var sb := box(Color(0.04, 0.04, 0.05, 0.6) if state != "pressed" else Color(ACCENT, 0.5), int(diameter / 2.0), pad, 4, WHITE)
+		sb.content_margin_top = pad
+		sb.content_margin_bottom = pad * 0.5
+		sb.shadow_color = Color(1, 1, 1, 0.18)
+		sb.shadow_size = 6
+		b.add_theme_stylebox_override(state, sb)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	return b
+
+
+## A small red count bubble on a button's top-right.
+static func badge(parent: Control) -> Label:
+	var l := label("", 20, Color.WHITE)
+	var sb := box(ACCENT, 19, 0)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	l.add_theme_stylebox_override("normal", sb)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.custom_minimum_size = Vector2(38, 38)
+	l.position = Vector2(parent.size.x - 32, -8)
+	parent.add_child(l)
+	return l
+
+
+## A gun silhouette scaled into a box; solid or outline only.
+static func gun_shape(key: String, width: float, solid: bool, color := WHITE) -> Control:
+	var holder := Control.new()
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var s := width / 24.0
+	holder.custom_minimum_size = Vector2(width, 9.0 * s)
+	holder.size = holder.custom_minimum_size
+	var pts := PackedVector2Array()
+	for p in GUNS.get(key, GUNS["rifle"]):
+		pts.append(Vector2(p[0], p[1]) * s)
+	if solid:
+		var poly := Polygon2D.new()
+		poly.polygon = pts
+		poly.color = color
+		poly.antialiased = true
+		holder.add_child(poly)
+	else:
+		var glow := Line2D.new()
+		glow.points = pts
+		glow.closed = true
+		glow.width = maxf(3.0, s * 0.45) * 3.0
+		glow.default_color = Color(color, 0.12)
+		glow.joint_mode = Line2D.LINE_JOINT_ROUND
+		holder.add_child(glow)
+		var line := Line2D.new()
+		line.points = pts
+		line.closed = true
+		line.width = maxf(3.0, s * 0.45)
+		line.default_color = color
+		line.joint_mode = Line2D.LINE_JOINT_ROUND
+		line.antialiased = true
+		holder.add_child(line)
+	return holder
+
+
+## What a part level does, in one line.
+static func part_effect(slot: String, lv: int) -> String:
+	var b := roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)
+	match slot:
+		"weapon":
+			return "화력 +%d%%" % b
+		"gloves":
+			return "화력 +%d%% · 연사 +%d%%" % [b, roundi(minf(lv * Balance.MAG_RATE_PER_LEVEL, Balance.MAG_RATE_CAP) * 100.0)]
+		"ring":
+			return "화력 +%d%% · 헤드샷 +%.1f%%" % [b, lv * Balance.SCOPE_CRIT_PER_LEVEL * 100.0]
+		"silencer":
+			return "총소리 거리 -%d%%" % roundi(minf(lv * Balance.SILENCER_PER_LEVEL, Balance.SILENCER_CAP) * 100.0)
+		"boots":
+			return "체력 +%d%% · 발소리 -%d%%" % [b, roundi((1.0 - 1.0 / (1.0 + 0.03 * lv)) * 100.0)]
+	return "체력 +%d%%" % b
+
+
+## What a defense does at a level (level 1 shown before it is built).
+static func defense_effect(key: String, lv: int) -> String:
+	var show := maxi(lv, 1)
+	match key:
+		"wall":
+			return "내구도 체력의 %d%%, 서 있는 동안 공격을 막음" % roundi(Balance.wall_hp_ratio(show) * 100.0)
+		"turret":
+			return "생존자 화력의 %.1f%%로 자동 사격" % (Balance.turret_ratio(show) * 100.0)
+		"mine":
+			return "%d초마다 설치, 밟으면 화력 x%.2f 폭발" % [int(Balance.MINE_COOLDOWN), Balance.mine_mult(show)]
+		"wire":
+			return "좀비 속도 -%d%%, 화력의 %.1f%% 가시 피해" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
+	return ""
