@@ -91,6 +91,36 @@ static func random_spot(room: int, rng: RandomNumberGenerator) -> Vector2:
 	return Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
 
 
+## A dark hiding place in a room: a corner, or tucked beside furniture,
+## away from the door and from where the survivor starts.
+static func hiding_spot(room: int, rng: RandomNumberGenerator) -> Vector2:
+	var r := ROOMS[room].grow(-30.0)
+	var spots: Array[Vector2] = [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+	for f in FURNITURE:
+		if int(f[0]) != room:
+			continue
+		var fr: Rect2 = f[1]
+		var c := fr.get_center()
+		spots.append(Vector2(fr.position.x - 24.0, c.y))
+		spots.append(Vector2(fr.end.x + 24.0, c.y))
+		spots.append(Vector2(c.x, fr.position.y - 24.0))
+		spots.append(Vector2(c.x, fr.end.y + 24.0))
+	var good: Array[Vector2] = []
+	for p in spots:
+		if not r.has_point(p) or p.distance_to(DOORS[room]) < 90.0 or p.distance_to(START_SPOT) < 260.0:
+			continue
+		var blocked := false
+		for f in FURNITURE:
+			if (f[1] as Rect2).grow(12.0).has_point(p):
+				blocked = true
+				break
+		if not blocked:
+			good.append(p)
+	if good.is_empty():
+		return random_spot(room, rng)
+	return good[rng.randi() % good.size()] + Vector2(rng.randf_range(-6, 6), rng.randf_range(-6, 6))
+
+
 ## Wall segments: every room's outline with a gap at its door.
 static func walls() -> Array[PackedVector2Array]:
 	var out: Array[PackedVector2Array] = []

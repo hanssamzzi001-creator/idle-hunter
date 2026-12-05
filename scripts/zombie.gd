@@ -29,6 +29,15 @@ var goal := Vector2.ZERO
 var reach := 30.0
 ## True while it stands at the cover instead of the survivor.
 var at_cover := false
+## Crouched in a corner, still and unseen, until the survivor comes close
+## (or makes noise); then it screams and lunges.
+var lurking := false
+## Seconds left of the scream before the lunge, and of the lunge itself.
+var windup := 0.0
+var lunge := 0.0
+const WINDUP_TIME := 0.55
+const LUNGE_TIME := 1.6
+const LUNGE_MULT := 2.3
 
 ## Animated pose values.
 var flash := 0.0
@@ -55,7 +64,7 @@ func setup(hp_value: float, boss: bool, shirt_index: int, kind := "") -> void:
 	boss_kind = kind
 	_size = 1.8 if boss else 1.0
 	_shirt = SHIRTS[shirt_index % SHIRTS.size()]
-	speed = randf_range(55.0, 70.0)
+	speed = randf_range(62.0, 78.0)
 	wander_speed = randf_range(10.0, 16.0)
 	if boss and kind == Balance.BOSS_TANK["name"]:
 		_size = 2.0
@@ -82,7 +91,16 @@ func alert() -> void:
 		state = State.CHASE
 		goal = position
 		reach = 0.0
+		if lurking:
+			lurking = false
+			windup = WINDUP_TIME
+			lunge = LUNGE_TIME
 		alerted.emit()
+
+
+## Screaming before the lunge.
+func is_screaming() -> bool:
+	return alive and windup > 0.0
 
 
 func is_alert() -> bool:
@@ -91,11 +109,11 @@ func is_alert() -> bool:
 
 ## Speed it is moving at right now, for the walk animation.
 func current_speed() -> float:
-	if not alive or _stagger > 0.0 or state == State.ATTACK:
+	if not alive or _stagger > 0.0 or state == State.ATTACK or windup > 0.0:
 		return 0.0
 	if state == State.WANDER:
-		return 0.0 if _pause > 0.0 else wander_speed
-	return speed * speed_mult
+		return 0.0 if _pause > 0.0 or lurking else wander_speed
+	return speed * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0)
 
 
 func _process(delta: float) -> void:
@@ -110,8 +128,12 @@ func _process(delta: float) -> void:
 		State.WANDER:
 			_wander(delta)
 		State.CHASE:
+			if windup > 0.0:
+				windup -= delta
+				return
+			lunge = maxf(lunge - delta, 0.0)
 			var d := goal - position
-			var step := speed * speed_mult * delta
+			var step := current_speed() * delta
 			if d.length() <= reach:
 				state = State.ATTACK
 			else:
@@ -127,6 +149,8 @@ func _process(delta: float) -> void:
 
 
 func _wander(delta: float) -> void:
+	if lurking:
+		return
 	if _pause > 0.0:
 		_pause -= delta
 		return
@@ -140,9 +164,17 @@ func _wander(delta: float) -> void:
 
 ## Direction it faces (for the 3D body).
 func heading() -> Vector2:
+	if lurking:
+		return FloorMap.ROOMS[home_room].get_center() - position
 	if state == State.WANDER:
 		return _wander_to - position
+	if windup > 0.0 and target_hint != Vector2.ZERO:
+		return target_hint - position
 	return goal - position
+
+
+## Where the survivor is, so a screaming zombie faces them.
+var target_hint := Vector2.ZERO
 
 
 func is_at_cover() -> bool:

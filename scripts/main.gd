@@ -1,9 +1,9 @@
 extends Control
 ## Main screen, portrait and built for one thumb:
-## status bar on top, the auto battle in the middle, and all growth
-## controls in a bottom panel within thumb reach.
+## status bar on top, the battle filling the middle, and a control bar at
+## the bottom (stick, menus, mode) with menus opening as sheets above it.
 
-const PANEL_HEIGHT := 560.0
+const SHEET_HEIGHT := 640.0
 const ROW_HEIGHT := 92.0
 const BG := Color("0b0b0d")
 const PANEL_BG := Color("141417")
@@ -31,6 +31,13 @@ var _weapon_rows := {}
 var _suit_rows := {}
 var _mode_button: Button
 var _mode_text := ""
+var _char_button: Button
+var _growth_button: Button
+var _defense_button: Button
+var _char_sheet: Control
+var _growth_sheet: Control
+var _defense_sheet: Control
+var _char_summary: Label
 var _defense_rows := {}
 
 
@@ -50,7 +57,7 @@ func _ready() -> void:
 
 	_build_top_bar()
 	_build_battle_overlay()
-	_build_bottom_panel()
+	_build_control_bar()
 	if battle.view:
 		var perf := PerfPanel.new(battle.view)
 		perf.position = Vector2(550, Battle.AREA_TOP + 110)  # below the boss bars
@@ -158,15 +165,6 @@ func _build_battle_overlay() -> void:
 	_hero_bar.custom_minimum_size = Vector2(0, 16)
 	_boss_box.add_child(_hero_bar)
 
-	# Idle / direct control. Touching the field switches on its own; the
-	# button locks direct control on (or hands back to idle).
-	_mode_button = Button.new()
-	_mode_button.position = Vector2(20, Battle.AREA_BOTTOM - 66)
-	_mode_button.custom_minimum_size = Vector2(150, 52)
-	_mode_button.add_theme_font_size_override("font_size", 20)
-	_mode_button.pressed.connect(battle.toggle_manual_lock)
-	add_child(_mode_button)
-
 	_boss_button = Button.new()
 	_boss_button.text = "보스 도전"
 	_boss_button.position = Vector2(230, Battle.AREA_TOP + 20)
@@ -188,15 +186,154 @@ func _make_bar(fill: Color) -> ProgressBar:
 	return bar
 
 
-func _build_bottom_panel() -> void:
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	panel.offset_top = -PANEL_HEIGHT
-	add_child(panel)
-	var tabs := TabContainer.new()
-	panel.add_child(tabs)
+## Bottom control bar, all within thumb reach: the movement stick on the
+## left (drawn by the battle), the menu buttons and the mode switch on
+## the right. Each menu opens as a sheet just above the bar.
+func _build_control_bar() -> void:
+	var bar := ColorRect.new()
+	bar.color = PANEL_BG
+	bar.position = Vector2(0, Battle.AREA_BOTTOM)
+	bar.size = Vector2(720, 1280 - Battle.AREA_BOTTOM)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bar)
+	var edge := ColorRect.new()
+	edge.color = Color(ACCENT, 0.5)
+	edge.position = Vector2(0, Battle.AREA_BOTTOM)
+	edge.size = Vector2(720, 2)
+	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(edge)
+	var hint := Label.new()
+	hint.text = "이동"
+	hint.add_theme_font_size_override("font_size", 18)
+	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.35))
+	hint.position = Vector2(Battle.PAD_CENTER.x - 18, Battle.AREA_BOTTOM + 4)
+	add_child(hint)
 
-	var growth := _make_tab_list(tabs, "성장")
+	var x0 := 296.0
+	var w := 200.0
+	var h := 84.0
+	var y0 := Battle.AREA_BOTTOM + 14.0
+	_char_button = _bar_button("캐릭터", Vector2(x0, y0), Vector2(w, h))
+	_growth_button = _bar_button("성장", Vector2(x0 + w + 12, y0), Vector2(w, h))
+	_defense_button = _bar_button("방어", Vector2(x0, y0 + h + 10), Vector2(w, h))
+	_mode_button = _bar_button("", Vector2(x0 + w + 12, y0 + h + 10), Vector2(w, h))
+	_mode_button.pressed.connect(battle.toggle_manual_lock)
+
+	_char_sheet = _build_character_sheet()
+	_growth_sheet = _build_growth_sheet()
+	_defense_sheet = _build_defense_sheet()
+	_char_button.pressed.connect(_toggle_sheet.bind(_char_sheet))
+	_growth_button.pressed.connect(_toggle_sheet.bind(_growth_sheet))
+	_defense_button.pressed.connect(_toggle_sheet.bind(_defense_sheet))
+
+
+func _bar_button(text: String, at: Vector2, sz: Vector2) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.position = at
+	b.size = sz
+	b.add_theme_font_size_override("font_size", 26)
+	_style_bar_button(b, false)
+	add_child(b)
+	return b
+
+
+func _style_bar_button(b: Button, on: bool) -> void:
+	var col := ACCENT if on else ROW_BG
+	b.add_theme_stylebox_override("normal", _box(col, 16, 8))
+	b.add_theme_stylebox_override("hover", _box(col.lightened(0.08), 16, 8))
+	b.add_theme_stylebox_override("pressed", _box(col.darkened(0.2), 16, 8))
+
+
+## A menu sheet that rises above the control bar.
+func _make_sheet(title: String) -> Dictionary:
+	var sheet := PanelContainer.new()
+	sheet.add_theme_stylebox_override("panel", _box(PANEL_BG, 0, 14))
+	sheet.position = Vector2(0, Battle.AREA_BOTTOM - SHEET_HEIGHT)
+	sheet.size = Vector2(720, SHEET_HEIGHT)
+	sheet.visible = false
+	add_child(sheet)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	sheet.add_child(col)
+	var head := HBoxContainer.new()
+	col.add_child(head)
+	var t := Label.new()
+	t.text = title
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	t.add_theme_font_size_override("font_size", 32)
+	head.add_child(t)
+	var close := Button.new()
+	close.text = "닫기"
+	close.custom_minimum_size = Vector2(120, 56)
+	close.add_theme_font_size_override("font_size", 22)
+	close.add_theme_stylebox_override("normal", _box(ROW_BG, 14, 8))
+	close.pressed.connect(_toggle_sheet.bind(sheet))
+	head.add_child(close)
+	return {"sheet": sheet, "col": col}
+
+
+func _toggle_sheet(sheet: Control) -> void:
+	var open := not sheet.visible
+	for s in [_char_sheet, _growth_sheet, _defense_sheet]:
+		s.visible = false
+	sheet.visible = open
+	_style_bar_button(_char_button, _char_sheet.visible)
+	_style_bar_button(_growth_button, _growth_sheet.visible)
+	_style_bar_button(_defense_button, _defense_sheet.visible)
+
+
+func _scroll_list(parent: Control, title := "") -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	if title != "":
+		scroll.name = title
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 10)
+	scroll.add_child(list)
+	return list
+
+
+## Character window: what the survivor carries, with its own tabs to pick
+## the gun, fit gun parts, pick the suit and upgrade armor.
+func _build_character_sheet() -> Control:
+	var s := _make_sheet("캐릭터")
+	var col: VBoxContainer = s["col"]
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _box(ROW_BG, 16, 14))
+	col.add_child(card)
+	_char_summary = Label.new()
+	_char_summary.add_theme_font_size_override("font_size", 24)
+	card.add_child(_char_summary)
+	var tabs := TabContainer.new()
+	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(tabs)
+	var guns := _scroll_list(tabs, "무기")
+	for key in Balance.WEAPON_ORDER:
+		var wrow := _make_row(guns, "장착")
+		wrow["button"].pressed.connect(func() -> void: GameState.equip_weapon(key))
+		_weapon_rows[key] = wrow
+	var parts := _scroll_list(tabs, "개조")
+	_section(parts, "모든 총에 함께 장착됩니다")
+	for slot in Balance.GUN_PARTS:
+		_add_equip_row(parts, slot)
+	var suits := _scroll_list(tabs, "방어복")
+	for key in Balance.SUIT_ORDER:
+		var srow := _make_row(suits, "착용")
+		srow["button"].pressed.connect(func() -> void: GameState.equip_suit(key))
+		_suit_rows[key] = srow
+	var armor := _scroll_list(tabs, "방어구")
+	for slot in Balance.ARMOR_PARTS:
+		_add_equip_row(armor, slot)
+	return s["sheet"]
+
+
+func _build_growth_sheet() -> Control:
+	var s := _make_sheet("성장")
+	var growth := _scroll_list(s["col"])
 	_stat_points_label = Label.new()
 	_stat_points_label.add_theme_color_override("font_color", Color("e8e8e8"))
 	growth.add_child(_stat_points_label)
@@ -204,30 +341,17 @@ func _build_bottom_panel() -> void:
 		var row := _make_row(growth, "+1")
 		row["button"].pressed.connect(func() -> void: GameState.spend_stat(key))
 		_stat_rows[key] = row
+	return s["sheet"]
 
-	var gear := _make_tab_list(tabs, "장비")
-	_section(gear, "총기 선택")
-	for key in Balance.WEAPON_ORDER:
-		var wrow := _make_row(gear, "장착")
-		wrow["button"].pressed.connect(func() -> void: GameState.equip_weapon(key))
-		_weapon_rows[key] = wrow
-	_section(gear, "총기 개조 (모든 총에 장착)")
-	for slot in Balance.GUN_PARTS:
-		_add_equip_row(gear, slot)
-	_section(gear, "방어복 선택")
-	for key in Balance.SUIT_ORDER:
-		var srow := _make_row(gear, "착용")
-		srow["button"].pressed.connect(func() -> void: GameState.equip_suit(key))
-		_suit_rows[key] = srow
-	_section(gear, "방어구 강화")
-	for slot in Balance.ARMOR_PARTS:
-		_add_equip_row(gear, slot)
 
-	var defense := _make_tab_list(tabs, "방어")
+func _build_defense_sheet() -> Control:
+	var s := _make_sheet("방어 장비")
+	var defense := _scroll_list(s["col"])
 	for key in Balance.DEFENSES:
 		var row := _make_row(defense, "강화")
 		row["button"].pressed.connect(func() -> void: GameState.upgrade_defense(key))
 		_defense_rows[key] = row
+	return s["sheet"]
 
 
 func _section(parent: VBoxContainer, text: String) -> void:
@@ -261,18 +385,6 @@ func _part_effect(slot: String, lv: int) -> String:
 	return "체력 +%d%%" % b
 
 
-func _make_tab_list(tabs: TabContainer, title: String) -> VBoxContainer:
-	var scroll := ScrollContainer.new()
-	scroll.name = title
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	tabs.add_child(scroll)
-	var list := VBoxContainer.new()
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation", 10)
-	scroll.add_child(list)
-	return list
-
-
 func _make_row(parent: VBoxContainer, button_text: String) -> Dictionary:
 	var row_panel := PanelContainer.new()
 	row_panel.add_theme_stylebox_override("panel", _box(ROW_BG, 16, 12))
@@ -302,12 +414,11 @@ func _make_row(parent: VBoxContainer, button_text: String) -> Dictionary:
 
 func _process(_delta: float) -> void:
 	var t := "수동 고정" if battle.manual_locked else "직접 조작" if battle.manual else "방치 중"
+	t = "모드: " + t
 	if t != _mode_text:
 		_mode_text = t
 		_mode_button.text = t
-		var col := Color("e0202a") if battle.manual else Color("2a2a30")
-		_mode_button.add_theme_stylebox_override("normal", _box(col, 14, 8))
-		_mode_button.add_theme_stylebox_override("hover", _box(col.lightened(0.1), 14, 8))
+		_style_bar_button(_mode_button, battle.manual)
 
 
 func _refresh() -> void:
@@ -327,6 +438,11 @@ func _refresh() -> void:
 	_boss_button.visible = not in_boss and gs.boss_ready() and not gs.auto_boss
 
 	_stat_points_label.text = "남은 스탯 포인트: %d" % gs.stat_points
+	_growth_button.text = "성장 (%d)" % gs.stat_points if gs.stat_points > 0 else "성장"
+	var wi := gs.weapon_info()
+	_char_summary.text = "총: %s  (사거리 %d)\n방어복: %s\n화력 %s · 체력 %s · 헤드샷 %d%%" % [
+		wi["name"], int(wi["range"]), Balance.SUITS[gs.suit]["name"],
+		Balance.format_num(gs.attack_power()), Balance.format_num(gs.max_hp()), roundi(gs.crit_chance() * 100.0)]
 	var stat_info := {
 		"atk": ["화력 " + Balance.format_num(gs.attack_power()), "포인트당 +5%%  (현재 +%d%%)" % (gs.stats["atk"] * 5)],
 		"hp": ["체력 " + Balance.format_num(gs.max_hp()), "포인트당 +5%%  (현재 +%d%%)" % (gs.stats["hp"] * 5)],
@@ -344,7 +460,7 @@ func _refresh() -> void:
 		var owned: bool = gs.weapon_owned(key)
 		var on: bool = gs.weapon == key
 		wrow["title"].text = str(w["name"]) + ("  (장착 중)" if on else "" if owned else "  (잠김)")
-		wrow["detail"].text = "%s · 초당 피해 x%.2f" % [w["desc"], Balance.weapon_dps_mult(key)]
+		wrow["detail"].text = "%s\n사거리 %d · 초당 피해 x%.2f" % [w["desc"], int(w["range"]), Balance.weapon_dps_mult(key)]
 		wrow["button"].text = "장착 중" if on else "장착" if owned else "%s\n도달 시 획득" % Balance.stage_label(int(w["unlock"]))
 		wrow["button"].disabled = on or not owned
 

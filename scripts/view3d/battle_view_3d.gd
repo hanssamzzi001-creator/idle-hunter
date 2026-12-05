@@ -10,8 +10,8 @@ const HERO_SCENE := preload("res://assets/models/hero.glb")
 const ZOMBIE_SCENE := preload("res://assets/models/zombie.glb")
 const DEF := "res://assets/models/defense/"
 ## Characters are drawn at half life size so more of the street shows.
-const HERO_HEIGHT := 0.93
-const ZOMBIE_HEIGHT := 0.88
+const HERO_HEIGHT := 1.11  # 60% of a 1.85 m person (이드: 50% read small)
+const ZOMBIE_HEIGHT := 1.06
 ## Props shrink by the same amount in height and depth; walls still span the road.
 const PROP_SCALE := 0.5
 ## Root motion of the zombie clips in model units per second, measured
@@ -178,7 +178,7 @@ func _build_lights_and_camera() -> void:
 
 	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 8.6
+	camera.size = 8.6 * Battle.AREA_BOTTOM / 720.0  # same scale whatever the field height
 	camera.near = 1.0
 	camera.far = 60.0
 	world.add_child(camera)
@@ -860,10 +860,10 @@ func _sync_hero(delta: float) -> void:
 	hero3d.rotation.y = lerp_angle(hero3d.rotation.y, _heading(hero3d.position, target), minf(delta * 14.0, 1.0))
 	_hero_light.light_energy = move_toward(_hero_light.light_energy, 0.0, delta * 14.0)
 	_hero_light.position = hero3d.position + Vector3(0, 0.8, 0) + Vector3(0, 0, 0.6).rotated(Vector3.UP, hero3d.rotation.y)
-	_halo.position = hero3d.position + Vector3(0, 1.7, 0.3)
+	_halo.position = hero3d.position + Vector3(0, HERO_HEIGHT * 1.8, 0.3)
 	var yaw := hero3d.rotation.y
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
-	_flash.position = hero3d.position + Vector3(0, 0.85, 0) + fwd * 0.5
+	_flash.position = hero3d.position + Vector3(0, HERO_HEIGHT * 0.9, 0) + fwd * 0.5
 	_flash.look_at(hero3d.position + fwd * 6.0, Vector3.UP)
 	_beam.position = hero3d.position + fwd * 0.1
 	_beam.rotation.y = yaw
@@ -936,6 +936,8 @@ func _add_eyes(c: Character3D, big: bool) -> void:
 	var rest := skel.get_bone_global_rest(skel.find_bone("mixamorig_Head"))
 	var k := (c.height / 1.8) / c.model_scale
 	var r := (0.03 if big else 0.024) * k
+	var eyes: Array = []
+	c.set_meta("eyes", eyes)
 	for side in [-1.0, 1.0]:
 		var e := MeshInstance3D.new()
 		var sm := SphereMesh.new()
@@ -948,6 +950,7 @@ func _add_eyes(c: Character3D, big: bool) -> void:
 		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		e.position = rest.basis.inverse() * (Vector3(side * 0.034, 0.085, 0.095) * k)
 		head.add_child(e)
+		eyes.append(e)
 
 
 func _splatter(at: Vector3, big: bool) -> void:
@@ -1016,7 +1019,15 @@ func _sync_zombies(delta: float) -> void:
 			if hd.length() > 1.0:
 				c.rotation.y = lerp_angle(c.rotation.y, _heading(pos, ground(z.position + hd.normalized() * 40.0)), minf(delta * 6.0, 1.0))
 			var mv := z.current_speed()
-			if z.is_at_cover():
+			for e in c.get_meta("eyes", []):
+				(e as Node3D).visible = not z.lurking
+			if z.lurking:
+				# Crouched low in its corner, eyes shut, barely moving.
+				c.play("crawl", 0.3, 0.06)
+			elif z.is_screaming():
+				if c.current != "scream":
+					c.replay("scream", 0.08, 1.9)
+			elif z.is_at_cover():
 				c.play("attack", 0.2, 1.5)
 			elif mv <= 0.01:
 				c.play("idle", 0.3, 1.0)

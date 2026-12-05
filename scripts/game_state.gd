@@ -111,6 +111,11 @@ func average_hit() -> float:
 	return attack_power() * (1.0 + crit_chance() * (Balance.CRIT_MULT - 1.0))
 
 
+## How far the equipped gun reaches (px on the floor).
+func weapon_range() -> float:
+	return float(weapon_info()["range"])
+
+
 func weapon_info() -> Dictionary:
 	return Balance.WEAPONS[weapon]
 

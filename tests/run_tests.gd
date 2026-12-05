@@ -15,6 +15,7 @@ func _initialize() -> void:
 	_test_defenses()
 	_test_retreat()
 	_test_weapons()
+	_test_ambush()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -147,6 +148,20 @@ func _test_retreat() -> void:
 	st.retreat_stage()
 	check(st.stage == 1, "stage never below 1")
 	st.free()
+
+
+func _test_ambush() -> void:
+	check(Balance.WEAPONS["rifle"]["range"] > Balance.WEAPONS["pistol"]["range"], "rifle reaches further than pistol")
+	check(Balance.WEAPONS["shotgun"]["range"] < Balance.WEAPONS["smg"]["range"], "shotgun is shortest")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for room in FloorMap.ROOMS.size():
+		for i in 5:
+			var p := FloorMap.hiding_spot(room, rng)
+			if FloorMap.room_of(p) != room or not FloorMap.walkable(p):
+				check(false, "hiding spot inside room %d: %s" % [room, p])
+				return
+	check(true, "hiding spots stay inside their rooms")
 
 
 func _test_weapons() -> void:

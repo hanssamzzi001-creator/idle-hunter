@@ -4,6 +4,13 @@ extends RefCounted
 ## never needs to touch game logic. Values match the design doc draft.
 
 const KILLS_PER_STAGE := 10
+## Floor zombies hit harder and take more to bring down than the base
+## curve (bosses keep their own numbers).
+const ZOMBIE_HP_MULT := 1.6
+const ZOMBIE_DMG_MULT := 1.5
+## Share of a floor's zombies that hide in corners and ambush.
+const LURK_SHARE := 0.7
+const TURRET_RANGE := 320.0
 const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
 const BOSS_TIME_LIMIT := 30.0
@@ -48,10 +55,10 @@ const EQUIP_NAMES := {
 ## (beating a chapter boss). Later guns are a little stronger overall.
 const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun"]
 const WEAPONS := {
-	"pistol": {"name": "권총", "dmg": 1.0, "interval": 0.8, "pellets": 1, "unlock": 1, "desc": "한 발씩 정확하게"},
-	"smg": {"name": "기관단총", "dmg": 0.42, "interval": 0.32, "pellets": 1, "unlock": 6, "desc": "빠른 연사"},
-	"rifle": {"name": "돌격소총", "dmg": 0.95, "interval": 0.62, "pellets": 1, "unlock": 16, "desc": "강한 연사"},
-	"shotgun": {"name": "산탄총", "dmg": 0.36, "interval": 1.1, "pellets": 5, "unlock": 31, "desc": "가까운 좀비 여럿을 함께"},
+	"pistol": {"name": "권총", "dmg": 1.0, "interval": 0.8, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게"},
+	"smg": {"name": "기관단총", "dmg": 0.42, "interval": 0.32, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리"},
+	"rifle": {"name": "돌격소총", "dmg": 0.95, "interval": 0.62, "pellets": 1, "unlock": 16, "range": 380, "desc": "강한 연사, 긴 사거리"},
+	"shotgun": {"name": "산탄총", "dmg": 0.36, "interval": 1.1, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께"},
 }
 ## Suits change how the survivor plays (and looks): a light scout suit
 ## is quiet, heavy armor is tough but loud and slow.
