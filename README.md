@@ -50,6 +50,14 @@ godot --path .                                   # 에디터 없이 바로 실�
 godot --headless --path . -s res://tests/run_tests.gd   # 자동 점검
 ```
 
+테스트용 APK (Gradle 없이, 디버그 서명):
+
+```
+godot --headless --path . --export-debug "Android" build/idle-hunter-debug.apk
+```
+
+에디터 설정에 Android SDK(`build-tools/*/apksigner`, `platform-tools/adb`)와 디버그 키스토어 경로가 필요합니다. Google Play 출시용은 target SDK 36이 필요해 Gradle 빌드로 따로 설정합니다.
+
 Mixamo 캐릭터 다시 묶기 (원본 FBX는 공유 폴더 `models/`에 있음):
 
 ```
@@ -59,7 +67,7 @@ godot --headless --path . -s res://tools/convert_mixamo.gd -- assets/models/hero
 
 ## 다음 할 일
 
-- 안드로이드 내보내기 설정과 테스트용 APK 빌드
+- Google Play용 Gradle 빌드 (target SDK 36), 서명된 AAB
 - AdMob 보상형 광고, Google Play 결제 플러그인 연결
 - 저사양 안드로이드 폰에서 3D 성능 확인 (그림자·안티에일리어싱 단계 조절)
 - 스킬 2종, 장비 등급, 사운드
