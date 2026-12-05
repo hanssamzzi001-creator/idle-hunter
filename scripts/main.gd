@@ -28,6 +28,7 @@ var _stat_points_label: Label
 var _stat_rows := {}
 var _equip_rows := {}
 var _weapon_rows := {}
+var _suit_rows := {}
 var _mode_button: Button
 var _mode_text := ""
 var _defense_rows := {}
@@ -205,20 +206,59 @@ func _build_bottom_panel() -> void:
 		_stat_rows[key] = row
 
 	var gear := _make_tab_list(tabs, "장비")
+	_section(gear, "총기 선택")
 	for key in Balance.WEAPON_ORDER:
 		var wrow := _make_row(gear, "장착")
 		wrow["button"].pressed.connect(func() -> void: GameState.equip_weapon(key))
 		_weapon_rows[key] = wrow
-	for slot in Balance.EQUIP_SLOTS:
-		var row := _make_row(gear, "강화")
-		row["button"].pressed.connect(func() -> void: GameState.upgrade_equip(slot))
-		_equip_rows[slot] = row
+	_section(gear, "총기 개조 (모든 총에 장착)")
+	for slot in Balance.GUN_PARTS:
+		_add_equip_row(gear, slot)
+	_section(gear, "방어복 선택")
+	for key in Balance.SUIT_ORDER:
+		var srow := _make_row(gear, "착용")
+		srow["button"].pressed.connect(func() -> void: GameState.equip_suit(key))
+		_suit_rows[key] = srow
+	_section(gear, "방어구 강화")
+	for slot in Balance.ARMOR_PARTS:
+		_add_equip_row(gear, slot)
 
 	var defense := _make_tab_list(tabs, "방어")
 	for key in Balance.DEFENSES:
 		var row := _make_row(defense, "강화")
 		row["button"].pressed.connect(func() -> void: GameState.upgrade_defense(key))
 		_defense_rows[key] = row
+
+
+func _section(parent: VBoxContainer, text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 22)
+	l.add_theme_color_override("font_color", Color("e0202a"))
+	parent.add_child(l)
+
+
+func _add_equip_row(parent: VBoxContainer, slot: String) -> void:
+	var row := _make_row(parent, "강화")
+	row["button"].pressed.connect(func() -> void: GameState.upgrade_equip(slot))
+	_equip_rows[slot] = row
+
+
+## What a part level does, for its row.
+func _part_effect(slot: String, lv: int) -> String:
+	var b := roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)
+	match slot:
+		"weapon":
+			return "화력 +%d%%" % b
+		"gloves":
+			return "화력 +%d%% · 연사 +%d%%" % [b, roundi(minf(lv * Balance.MAG_RATE_PER_LEVEL, Balance.MAG_RATE_CAP) * 100.0)]
+		"ring":
+			return "화력 +%d%% · 헤드샷 +%.1f%%" % [b, lv * Balance.SCOPE_CRIT_PER_LEVEL * 100.0]
+		"silencer":
+			return "총소리 거리 -%d%% (적이 덜 깨어남)" % roundi(minf(lv * Balance.SILENCER_PER_LEVEL, Balance.SILENCER_CAP) * 100.0)
+		"boots":
+			return "체력 +%d%% · 발소리 -%d%%" % [b, roundi((1.0 - 1.0 / (1.0 + 0.03 * lv)) * 100.0)]
+	return "체력 +%d%%" % b
 
 
 func _make_tab_list(tabs: TabContainer, title: String) -> VBoxContainer:
@@ -308,16 +348,25 @@ func _refresh() -> void:
 		wrow["button"].text = "장착 중" if on else "장착" if owned else "%s\n도달 시 획득" % Balance.stage_label(int(w["unlock"]))
 		wrow["button"].disabled = on or not owned
 
+	for key in _suit_rows:
+		var srow: Dictionary = _suit_rows[key]
+		var su: Dictionary = Balance.SUITS[key]
+		var have: bool = gs.suit_owned(key)
+		var worn: bool = gs.suit == key
+		srow["title"].text = str(su["name"]) + ("  (착용 중)" if worn else "" if have else "  (잠김)")
+		srow["detail"].text = str(su["desc"])
+		srow["button"].text = "착용 중" if worn else "착용" if have else "%s\n도달 시 획득" % Balance.stage_label(int(su["unlock"]))
+		srow["button"].disabled = worn or not have
+
 	for slot in _equip_rows:
 		var row: Dictionary = _equip_rows[slot]
 		var lv: int = gs.equip[slot]
-		var kind := "화력" if slot in Balance.ATTACK_SLOTS else "체력"
 		var cost := gs.upgrade_cost(slot)
 		var tier_name := ""
 		if slot in ["helmet", "armor"]:
 			tier_name = Balance.ARMOR_TIER_NAMES[Balance.armor_tier(lv)]
 		row["title"].text = "%s%s  +%d" % [(tier_name + " ") if tier_name != "" else "", Balance.EQUIP_NAMES[slot], lv]
-		row["detail"].text = "%s +%d%%" % [kind, roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)]
+		row["detail"].text = _part_effect(slot, lv)
 		row["button"].text = "강화\n%s G" % Balance.format_num(cost)
 		row["button"].disabled = gs.gold < cost
 

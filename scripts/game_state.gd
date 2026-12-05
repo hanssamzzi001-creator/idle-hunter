@@ -16,11 +16,12 @@ var xp := 0.0
 var gold := 0.0
 var stat_points := 0
 var stats := {"atk": 0, "hp": 0, "crit": 0}
-var equip := {"weapon": 0, "gloves": 0, "ring": 0, "helmet": 0, "armor": 0, "boots": 0}
+var equip := {"weapon": 0, "gloves": 0, "ring": 0, "silencer": 0, "helmet": 0, "armor": 0, "boots": 0}
 ## Defense levels. 0 means not built yet; the wall starts built.
 var defenses := {"wall": 1, "turret": 0, "mine": 0, "wire": 0}
-## Equipped weapon (Balance.WEAPONS key).
+## Equipped weapon (Balance.WEAPONS key) and suit (Balance.SUITS key).
 var weapon := "pistol"
+var suit := "assault"
 var stage := 1
 var max_stage := 1
 var kills_in_stage := 0
@@ -72,11 +73,38 @@ func max_hp() -> float:
 		equip_levels += int(equip[s])
 	return Balance.base_hp(level) \
 		* (1.0 + Balance.STAT_BONUS_PER_POINT * int(stats["hp"])) \
-		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels)
+		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
+		* float(Balance.SUITS[suit]["hp"])
 
 
 func crit_chance() -> float:
-	return minf(Balance.CRIT_BASE + Balance.CRIT_PER_POINT * int(stats["crit"]), Balance.CRIT_CAP)
+	var c := Balance.CRIT_BASE + Balance.CRIT_PER_POINT * int(stats["crit"]) + Balance.SCOPE_CRIT_PER_LEVEL * int(equip["ring"])
+	return minf(c, Balance.CRIT_CAP)
+
+
+## Seconds between shots with the extended magazine.
+func fire_interval() -> float:
+	var faster := minf(Balance.MAG_RATE_PER_LEVEL * int(equip["gloves"]), Balance.MAG_RATE_CAP)
+	return float(weapon_info()["interval"]) * (1.0 - faster)
+
+
+## Gunshots carry this share of their normal distance.
+func shot_noise_mult() -> float:
+	return 1.0 - minf(Balance.SILENCER_PER_LEVEL * int(equip["silencer"]), Balance.SILENCER_CAP)
+
+
+func suit_info() -> Dictionary:
+	return Balance.SUITS[suit]
+
+
+func suit_owned(key: String) -> bool:
+	return max_stage >= int(Balance.SUITS[key]["unlock"])
+
+
+func equip_suit(key: String) -> void:
+	if suit_owned(key) and key != suit:
+		suit = key
+		changed.emit()
 
 
 func average_hit() -> float:
@@ -99,14 +127,14 @@ func equip_weapon(key: String) -> void:
 
 ## Survivor damage per second (the turret and wire scale with it).
 func hero_dps() -> float:
-	return average_hit() / Balance.ATTACK_INTERVAL * Balance.weapon_dps_mult(weapon)
+	return average_hit() / Balance.ATTACK_INTERVAL * Balance.weapon_dps_mult(weapon) * float(weapon_info()["interval"]) / fire_interval()
 
 
 func kills_per_minute() -> float:
 	var w := weapon_info()
 	var per_shot := average_hit() * float(w["dmg"]) * int(w["pellets"])
 	var hits := ceilf(Balance.monster_hp(stage) / per_shot)
-	var seconds := hits * float(w["interval"]) + Balance.WALK_TIME_EST
+	var seconds := hits * fire_interval() + Balance.WALK_TIME_EST
 	return 60.0 / seconds
 
 
@@ -277,6 +305,7 @@ func to_dict() -> Dictionary:
 		"equip": equip,
 		"defenses": defenses,
 		"weapon": weapon,
+		"suit": suit,
 		"stage": stage,
 		"max_stage": max_stage,
 		"kills_in_stage": kills_in_stage,
@@ -303,6 +332,9 @@ func from_dict(d: Dictionary) -> void:
 	defenses["wall"] = maxi(1, int(defenses["wall"]))
 	stage = maxi(1, int(d.get("stage", 1)))
 	max_stage = maxi(stage, int(d.get("max_stage", stage)))
+	suit = str(d.get("suit", "assault"))
+	if not Balance.SUITS.has(suit) or not suit_owned(suit):
+		suit = "assault"
 	weapon = str(d.get("weapon", "pistol"))
 	if not Balance.WEAPONS.has(weapon) or not weapon_owned(weapon):
 		weapon = "pistol"

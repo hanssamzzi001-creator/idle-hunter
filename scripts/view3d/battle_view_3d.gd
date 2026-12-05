@@ -64,17 +64,6 @@ var overlay: Control
 var _laser: Line2D
 
 const RED := Color("e0202a")
-## Rooms in battle-field pixels. "at" is the share of the stage's kills
-## after which the room counts as searched and its lights come on.
-const ROOMS := [
-	{"rect": Rect2(-40, 560, 800, 200), "floor": "wood", "at": -1.0, "lit": 0.2},
-	{"rect": Rect2(150, 270, 420, 290), "floor": "tile", "at": 0.3, "lit": 0.2},
-	{"rect": Rect2(-40, 270, 190, 290), "floor": "check", "at": 0.6, "lit": 0.26},
-	{"rect": Rect2(570, 270, 190, 290), "floor": "check", "at": 0.9, "lit": 0.26},
-	{"rect": Rect2(-40, -80, 800, 350), "floor": "concrete", "at": 1.0, "lit": 0.26},
-]
-
-
 func _init(b: Battle) -> void:
 	battle = b
 	overlay = Control.new()
@@ -144,13 +133,28 @@ func _ready() -> void:
 	battle.mine_exploded.connect(_on_mine_exploded)
 
 
-## The point on the 3D ground under a pixel of the 2D battle field.
+## The point on the 3D ground under a world pixel. The camera is
+## orthographic, so this is a fixed linear map, and scrolling the camera
+## by some world pixels moves everything on screen by exactly that much.
 func ground(p: Vector2) -> Vector3:
-	var origin := camera.project_ray_origin(p)
-	var dir := camera.project_ray_normal(p)
-	if absf(dir.y) < 0.0001:
-		return origin
+	return _g0 + _gx * p.x + _gy * p.y
+
+
+var _g0 := Vector3.ZERO
+var _gx := Vector3.RIGHT
+var _gy := Vector3.BACK
+var _cam_home := Vector3.ZERO
+
+
+func _ground_ray(cam: Camera3D, p: Vector2) -> Vector3:
+	var origin := cam.project_ray_origin(p)
+	var dir := cam.project_ray_normal(p)
 	return origin + dir * (-origin.y / dir.y)
+
+
+## World pixel -> screen pixel, for 2D things drawn over the view.
+func to_screen(p: Vector2) -> Vector2:
+	return p - battle.scroll
 
 
 func _heading(from: Vector3, to: Vector3) -> float:
@@ -173,13 +177,20 @@ func _build_lights_and_camera() -> void:
 	world.add_child(we)
 
 	camera = Camera3D.new()
-	camera.fov = 32.0
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 8.6
 	camera.near = 1.0
-	camera.far = 120.0
+	camera.far = 60.0
 	world.add_child(camera)
 	# Almost straight down, like searching a floor plan.
 	camera.look_at_from_position(Vector3(0, 14.2, 4.3), Vector3.ZERO)
 	camera.current = true
+	_cam_home = camera.position
+	_g0 = _ground_ray(camera, Vector2.ZERO)
+	_gx = _ground_ray(camera, Vector2(100, 0)) - _g0
+	_gx /= 100.0
+	_gy = _ground_ray(camera, Vector2(0, 100)) - _g0
+	_gy /= 100.0
 
 
 func _mat(color: Color, rough := 0.9, metal := 0.0) -> StandardMaterial3D:
@@ -300,44 +311,26 @@ func _build_floor() -> void:
 	_wall_top.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_wall_top.albedo_color = Color("070708")
 	var textures := {}
-	for r in ROOMS:
-		var kind: String = r["floor"]
+	for i in FloorMap.ROOMS.size():
+		var kind: String = FloorMap.FLOORS[i]
 		if not textures.has(kind):
 			textures[kind] = _floor_texture(kind)
 		var m := _room_mat(textures[kind])
-		_floor_quad(r["rect"], m, 0.9 if kind == "check" else 1.6)
-		_rooms.append({"mats": [m], "at": r["at"], "lit": r["lit"], "level": 0.0, "rect": r["rect"]})
-	# Walls: the corridor's sides, the side rooms' ends, the outer walls.
-	var L := 150.0
-	var R := 570.0
-	for x in [L, R]:
-		_wall(Vector2(x, 270), Vector2(x, 380))
-		_wall(Vector2(x, 450), Vector2(x, 560))
-	_wall(Vector2(-40, 270), Vector2(L, 270))
-	_wall(Vector2(R, 270), Vector2(760, 270))
-	_wall(Vector2(-40, 560), Vector2(L, 560))
-	_wall(Vector2(R, 560), Vector2(760, 560))
-	_wall(Vector2(14, -80), Vector2(14, 720))
-	_wall(Vector2(706, -80), Vector2(706, 720))
+		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6)
+		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
+	for seg in FloorMap.walls():
+		_wall(seg[0], seg[1])
 	# Furniture, grey, part of its room's light.
-	var furn: Array = [
-		[0, Rect2(560, 600, 110, 50)], [0, Rect2(40, 690, 70, 30)],
-		[1, Rect2(170, 300, 60, 40)], [1, Rect2(500, 330, 50, 30)],
-		[2, Rect2(30, 300, 90, 70)], [2, Rect2(30, 470, 50, 60)],
-		[3, Rect2(600, 290, 80, 110)], [3, Rect2(640, 480, 40, 60)],
-		[4, Rect2(60, 140, 120, 60)], [4, Rect2(540, 120, 110, 50)], [4, Rect2(300, 130, 50, 30)],
-	]
 	var grey := _floor_texture("concrete")
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 51
-	for f in furn:
+	var rug := _floor_texture("check")
+	for f in FloorMap.FURNITURE:
 		var room: Dictionary = _rooms[f[0]]
 		var rr: Rect2 = f[1]
+		var h: float = f[2]
 		var p := ground(rr.position)
 		var q := ground(rr.end)
-		var m := _room_mat(grey, Color(0.8, 0.8, 0.82))
+		var m := _room_mat(rug if h < 0.05 else grey, Color(0.5, 0.5, 0.54) if h < 0.05 else Color(0.8, 0.8, 0.82))
 		room["mats"].append(m)
-		var h := rng.randf_range(0.25, 0.55)
 		_box(Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0), m)
 	for n in world.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -550,8 +543,8 @@ func _build_hero() -> void:
 	# Soft pool of light around the survivor (no shadow).
 	_halo = OmniLight3D.new()
 	_halo.light_color = Color("f2f0ea")
-	_halo.light_energy = 0.9
-	_halo.omni_range = 1.9
+	_halo.light_energy = 2.2
+	_halo.omni_range = 2.6
 	_halo.omni_attenuation = 1.4
 	world.add_child(_halo)
 	# Flashlight: the one shadowed light.
@@ -627,7 +620,7 @@ func _attach_gun() -> void:
 	# Barrel (-Z) toward the model's front (+Z), raised to make up for the
 	# kneeling pose leaning forward.
 	var want := Basis.looking_at(Vector3(0, 0.5, 1).normalized(), Vector3.UP)
-	gun.basis = (rest.basis.inverse() * want).scaled(Vector3.ONE * k)
+	gun.basis = (rest.basis.inverse() * want).scaled(Vector3.ONE * k * 1.3)
 	gun.position = rest.basis.inverse() * (Vector3(0.0, -0.1, 0.16) * k)
 	_gun = gun
 	_build_gun_mesh()
@@ -646,23 +639,33 @@ var _vest_tier := -1
 var _armor_nodes: Array[Node3D] = []
 
 
+func _gun_signature() -> String:
+	var sig := GameState.weapon
+	for p in Balance.GUN_PARTS:
+		sig += str(Balance.part_tier(GameState.equip[p]))
+	return sig
+
+
 func _on_gear_changed() -> void:
-	if GameState.weapon != _gun_kind:
+	if _gun_signature() != _gun_kind:
 		_build_gun_mesh()
-	if Balance.armor_tier(GameState.equip["helmet"]) != _helmet_tier or Balance.armor_tier(GameState.equip["armor"]) != _vest_tier:
+	if Balance.armor_tier(GameState.equip["helmet"]) != _helmet_tier or Balance.armor_tier(GameState.equip["armor"]) != _vest_tier or GameState.suit != _suit:
 		_build_armor()
+
+
+var _suit := ""
 
 
 ## Gun shape follows the equipped weapon (meters on a 1.85 m person;
 ## barrel along -Z).
 func _build_gun_mesh() -> void:
-	_gun_kind = GameState.weapon
+	_gun_kind = _gun_signature()
 	for c in _gun.get_children():
 		c.queue_free()
 	var metal := _mat(Color("23272e"), 0.4, 0.6)
 	var dark := _mat(Color("3a3f48"), 0.6)
 	var tip := -0.68
-	match _gun_kind:
+	match GameState.weapon:
 		"pistol":
 			_box(Vector3(0.045, 0.07, 0.2), Vector3(0, 0.0, -0.36), metal, _gun)
 			_box(Vector3(0.04, 0.11, 0.05), Vector3(0, -0.07, -0.3), dark, _gun)
@@ -684,6 +687,29 @@ func _build_gun_mesh() -> void:
 			_box(Vector3(0.04, 0.04, 0.22), Vector3(0, 0.03, -0.56), metal, _gun)
 			_box(Vector3(0.05, 0.13, 0.06), Vector3(0, -0.08, -0.08), metal, _gun)
 			_box(Vector3(0.06, 0.1, 0.22), Vector3(0, 0.0, 0.22), dark, _gun)
+	# Parts: each shows once fitted and grows with its tier.
+	var red := _mat(RED, 0.5)
+	var bt := Balance.part_tier(GameState.equip["weapon"])
+	if bt > 0:  # heavy barrel shroud with cooling slots
+		_box(Vector3(0.07, 0.07, 0.12 + bt * 0.04), Vector3(0, 0.03, tip + 0.1), dark, _gun)
+		if bt >= 3:
+			_box(Vector3(0.075, 0.012, 0.1), Vector3(0, 0.07, tip + 0.1), red, _gun)
+	var mt := Balance.part_tier(GameState.equip["gloves"])
+	if mt > 0:  # longer magazine, a drum at the top tier
+		if mt >= 3:
+			_box(Vector3(0.12, 0.14, 0.14), Vector3(0, -0.12, tip * 0.45), metal, _gun)
+		else:
+			_box(Vector3(0.045, 0.14 + mt * 0.06, 0.06), Vector3(0, -0.1 - mt * 0.03, tip * 0.45), metal, _gun)
+	var st := Balance.part_tier(GameState.equip["ring"])
+	if st > 0:  # scope on top, red lens at the top tier
+		_box(Vector3(0.05 + st * 0.01, 0.06, 0.16 + st * 0.05), Vector3(0, 0.1, tip * 0.4), metal, _gun)
+		if st >= 3:
+			_box(Vector3(0.05, 0.05, 0.01), Vector3(0, 0.1, tip * 0.4 - 0.12), red, _gun)
+	var ct := Balance.part_tier(GameState.equip["silencer"])
+	if ct > 0:  # suppressor on the muzzle
+		var len := 0.14 + ct * 0.06
+		_box(Vector3(0.06, 0.06, len), Vector3(0, 0.03, tip - len / 2.0), dark, _gun)
+		tip -= len
 	_gun_tip = Node3D.new()
 	_gun_tip.position = Vector3(0, 0.03, tip)
 	_gun.add_child(_gun_tip)
@@ -697,14 +723,44 @@ func _build_armor() -> void:
 	_armor_nodes.clear()
 	_helmet_tier = Balance.armor_tier(GameState.equip["helmet"])
 	_vest_tier = Balance.armor_tier(GameState.equip["armor"])
+	_suit = GameState.suit
 	var k := (HERO_HEIGHT / 1.85) / hero3d.model_scale
+	# The suit sets the outline seen from above: a dark slim scout, the
+	# standard kit, or a bulky heavy suit with oversized plates.
+	hero3d.tint(Color(0.35, 0.37, 0.4) if _suit == "scout" else Color(1.35, 1.33, 1.3) if _suit == "heavy" else Color.WHITE)
+	if _suit == "scout":
+		var hood := _part("mixamorig_Head", Vector3(0, 0.07, -0.03), k)
+		if hood:
+			var hm := MeshInstance3D.new()
+			var hs := SphereMesh.new()
+			hs.radius = 0.17
+			hs.height = 0.3
+			hm.mesh = hs
+			var black := StandardMaterial3D.new()
+			black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			black.albedo_color = Color("0c0d10")
+			hm.material_override = black
+			hood.add_child(hm)
+			_box(Vector3(0.1, 0.02, 0.01), Vector3(0, 0.0, 0.135), _mat(RED, 0.5), hood)
+		var cape := _part("mixamorig_Spine2", Vector3(0, 0.0, -0.14), k)
+		if cape:
+			_box(Vector3(0.42, 0.5, 0.03), Vector3(0, -0.15, 0), _mat(Color("0c0d10"), 1.0), cape)
+		return
+	var big := 1.4 if _suit == "heavy" else 1.0
+	if _suit == "heavy":
+		_helmet_tier = maxi(_helmet_tier, 1)
+		_vest_tier = maxi(_vest_tier, 1)
+		var back := _part("mixamorig_Spine2", Vector3(0, -0.02, -0.17), k)
+		if back:
+			_box(Vector3(0.5, 0.5, 0.1), Vector3.ZERO, _mat(Color("8a8d94"), 0.9), back)
+			_box(Vector3(0.36, 0.03, 0.02), Vector3(0, 0.12, -0.045), _mat(RED, 0.5), back)
 	var shell := _mat(Color("44474d"), 0.95)
-	var plate := _mat(Color("2c2e33"), 0.95)
+	var plate := _mat(Color("7a7d84") if _suit == "heavy" else Color("2c2e33"), 0.95)
 	var red := _mat(RED, 0.5)
 	if _helmet_tier > 0:
 		var node := _part("mixamorig_Head", Vector3(0, 0.135, -0.015), k)
 		if node:
-			var r := [0.0, 0.122, 0.128, 0.134][_helmet_tier] as float
+			var r := ([0.0, 0.122, 0.128, 0.134][_helmet_tier] as float) * (1.12 if big > 1.0 else 1.0)
 			var dome := MeshInstance3D.new()
 			var sm := SphereMesh.new()
 			sm.radius = r
@@ -733,8 +789,8 @@ func _build_armor() -> void:
 			var node := _part(arm, Vector3(0, 0.035, 0), k)
 			if node == null:
 				continue
-			var w := [0.0, 0.1, 0.12, 0.14][t] as float
-			_box(Vector3(w, 0.03 + t * 0.012, 0.1 + t * 0.015), Vector3.ZERO, plate, node)
+			var w := ([0.0, 0.1, 0.12, 0.14][t] as float) * big
+			_box(Vector3(w, (0.03 + t * 0.012) * big, (0.1 + t * 0.015) * big), Vector3.ZERO, plate, node)
 			if t >= 3:
 				_box(Vector3(w * 0.9, 0.012, 0.025), Vector3(0, 0.03, 0), red, node)
 
@@ -760,7 +816,7 @@ func _part(bone: String, offset_m: Vector3, k: float) -> Node3D:
 ## Screen point of the rifle's muzzle, for tracers.
 func hero_muzzle() -> Vector2:
 	if _gun_tip:
-		return camera.unproject_position(_gun_tip.global_position)
+		return camera.unproject_position(_gun_tip.global_position) + battle.scroll
 	return battle.hero.position + Vector2(0, -20)
 
 
@@ -768,14 +824,14 @@ func hero_muzzle() -> Vector2:
 func aim_point(z: Zombie) -> Vector2:
 	var c: Character3D = _zombies.get(z.get_instance_id())
 	if c:
-		return camera.unproject_position(c.global_position + Vector3(0, c.height * 0.75, 0))
+		return camera.unproject_position(c.global_position + Vector3(0, c.height * 0.75, 0)) + battle.scroll
 	return z.position + Vector2(0, -20)
 
 
 ## Screen point of the turret's barrel end.
 func turret_muzzle() -> Vector2:
 	if _turret_head:
-		return camera.unproject_position(_turret_root.global_position + _turret_light.position)
+		return camera.unproject_position(_turret_root.global_position + _turret_light.position) + battle.scroll
 	return battle.turret.position
 
 
@@ -783,7 +839,7 @@ func _sync_laser() -> void:
 	var t: Variant = battle._target
 	_laser.visible = t != null and is_instance_valid(t) and (t as Zombie).alive and _hero_dead <= 0.0
 	if _laser.visible:
-		_laser.points = PackedVector2Array([hero_muzzle(), aim_point(t)])
+		_laser.points = PackedVector2Array([to_screen(hero_muzzle()), to_screen(aim_point(t))])
 
 
 func _on_hero_shot(_muzzle: Vector2) -> void:
@@ -804,7 +860,7 @@ func _sync_hero(delta: float) -> void:
 	hero3d.rotation.y = lerp_angle(hero3d.rotation.y, _heading(hero3d.position, target), minf(delta * 14.0, 1.0))
 	_hero_light.light_energy = move_toward(_hero_light.light_energy, 0.0, delta * 14.0)
 	_hero_light.position = hero3d.position + Vector3(0, 0.8, 0) + Vector3(0, 0, 0.6).rotated(Vector3.UP, hero3d.rotation.y)
-	_halo.position = hero3d.position + Vector3(0, 1.0, 0)
+	_halo.position = hero3d.position + Vector3(0, 1.7, 0.3)
 	var yaw := hero3d.rotation.y
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	_flash.position = hero3d.position + Vector3(0, 0.85, 0) + fwd * 0.5
@@ -997,6 +1053,7 @@ var _close_cam: Camera3D
 
 func _process(delta: float) -> void:
 	_time += delta
+	camera.position = _cam_home + _gx * battle.scroll.x + _gy * battle.scroll.y
 	if _close_cam and _gun:
 		var c := _gun.global_position
 		var yaw := hero3d.rotation.y
