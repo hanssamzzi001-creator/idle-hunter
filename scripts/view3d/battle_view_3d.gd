@@ -1033,12 +1033,16 @@ func _new_zombie(z: Zombie) -> Character3D:
 		height *= 1.45
 	elif z.is_boss:
 		height *= 1.3
+	elif z.kind == "brute":
+		height *= 1.35
+	elif z.kind == "runner":
+		height *= 0.9
 	var c := Character3D.new(ZOMBIE_SCENE, height)
 	world.add_child(c)
 	c.position = ground(z.position)
 	c.rotation.y = 0.0
 	c.override_material(_boss_mat if z.is_boss else _shade_mat)
-	_add_eyes(c, z.is_boss)
+	_add_eyes(c, z.is_boss or z.kind == "brute")
 	c.play("run" if _is_charger(z) else "walk", 0.0)
 	if c.anim:
 		c.anim.seek(randf() * c.anim.current_animation_length, true)
@@ -1112,7 +1116,7 @@ func _sync_blood(delta: float) -> void:
 
 
 func _is_charger(z: Zombie) -> bool:
-	return z.is_boss and z.boss_kind != Balance.BOSS_TANK["name"]
+	return (z.is_boss and z.boss_kind != Balance.BOSS_TANK["name"]) or z.kind == "runner"
 
 
 func _sync_zombies(delta: float) -> void:

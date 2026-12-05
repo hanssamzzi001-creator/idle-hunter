@@ -55,18 +55,22 @@ var _rng := RandomNumberGenerator.new()
 
 
 var boss_kind := ""
+## Floor zombie kind (Balance.ZOMBIE_KINDS key); bosses keep "walker".
+var kind := "walker"
+## Multiplier on hits against the wall (brutes smash cover).
+var wall_mult := 1.0
 
 
-func setup(hp_value: float, boss: bool, shirt_index: int, kind := "") -> void:
+func setup(hp_value: float, boss: bool, shirt_index: int, kind_name := "") -> void:
 	max_hp = hp_value
 	hp = hp_value
 	is_boss = boss
-	boss_kind = kind
+	boss_kind = kind_name if boss else ""
 	_size = 1.8 if boss else 1.0
 	_shirt = SHIRTS[shirt_index % SHIRTS.size()]
 	speed = randf_range(62.0, 78.0)
 	wander_speed = randf_range(10.0, 16.0)
-	if boss and kind == Balance.BOSS_TANK["name"]:
+	if boss and kind_name == Balance.BOSS_TANK["name"]:
 		_size = 2.0
 		_shirt = Color("6b7a5a")
 		speed = 26.0
@@ -74,6 +78,16 @@ func setup(hp_value: float, boss: bool, shirt_index: int, kind := "") -> void:
 		_size = 1.6
 		_shirt = Color("c0392b")
 		speed = 58.0
+	if not boss and Balance.ZOMBIE_KINDS.has(kind_name):
+		kind = kind_name
+		var k: Dictionary = Balance.ZOMBIE_KINDS[kind]
+		speed *= float(k["speed"])
+		wall_mult = float(k["wall_dmg"])
+		if kind == "brute":
+			_size = 1.35
+			_shirt = Color("6a4a3a")
+		elif kind == "runner":
+			_size = 0.9
 	_rng.randomize()
 
 

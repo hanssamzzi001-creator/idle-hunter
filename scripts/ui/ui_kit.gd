@@ -189,11 +189,11 @@ static func defense_effect(key: String, lv: int) -> String:
 	var show := maxi(lv, 1)
 	match key:
 		"wall":
-			return "내구도 체력의 %d%%, 서 있는 동안 공격을 막음" % roundi(Balance.wall_hp_ratio(show) * 100.0)
+			return "내구도 체력의 %d%% · 뒤에서 받는 피해 -%d%% · 전투 뒤 자동 수리" % [roundi(Balance.wall_hp_ratio(show) * 100.0), roundi(Balance.WALL_COVER_REDUCTION * 100.0)]
 		"turret":
-			return "생존자 화력의 %.1f%%로 자동 사격" % (Balance.turret_ratio(show) * 100.0)
+			return "옆·뒤로 오는 좀비 우선 사격 · 화력의 %d%%" % roundi(Balance.turret_ratio(show) * 100.0)
 		"mine":
-			return "%d초마다 설치, 밟으면 화력 x%.2f 폭발" % [int(Balance.MINE_COOLDOWN), Balance.mine_mult(show)]
+			return "좀비 무리가 오는 길목에 설치 · 화력 x%.1f 폭발 (브루트 대응)" % Balance.mine_mult(show)
 		"wire":
-			return "좀비 속도 -%d%%, 화력의 %.1f%% 가시 피해" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
+			return "좀비 속도 -%d%% · 화력의 %.1f%% 가시 피해 (러너 대응)" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
 	return ""

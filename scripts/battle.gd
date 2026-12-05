@@ -210,6 +210,7 @@ func _new_floor() -> void:
 		for k in FloorMap.ROOM_WEIGHTS[room]:
 			pool.append(room)
 	pool.shuffle()
+	_kind_tip()
 	for i in count:
 		var room: int = pool[i % pool.size()]
 		var lurk := _rng.randf() < Balance.LURK_SHARE
@@ -217,6 +218,14 @@ func _new_floor() -> void:
 		z.home_room = room
 		z.lurking = lurk
 	queue_redraw()
+
+
+## The first floor a new zombie kind appears on says how to answer it.
+func _kind_tip() -> void:
+	for key in Balance.ZOMBIE_KIND_ORDER:
+		var k: Dictionary = Balance.ZOMBIE_KINDS[key]
+		if k.has("tip") and GameState.stage == int(k["from"]):
+			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), "%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"), true)
 
 
 ## A screen point (for announcements) in world pixels.
@@ -266,6 +275,7 @@ func _wake_zombies(delta: float) -> void:
 		sleeping.shuffle()
 		for i in mini(Balance.WAKE_PACK, sleeping.size()):
 			_alert(sleeping[i])
+		_mine_timer = minf(_mine_timer, 0.5)
 
 
 func _process_floor(delta: float) -> void:
@@ -326,8 +336,10 @@ func _zombies() -> Array[Zombie]:
 
 func _spawn_zombie(as_boss: bool, at: Vector2) -> Zombie:
 	var stage := GameState.stage
-	var hp := Balance.monster_hp(stage) * Balance.ZOMBIE_HP_MULT
 	var kind := ""
+	if not as_boss:
+		kind = Balance.zombie_kind_for(stage, _rng.randf())
+	var hp := Balance.monster_hp(stage) * Balance.ZOMBIE_HP_MULT * float(Balance.ZOMBIE_KINDS.get(kind, {"hp": 1.0})["hp"])
 	if as_boss:
 		var bt := Balance.boss_type(stage)
 		hp = Balance.boss_hp(stage) * float(bt["hp"])
@@ -402,12 +414,15 @@ func _alert(z: Zombie) -> void:
 func _on_zombie_attack(z: Zombie) -> void:
 	if not z.alive:
 		return
-	var dmg := Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT
+	var dmg := Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * float(Balance.ZOMBIE_KINDS[z.kind]["dmg"])
 	if z.is_boss:
 		dmg = Balance.boss_damage(GameState.stage) * float(Balance.boss_type(GameState.stage)["atk"])
 	if wall.deployed and not wall.broken and z.position.distance_to(wall.front_point(z.position)) < 20.0:
-		wall.take_damage(dmg)
+		wall.take_damage(dmg * z.wall_mult)
 		return
+	if wall.deployed and not wall.broken:
+		# Fighting from behind standing cover.
+		dmg *= 1.0 - Balance.WALL_COVER_REDUCTION
 	_hero_hp -= dmg
 	hero.hurt()
 	_shake = maxf(_shake, 5.0)
@@ -469,7 +484,7 @@ func _process_wire(delta: float) -> void:
 func _process_turret(delta: float) -> void:
 	if turret.level <= 0 or not turret.deployed:
 		return
-	var z := _closest_threat(Balance.TURRET_RANGE)
+	var z := _flank_threat()
 	if z == null:
 		return
 	var aim := _aim_point(z)
@@ -480,6 +495,27 @@ func _process_turret(delta: float) -> void:
 		turret.kick()
 		var dmg := _hero_dps() * Balance.turret_ratio(turret.level) * Balance.TURRET_INTERVAL
 		Bullet.fire(_fx_layer, view.turret_muzzle() if view else turret.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
+
+
+## The turret watches the flanks: a zombie well off the survivor's line of
+## fire comes first, otherwise the nearest one in reach.
+func _flank_threat() -> Zombie:
+	var best: Zombie = null
+	var best_score := INF
+	for z in _zombies():
+		if not _can_see(z, Balance.TURRET_RANGE):
+			continue
+		var d := z.position.distance_to(hero.position)
+		var off := absf(_threat_dir.angle_to(z.position - hero.position))
+		var score := d * (0.4 if off > 0.9 else 1.0)
+		if z == _target:
+			score *= 1.5
+		if score < best_score:
+			best_score = score
+			best = z
+	if best == null and in_boss and boss != null and boss.alive and _can_see(boss, Balance.TURRET_RANGE):
+		best = boss
+	return best
 
 
 func _mines() -> Array[Mine]:
@@ -496,12 +532,20 @@ func _process_mines(delta: float) -> void:
 		return
 	var mines := _mines()
 	_mine_timer -= delta
-	# Thrown toward the threat while fighting.
+	# Laid on the path of the zombies coming in (a fresh set each wave),
+	# or toward the threat when nothing is coming yet.
 	if _fighting and _mine_timer <= 0.0 and mines.size() < Balance.MINE_MAX_ACTIVE:
 		_mine_timer = Balance.MINE_COOLDOWN
-		var m := Mine.new()
+		var coming := _nearest_charger()
 		var d := _threat_dir.rotated(_rng.randf_range(-0.35, 0.35))
-		m.position = hero.position + d * _rng.randf_range(150.0, 200.0)
+		var dist := _rng.randf_range(150.0, 200.0)
+		if coming != null:
+			var way := FloorMap.path(hero.position, coming.position)
+			var aim: Vector2 = way[0] if way.size() > 0 else coming.position
+			d = (aim - hero.position).normalized().rotated(_rng.randf_range(-0.2, 0.2))
+			dist = minf(dist, hero.position.distance_to(aim))
+		var m := Mine.new()
+		m.position = hero.position + d * dist
 		_ground_fx.add_child(m)
 	for m in mines:
 		if not m.armed:
@@ -691,6 +735,8 @@ func _nearest_charger() -> Zombie:
 
 func _process_hero(delta: float) -> void:
 	_aim_left = maxf(_aim_left - delta, 0.0)
+	if _nearest_charger() == null and not in_boss:
+		wall.repair(delta)
 	_hero_hp = minf(_hero_hp + _hero_hp_max * Balance.HERO_REGEN_PER_SEC * delta, _hero_hp_max)
 	hero.hp_ratio = _hero_hp / _hero_hp_max
 	visited[FloorMap.room_of(hero.position)] = true
@@ -875,7 +921,7 @@ func _spark(at: Vector2) -> void:
 
 func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	var stage := GameState.stage
-	var mult := Balance.BOSS_REWARD_MULT if was_boss else 1.0
+	var mult := Balance.BOSS_REWARD_MULT if was_boss else float(Balance.ZOMBIE_KINDS[z.kind]["reward"])
 	var gold_gain := Balance.kill_gold(stage) * mult
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)

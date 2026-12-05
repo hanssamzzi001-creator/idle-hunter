@@ -179,17 +179,47 @@ const DEFENSE_NAMES := {
 	"mine": "지뢰",
 	"wire": "철조망",
 }
-## Stage number at which each defense unlocks.
-const DEFENSE_UNLOCK := {"wall": 1, "turret": 20, "mine": 40, "wire": 60}
-const DEFENSE_BASE_COST := {"wall": 100.0, "turret": 2000.0, "mine": 15000.0, "wire": 60000.0}
-const DEFENSE_COST_GROWTH := 1.25
+## Stage number at which each defense unlocks: each arrives with the
+## zombie it answers (wire with runners, turret with packs from every
+## door, mines with brutes).
+const DEFENSE_UNLOCK := {"wall": 1, "wire": 10, "turret": 20, "mine": 30}
+const DEFENSE_BASE_COST := {"wall": 100.0, "wire": 500.0, "turret": 1500.0, "mine": 5000.0}
+const DEFENSE_COST_GROWTH := 1.20
+## Behind a standing wall the survivor takes this much less damage.
+const WALL_COVER_REDUCTION := 0.3
+## Share of the wall's durability repaired per second when no zombie is coming.
+const WALL_REPAIR_PER_SEC := 0.1
+
+# --- Zombie kinds ------------------------------------------------------------
+## Floor zombies besides the plain walker. Each kind shows up from its
+## stage on, as this share of the floor, and one defense answers it.
+const ZOMBIE_KINDS := {
+	"walker": {"name": "워커", "hp": 1.0, "dmg": 1.0, "speed": 1.0, "wall_dmg": 1.0, "reward": 1.0, "from": 1, "share": 1.0},
+	"runner": {"name": "러너", "hp": 0.6, "dmg": 0.8, "speed": 1.9, "wall_dmg": 1.0, "reward": 1.0, "from": 10, "share": 0.25,
+		"tip": "빠른 좀비! 철조망으로 늦출 수 있어요"},
+	"brute": {"name": "브루트", "hp": 4.0, "dmg": 2.0, "speed": 0.7, "wall_dmg": 2.5, "reward": 2.5, "from": 30, "share": 0.12,
+		"tip": "방벽을 부수는 덩치! 지뢰로 잡으세요"},
+}
+const ZOMBIE_KIND_ORDER: Array[String] = ["walker", "runner", "brute"]
+
+
+## Pick a floor zombie's kind for this stage (r in 0..1).
+static func zombie_kind_for(stage: int, r: float) -> String:
+	var acc := 0.0
+	for key in ["brute", "runner"]:
+		var k: Dictionary = ZOMBIE_KINDS[key]
+		if stage >= int(k["from"]):
+			acc += float(k["share"])
+			if r < acc:
+				return key
+	return "walker"
 
 const ZOMBIE_ATTACK_INTERVAL := 1.2
 const HERO_REGEN_PER_SEC := 0.005
 const WALL_REBUILD_SEC := 8.0
 const WALL_REBUILD_RATIO := 0.4
 const TURRET_INTERVAL := 0.6
-const MINE_COOLDOWN := 10.0
+const MINE_COOLDOWN := 6.0
 const MINE_MAX_ACTIVE := 3
 const MINE_RADIUS := 90.0
 
@@ -217,19 +247,20 @@ static func wall_hp_ratio(level: int) -> float:
 
 
 ## Turret damage per second as a share of the survivor's damage per second.
+## It covers the flanks: zombies away from the survivor's line of fire first.
 static func turret_ratio(level: int) -> float:
-	return 0.2 + 0.0025 * level
+	return 0.35 + 0.01 * level
 
 
 ## Mine blast damage as a multiple of the survivor's firepower.
 static func mine_mult(level: int) -> float:
-	return 2.0 + 0.04 * level
+	return 3.0 + 0.1 * level
 
 
 static func wire_slow(level: int) -> float:
-	return minf(0.2 + 0.003 * level, 0.5)
+	return minf(0.3 + 0.01 * level, 0.6)
 
 
 ## Wire damage per second as a share of the survivor's damage per second.
 static func wire_ratio(level: int) -> float:
-	return 0.1 + 0.0015 * level
+	return 0.15 + 0.005 * level
