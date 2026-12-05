@@ -129,7 +129,7 @@ func _ready() -> void:
 		world.add_child(close)
 		var hp := hero3d.position
 		if "turret" in OS.get_cmdline_user_args():
-			hp = ground(Battle.TURRET_POS)
+			hp = ground(battle.turret.position)
 		if "zombies" in OS.get_cmdline_user_args():
 			hp = ground(Vector2(360, 330))
 		if "front" in OS.get_cmdline_user_args():
@@ -201,9 +201,9 @@ func _box(size3: Vector3, pos: Vector3, mat: Material, parent: Node3D = null) ->
 	return mi
 
 
-func _road_half_width() -> float:
-	var y := Battle.WALL_POS.y
-	return (ground(Vector2(Battle.ROAD_RIGHT, y)).x - ground(Vector2(Battle.ROAD_LEFT, y)).x) / 2.0
+## Meters per battle-field pixel near the middle of the floor.
+func _px_m() -> float:
+	return (ground(Vector2(460, 450)).x - ground(Vector2(360, 450)).x) / 100.0
 
 
 ## Small grey floor textures, made in code so the build stays light.
@@ -308,8 +308,8 @@ func _build_floor() -> void:
 		_floor_quad(r["rect"], m, 0.9 if kind == "check" else 1.6)
 		_rooms.append({"mats": [m], "at": r["at"], "lit": r["lit"], "level": 0.0, "rect": r["rect"]})
 	# Walls: the corridor's sides, the side rooms' ends, the outer walls.
-	var L := Battle.ROAD_LEFT
-	var R := Battle.ROAD_RIGHT
+	var L := 150.0
+	var R := 570.0
 	for x in [L, R]:
 		_wall(Vector2(x, 270), Vector2(x, 380))
 		_wall(Vector2(x, 450), Vector2(x, 560))
@@ -346,19 +346,11 @@ func _build_floor() -> void:
 ## Rooms ahead light up as the stage's kills come in; a new stage is a
 ## new, dark floor (the survivor's own room keeps a dim light).
 func _sync_rooms(delta: float) -> void:
-	if GameState.stage != _stage:
-		var first := _stage < 0
-		_stage = GameState.stage
-		for r in _rooms:
-			if r["at"] > 0.0 and not first:
-				r["level"] = 0.0
-	var progress := float(GameState.kills_in_stage) / float(Balance.KILLS_PER_STAGE)
-	if battle.in_boss:
-		progress = 1.0
-	for r in _rooms:
-		var on: bool = not _dark or progress >= r["at"]
+	for i in _rooms.size():
+		var r := _rooms[i]
+		var on: bool = not _dark or battle.room_cleared(i)
 		var want: float = r["lit"] if on else 0.0
-		r["level"] = move_toward(r["level"], want, delta * 0.8)
+		r["level"] = move_toward(r["level"], want, delta * (0.8 if on else 2.0))
 		var flicker := 1.0
 		if on and r["level"] < want:
 			flicker = 0.4 + 0.6 * float(fmod(_time * 13.0, 1.0) > 0.35)
@@ -406,12 +398,11 @@ func _model_width(n: Node3D) -> float:
 func _build_defenses() -> void:
 	_wall_root = Node3D.new()
 	world.add_child(_wall_root)
-	_wall_root.position = ground(Battle.WALL_POS)
 	_rubble = Node3D.new()
 	_wall_root.add_child(_rubble)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
-	var hw := _road_half_width()
+	var hw := Wall.HALF_WIDTH * _px_m()
 	var stone := _mat(Color("5f5a52"))
 	for i in 14:
 		var s := rng.randf_range(0.12, 0.25)
@@ -421,11 +412,9 @@ func _build_defenses() -> void:
 
 	_wire_root = Node3D.new()
 	world.add_child(_wire_root)
-	_wire_root.position = ground(Battle.WIRE_POS)
 
 	_turret_root = Node3D.new()
 	world.add_child(_turret_root)
-	_turret_root.position = ground(Battle.TURRET_POS)
 	_turret_light = OmniLight3D.new()
 	_turret_light.light_color = Color("ffc070")
 	_turret_light.omni_range = 4.0
@@ -443,8 +432,13 @@ func _sync_defenses(delta: float) -> void:
 			_wall_model.queue_free()
 		_wall_model = _load_model("cover_lv%d.glb" % tier)
 		_wall_root.add_child(_wall_model)
-		var ws := _road_half_width() * 2.0 / _model_width(_wall_model)
+		var ws := Wall.HALF_WIDTH * 2.0 * _px_m() / _model_width(_wall_model)
 		_wall_model.scale = Vector3(ws, ws * PROP_SCALE, ws * PROP_SCALE)
+	# Portable gear: follows the battle's placement, pops up when set out.
+	_place(_wall_root, w, w.deployed, delta)
+	_place(_wire_root, battle.wire, battle.wire.deployed and battle.wire.level > 0, delta)
+	_place(_turret_root, battle.turret, battle.turret.deployed and battle.turret.level > 0, delta)
+	_turret_root.rotation.y = 0.0
 	_wall_model.visible = not w.broken
 	_rubble.visible = w.broken
 	_wall_model.position.x = randf_range(-1.0, 1.0) * w._shake * 0.06
@@ -458,7 +452,7 @@ func _sync_defenses(delta: float) -> void:
 		if wt > 0:
 			var m := _load_model("wire_lv%d.glb" % wt)
 			_wire_root.add_child(m)
-			var s := _road_half_width() * 2.0 / _model_width(m)
+			var s := BarbedWire.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
 			m.scale = Vector3(s, s * PROP_SCALE, s * PROP_SCALE)
 	_wire_root.rotation.z = sin(_time * 30.0) * battle.wire._wobble * 0.03
 
@@ -511,6 +505,14 @@ func _sync_defenses(delta: float) -> void:
 		if not seen.has(id):
 			(_mines[id] as Node3D).queue_free()
 			_mines.erase(id)
+
+
+func _place(root: Node3D, n: Node2D, on: bool, delta: float) -> void:
+	root.position = ground(n.position)
+	root.rotation.y = -n.rotation
+	var k := move_toward(root.scale.x, 1.0 if on else 0.0, delta * 6.0)
+	root.scale = Vector3.ONE * maxf(k, 0.001)
+	root.visible = k > 0.01
 
 
 func _flash_at(pos: Vector3, color: Color, energy: float, radius: float, time: float) -> void:
@@ -795,8 +797,9 @@ func _on_hero_down() -> void:
 
 func _sync_hero(delta: float) -> void:
 	var h := battle.hero
-	# Stand a step back so the body clears the barricade.
-	hero3d.position = ground(h.position) + Vector3(0, 0, 0.15)
+	var prev := hero3d.position
+	hero3d.position = ground(h.position)
+	var walk_speed := (hero3d.position - prev).length() / maxf(delta, 0.0001)
 	var target := ground(h.position + Vector2.from_angle(h.aim_angle) * 120.0)
 	hero3d.rotation.y = lerp_angle(hero3d.rotation.y, _heading(hero3d.position, target), minf(delta * 14.0, 1.0))
 	_hero_light.light_energy = move_toward(_hero_light.light_energy, 0.0, delta * 14.0)
@@ -817,10 +820,14 @@ func _sync_hero(delta: float) -> void:
 	if _hero_dead > 0.0:
 		_hero_dead -= delta
 		return
-	var any_target := not battle.zombies().is_empty()
-	hero3d.play("crouch" if any_target else "idle", 0.3)
+	var any_target := battle._target != null and is_instance_valid(battle._target)
+	if battle.hero_moving():
+		# Crouched sneak; the clip covers about 0.32 m/s on this body.
+		hero3d.play("cwalk", 0.25, clampf(walk_speed / 0.32, 0.5, 2.5))
+	else:
+		hero3d.play("crouch" if any_target else "idle", 0.3)
 	if _arm_aim:
-		_arm_aim.influence = move_toward(_arm_aim.influence, 1.0 if any_target else 0.0, delta * 4.0)
+		_arm_aim.influence = move_toward(_arm_aim.influence, 1.0 if any_target or battle.hero_moving() else 0.0, delta * 4.0)
 	# Recoil: the rifle kicks back along its own axis on each shot.
 	if _gun:
 		if _gun_rest == Vector3.ZERO:
@@ -949,13 +956,18 @@ func _sync_zombies(delta: float) -> void:
 		c.position = pos
 		c.set_flash(z.flash)
 		if z.alive:
-			c.rotation.y = lerp_angle(c.rotation.y, _heading(pos, hero3d.position), minf(delta * 6.0, 1.0))
+			var hd := z.heading()
+			if hd.length() > 1.0:
+				c.rotation.y = lerp_angle(c.rotation.y, _heading(pos, ground(z.position + hd.normalized() * 40.0)), minf(delta * 6.0, 1.0))
+			var mv := z.current_speed()
 			if z.is_at_cover():
 				c.play("attack", 0.2, 1.5)
+			elif mv <= 0.01:
+				c.play("idle", 0.3, 1.0)
 			else:
-				var clip := "run" if _is_charger(z) else "walk"
+				var clip := "run" if _is_charger(z) or (z.is_alert() and mv > 45.0) else "walk"
 				var ref: float = CLIP_SPEED[clip] * c.model_scale
-				c.play(clip, 0.25, clampf(speed / ref, 0.6, 3.0) if speed > 0.01 else 1.0)
+				c.play(clip, 0.25, clampf(speed / ref, 0.4, 3.0) if speed > 0.01 else 1.0)
 		elif z.hp <= 0.0:
 			_zombies.erase(id)
 			c.set_flash(0.0)

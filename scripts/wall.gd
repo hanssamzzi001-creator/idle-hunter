@@ -7,12 +7,14 @@ extends Node2D
 signal broke
 signal rebuilt
 
-const HALF_WIDTH := 210.0
+const HALF_WIDTH := 62.0
 
 var level := 1
 var max_hp := 1.0
 var hp := 1.0
 var broken := false
+## Set up in front of the survivor while a fight is on; packed away otherwise.
+var deployed := false
 
 var _shake := 0.0
 var _rebuild_timer := 0.0
@@ -35,8 +37,19 @@ func refill() -> void:
 	queue_redraw()
 
 
-func front_y() -> float:
-	return position.y - 30.0
+## True when a zombie at p is on the far side of the deployed cover,
+## within its width: it has to break through the cover first.
+func blocks(p: Vector2) -> bool:
+	if not deployed or broken:
+		return false
+	var local := (p - position).rotated(-rotation)
+	return absf(local.x) <= HALF_WIDTH + 14.0 and local.y < 0.0
+
+
+## Spot on the cover's front a zombie at p walks up to.
+func front_point(p: Vector2) -> Vector2:
+	var local := (p - position).rotated(-rotation)
+	return position + Vector2(clampf(local.x, -HALF_WIDTH + 10.0, HALF_WIDTH - 10.0), -26.0).rotated(rotation)
 
 
 func take_damage(amount: float) -> void:
@@ -117,10 +130,12 @@ func _draw() -> void:
 
 
 func _draw_bar(color: Color, ratio: float, _label: String) -> void:
-	# In 3D the bar sits on the zombie side so it never covers the survivor.
-	var r := Rect2(Vector2(-60, -44 if Battle.use_3d else 28), Vector2(120, 8))
+	# Kept level on screen, just above the cover, however the cover turns.
+	draw_set_transform(Vector2.ZERO, -rotation)
+	var r := Rect2(Vector2(-40, -46), Vector2(80, 7))
 	draw_rect(r, Color(0, 0, 0, 0.45))
 	draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(ratio, 0.0, 1.0), r.size.y)), color)
+	draw_set_transform(Vector2.ZERO)
 
 
 func _bag(c: Vector2, w: float, h: float) -> void:

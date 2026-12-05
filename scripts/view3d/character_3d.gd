@@ -5,7 +5,7 @@ extends Node3D
 ## height in meters, whatever units the source model used.
 
 ## Clips that repeat; everything else plays once and holds the last frame.
-const LOOPING := ["idle", "shoot", "crouch", "walk", "run", "crawl", "attack", "bite"]
+const LOOPING := ["idle", "shoot", "crouch", "cwalk", "walk", "run", "crawl", "attack", "bite"]
 
 var anim: AnimationPlayer
 var model: Node3D
