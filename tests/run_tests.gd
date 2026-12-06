@@ -16,6 +16,9 @@ func _initialize() -> void:
 	_test_retreat()
 	_test_weapons()
 	_test_ambush()
+	_test_gun_grades()
+	_test_zone_specials()
+	_test_agent_skills()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -46,13 +49,18 @@ func _test_format() -> void:
 func _test_curves() -> void:
 	check(is_equal_approx(Balance.exp_to_next(1), 100.0), "exp L1")
 	check(Balance.exp_to_next(50) > Balance.exp_to_next(49), "exp grows")
-	check(is_equal_approx(Balance.monster_hp(1), 20.0), "monster hp s1")
-	check(is_equal_approx(Balance.boss_hp(1), 200.0), "boss hp s1")
-	# A level-matched hero should beat the stage boss inside the time limit
-	# for the early game, with some margin.
+	check(is_equal_approx(Balance.monster_hp(1), 25.0 * 0.55), "monster hp s1 (early ramp)")
+	check(is_equal_approx(Balance.early_ramp(4), 1.0), "early ramp ends at stage 4")
+	check(is_equal_approx(Balance.boss_hp(1), 250.0 * 0.55), "boss hp s1")
+	# A hero who has spent their points and gold (as the auto-play
+	# simulation does) should beat the early stage bosses in time.
 	for s in [1, 5, 10]:
 		var st := _new_state()
-		st.level = s + 1
+		st.level = s + 2
+		st.stats["atk"] = 2 * (s + 1)
+		st.stats["hp"] = s + 1
+		for slot in st.equip.keys():
+			st.equip[slot] = s
 		var time_to_kill: float = ceilf(Balance.boss_hp(s) * float(Balance.boss_type(s)["hp"]) / st.average_hit()) * Balance.ATTACK_INTERVAL
 		var wall_hp: float = st.max_hp() * Balance.wall_hp_ratio(1)
 		var time_to_die: float = (st.max_hp() + wall_hp) / (Balance.boss_damage(s) * float(Balance.boss_type(s)["atk"])) * Balance.BOSS_ATTACK_INTERVAL
@@ -124,7 +132,11 @@ func _test_defenses() -> void:
 	st.max_stage = int(Balance.DEFENSE_UNLOCK["turret"])
 	check(st.defense_unlocked("turret"), "turret unlocks at its stage")
 	check(st.upgrade_defense("turret"), "turret built")
-	check(Balance.wire_slow(1000) <= 0.5, "wire slow capped at 50%")
+	check(Balance.wire_slow(1000) <= 0.65, "wire slow capped at 65%")
+	check(Balance.zombie_kind_for(1, 0.0) == "walker", "only walkers on stage 1")
+	check(Balance.zombie_kind_for(10, 0.0) == "runner", "runners from stage 10")
+	check(Balance.zombie_kind_for(30, 0.05) == "brute", "brutes from stage 30")
+	check(Balance.zombie_kind_for(30, 0.99) == "walker", "walkers stay the main kind")
 	var b := _new_state()
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b.defenses["wall"] == 2 and b.defenses["turret"] == 1, "defenses saved")
@@ -186,3 +198,57 @@ func _test_weapons() -> void:
 	check(Balance.armor_tier(0) == 0 and Balance.armor_tier(1) == 1 and Balance.armor_tier(25) == 3, "armor tiers")
 	st.free()
 	b.free()
+
+
+func _test_zone_specials() -> void:
+	check(Balance.zombie_kind_for(50, 0.1, "fire") == "burner", "fire floor: burner in the special share")
+	check(Balance.zombie_kind_for(50, 0.1, "flood") == "bloater", "flood floor: bloater")
+	check(Balance.zombie_kind_for(50, 0.1, "blackout") == "shadow", "blackout floor: shadow")
+	check(Balance.zombie_kind_for(50, 0.1) != "burner", "no theme: no specials")
+	var counts := {}
+	for i in 1000:
+		var k := Balance.zombie_kind_for(50, i / 1000.0, "fire")
+		counts[k] = counts.get(k, 0) + 1
+	check(absi(int(counts.get("burner", 0)) - 250) <= 2, "a quarter of a fire floor burns (%s)" % counts)
+	check(counts.has("runner") and counts.has("brute"), "the rest still mixes runners and brutes")
+	check(Balance.zombie_fireproof("burner") and not Balance.zombie_fireproof("walker"), "burners don't burn")
+
+
+func _test_agent_skills() -> void:
+	check(Balance.AGENT_SKILL_ORDER.size() == 4, "four agent skills")
+	var last := 0
+	for k in Balance.AGENT_SKILL_ORDER:
+		var d: Dictionary = Balance.AGENT_SKILLS[k]
+		check(float(d["cd"]) > 0.0 and int(d["unlock"]) >= last, "%s: cooldown set, unlocks in order" % k)
+		last = int(d["unlock"])
+	check(int(Balance.AGENT_SKILLS["grenade"]["unlock"]) == 1, "grenade ready from the start")
+	check(Balance.FOCUS_RATE > 1.0 and Balance.AID_HEAL > 0.0 and Balance.FLASH_STUN > 0.0, "skill effects positive")
+	check(Balance.MINE_SPOTS >= 1 and Balance.MINE_REARM > 0.0, "mines re-arm on their spots")
+
+
+func _test_gun_grades() -> void:
+	var st := _new_state()
+	st.gold = 1e12
+	var base: float = st.attack_power()
+	check(st.upgrade_gun("pistol"), "gun level up")
+	check(st.attack_power() > base, "gun level raises firepower")
+	check(not st.upgrade_gun("rifle"), "locked gun cannot be upgraded")
+	for i in 9:
+		st.upgrade_gun("pistol")
+	check(st.gun_level("pistol") == 10 and st.gun_promoting("pistol"), "grade full at level 10")
+	check(not st.upgrade_gun("pistol"), "promotion needs cores")
+	st.cores = Balance.GUN_PROMO_CORES[0]
+	check(st.upgrade_gun("pistol"), "promoted with cores")
+	check(st.gun_grade("pistol") == 1 and st.gun_level("pistol") == 0 and st.cores == 0, "grade 1, cores spent")
+	st.equip["weapon"] = 10
+	check(st.upgrade_core_cost("weapon") == Balance.PART_CORES_PER_TIER, "part level 10 needs cores")
+	check(not st.upgrade_equip("weapon"), "part step blocked without cores")
+	var cores_before: int = st.cores
+	st.stage = 25
+	st.boss_cleared()
+	check(st.cores == cores_before + Balance.boss_cores(25), "boss drops cores")
+	var b := _new_state()
+	b.from_dict(st.to_dict())
+	check(b.gun_grade("pistol") == 1 and b.cores == st.cores, "guns and cores saved")
+	st.equip["armor"] = 1000
+	check(st.damage_taken_mult(false) >= 1.0 - Balance.VEST_REDUCTION_CAP - 0.0001, "vest capped")

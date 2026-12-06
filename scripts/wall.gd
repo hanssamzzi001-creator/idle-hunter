@@ -64,6 +64,13 @@ func take_damage(amount: float) -> void:
 	queue_redraw()
 
 
+## Patched up between fights (Balance.WALL_REPAIR_PER_SEC).
+func repair(delta: float) -> void:
+	if not broken and hp < max_hp:
+		hp = minf(hp + max_hp * Balance.WALL_REPAIR_PER_SEC * delta, max_hp)
+		queue_redraw()
+
+
 func _process(delta: float) -> void:
 	if broken:
 		_rebuild_timer -= delta

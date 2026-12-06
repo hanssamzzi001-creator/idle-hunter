@@ -27,6 +27,7 @@ var _mode_text := ""
 var _char_button: Button
 var _bag_button: Button
 var _defense_button: Button
+var _skill_buttons: Array = []
 var _points_badge: Label
 var _char_screen: CharScreen
 var _bag_screen: BagScreen
@@ -71,7 +72,7 @@ func _ready() -> void:
 	_debug_args()
 
 
-## Screenshot switches: -- rich (a mid-game save, not stored) and
+## Screenshot switches: -- rich / late (mid-game saves, not stored) and
 ## ui=char|bag|defense to open a menu.
 func _debug_args() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -86,6 +87,19 @@ func _debug_args() -> void:
 		GameState.equip = {"weapon": 14, "gloves": 9, "ring": 8, "silencer": 5, "helmet": 11, "armor": 10, "boots": 7}
 		GameState.defenses = {"wall": 4, "turret": 0, "mine": 0, "wire": 0}
 		GameState.changed.emit()
+	if "late" in args:
+		# Stage 35: runners and brutes on the floor, all defenses built.
+		GameState.level = 30
+		GameState.stage = 35
+		GameState.max_stage = 35
+		GameState.gold = 2.0e5
+		GameState.cores = 12
+		GameState.stats = {"atk": 40, "hp": 30, "crit": 17}
+		GameState.weapon = "rifle"
+		GameState.guns["rifle"] = [1, 4]
+		GameState.equip = {"weapon": 24, "gloves": 22, "ring": 22, "silencer": 20, "helmet": 21, "armor": 21, "boots": 20}
+		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
+		GameState.changed.emit()
 	for a in args:
 		if a.begins_with("ui="):
 			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen}.get(a.substr(3))
@@ -95,6 +109,8 @@ func _debug_args() -> void:
 		_bag_screen._pick_tab(1)
 	if "next" in args:
 		_bag_screen._step(1)
+	if "detail" in args:
+		_bag_screen.detail.open(GameState.weapon)
 
 
 # --- Theme -----------------------------------------------------------------
@@ -228,21 +244,32 @@ func _build_hud() -> void:
 	grad.fill_to = Vector2(0, 1)
 	shade.texture = grad
 	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	UiKit.place(shade, Vector2(0, 900), Vector2(720, 380))
+	UiKit.place(shade, Vector2(0, 940), Vector2(720, 340))
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 
-	_char_button = _hud_button("person", "캐릭터", Vector2(100, 1168), 118)
-	_bag_button = _hud_button("bag", "가방", Vector2(250, 1090), 112)
-	_defense_button = _hud_button("shield", "방어", Vector2(84, 1000), 104)
+	# One row of menu buttons along the bottom edge.
+	var y := 1222.0
+	_char_button = _hud_button("person", "캐릭터", Vector2(90, y), 92)
+	_bag_button = _hud_button("bag", "가방", Vector2(270, y), 92)
+	_defense_button = _hud_button("shield", "방어", Vector2(450, y), 92)
 	_points_badge = UiKit.badge(_char_button)
 	_mode_button = Button.new()
-	UiKit.place(_mode_button, Vector2(330 - 44, 1215 - 44), Vector2(88, 88))
+	UiKit.place(_mode_button, Vector2(630 - 46, y - 46), Vector2(92, 92))
 	_mode_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mode_button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 	_mode_button.add_theme_font_size_override("font_size", 18)
 	_mode_button.pressed.connect(battle.toggle_manual_lock)
 	add_child(_mode_button)
+
+	# The agent's four skills, bottom left above the row (defenses are
+	# set up by themselves and upgraded in the 방어 menu).
+	var spots := {"grenade": Vector2(70, 1098), "aid": Vector2(172, 1098), "flash": Vector2(70, 996), "focus": Vector2(172, 996)}
+	for k in spots:
+		var sb := SkillButton.new(k, battle, 92)
+		sb.position = spots[k] - Vector2(46, 46)
+		add_child(sb)
+		_skill_buttons.append(sb)
 
 	_char_screen = CharScreen.new()
 	_bag_screen = BagScreen.new()
@@ -257,6 +284,14 @@ func _build_hud() -> void:
 
 func _hud_button(icon_name: String, text: String, center: Vector2, d: float) -> Button:
 	var b := UiKit.round_button(icon_name, text, d)
+	# Compact for the bottom row: smaller icon and caption so it stays round.
+	b.icon = UiKit.icon(icon_name, int(d * 0.34), UiKit.WHITE, 2.2)
+	b.add_theme_font_size_override("font_size", 17)
+	for st in ["normal", "hover", "pressed"]:
+		var sb := b.get_theme_stylebox(st) as StyleBoxFlat
+		sb.content_margin_top = d * 0.15
+		sb.content_margin_bottom = 0
+	b.size = Vector2(d, d)
 	b.position = center - Vector2(d, d) / 2.0
 	add_child(b)
 	return b
@@ -297,7 +332,7 @@ func _open_screen(sc: Variant) -> void:
 			_bag_screen.open()
 		sc.refresh()
 	var hud_on: bool = sc == null
-	for b in [_char_button, _bag_button, _defense_button, _mode_button]:
+	for b in [_char_button, _bag_button, _defense_button, _mode_button] + _skill_buttons:
 		b.visible = hud_on
 	if _perf:
 		_perf.visible = hud_on

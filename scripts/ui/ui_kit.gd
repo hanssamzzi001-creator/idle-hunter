@@ -33,6 +33,10 @@ const _ICONS := {
 	"wall": '<path d="M3 8h18v12H3z"/><path d="M3 14h18M9 8v6M15 8v6M6 14v6M12 14v6M18 14v6"/><path d="M5 8l1-3h12l1 3"/>',
 	"turret": '<circle cx="10" cy="13" r="5"/><path d="M14 11h8v3h-8"/><path d="M6 18l-2 3h12l-2-3"/>',
 	"mine": '<ellipse cx="12" cy="15" rx="8" ry="4"/><path d="M12 11V7"/><circle cx="12" cy="6" r="1.5"/>',
+	"grenade": '<circle cx="11" cy="14" r="6.5"/><path d="M9 7.5h4v-2h-4z"/><path d="M13 6l4-2.5 1.5 1.5"/><path d="M8 13h6M8 16h6"/>',
+	"flash": '<path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.8 2.8M16.2 16.2L19 19M5 19l2.8-2.8M16.2 7.8L19 5"/><circle cx="12" cy="12" r="3.2"/>',
+	"focus": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/>',
+	"aid": '<rect x="3.5" y="6.5" width="17" height="13" rx="2"/><path d="M9 6.5V4.5h6v2"/><path d="M12 10v6M9 13h6"/>',
 	"wire": '<path d="M2 12c2-3 4 3 6 0s4 3 6 0 4 3 6 0 2 1 2 1"/><path d="M5 9l1.5 3M9 15l1.5-3M13 9l1.5 3M17 15l1.5-3"/>',
 }
 
@@ -181,6 +185,10 @@ static func part_effect(slot: String, lv: int) -> String:
 			return "총소리 거리 -%d%%" % roundi(minf(lv * Balance.SILENCER_PER_LEVEL, Balance.SILENCER_CAP) * 100.0)
 		"boots":
 			return "체력 +%d%% · 발소리 -%d%%" % [b, roundi((1.0 - 1.0 / (1.0 + 0.03 * lv)) * 100.0)]
+		"helmet":
+			return "체력 +%d%% · 기습 피해 -%d%%" % [b, roundi(minf(lv * Balance.HELMET_AMBUSH_PER_LEVEL, Balance.HELMET_AMBUSH_CAP) * 100.0)]
+		"armor":
+			return "체력 +%d%% · 받는 피해 -%.1f%%" % [b, minf(lv * Balance.VEST_REDUCTION_PER_LEVEL, Balance.VEST_REDUCTION_CAP) * 100.0]
 	return "체력 +%d%%" % b
 
 
@@ -189,11 +197,11 @@ static func defense_effect(key: String, lv: int) -> String:
 	var show := maxi(lv, 1)
 	match key:
 		"wall":
-			return "내구도 체력의 %d%%, 서 있는 동안 공격을 막음" % roundi(Balance.wall_hp_ratio(show) * 100.0)
+			return "내구도 체력의 %d%% · 뒤에서 받는 피해 -%d%% · 전투 뒤 자동 수리" % [roundi(Balance.wall_hp_ratio(show) * 100.0), roundi(Balance.WALL_COVER_REDUCTION * 100.0)]
 		"turret":
-			return "생존자 화력의 %.1f%%로 자동 사격" % (Balance.turret_ratio(show) * 100.0)
+			return "요원 옆 벽 쪽에 설치 · 옆·뒤로 오는 좀비 우선 · 화력의 %d%%" % roundi(Balance.turret_ratio(show) * 100.0)
 		"mine":
-			return "%d초마다 설치, 밟으면 화력 x%.2f 폭발" % [int(Balance.MINE_COOLDOWN), Balance.mine_mult(show)]
+			return "좀비가 오는 길목마다 1개 (최대 %d) · 화력 x%.1f 폭발 · %d초 뒤 재설치" % [Balance.MINE_SPOTS, Balance.mine_mult(show), int(Balance.MINE_REARM)]
 		"wire":
-			return "좀비 속도 -%d%%, 화력의 %.1f%% 가시 피해" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
+			return "좀비가 들어오는 문·통로에 설치 · 속도 -%d%% · 가시 피해 %.1f%%" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
 	return ""

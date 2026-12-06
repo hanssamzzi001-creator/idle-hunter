@@ -114,7 +114,9 @@ func _ready() -> void:
 			hp = ground(battle.turret.position)
 		if "zombies" in OS.get_cmdline_user_args():
 			hp = ground(Vector2(360, 330))
-		if "front" in OS.get_cmdline_user_args():
+		if "mid" in OS.get_cmdline_user_args():
+			close.look_at_from_position(hp + Vector3(1.2, 2.6, 2.8), hp + Vector3(0, 0.45, 0))
+		elif "front" in OS.get_cmdline_user_args():
 			close.look_at_from_position(hp + Vector3(0.8, 2.0, -1.6), hp + Vector3(0, 0.35, -0.3))
 		else:
 			close.look_at_from_position(hp + Vector3(1.6, 2.4, 2.2), hp + Vector3(0, 0.4, -0.8))
@@ -143,6 +145,79 @@ func _ground_ray(cam: Camera3D, p: Vector2) -> Vector3:
 	var origin := cam.project_ray_origin(p)
 	var dir := cam.project_ray_normal(p)
 	return origin + dir * (-origin.y / dir.y)
+
+
+## The crouch and walk clips twist the chest, so the gun (carried on the
+## chest) is turned every frame in world space. It follows the survivor's
+## aim heading (which swings at the gun's turn rate) and tilts to the
+## target's chest height; a red laser runs from the muzzle to where it
+## points, with a dot that lights up once it lies on the zombie.
+func _point_gun(_yaw: float) -> void:
+	if _gun == null or not _gun.is_inside_tree():
+		return
+	var h := battle.hero
+	var end2d := battle.laser_end()
+	var end3d := ground(end2d) + Vector3(0, HERO_HEIGHT * 0.62, 0)
+	var tg: Zombie = battle.aim_subject
+	if tg != null:
+		var c: Character3D = _zombies.get(tg.get_instance_id())
+		if c:
+			end3d.y = c.global_position.y + c.height * 0.6
+	var dir := end3d - _gun.global_position
+	if dir.length() < 0.3:
+		dir = ground(h.position + Vector2.from_angle(h.aim_angle) * 60.0) - ground(h.position)
+	var sc := _gun.global_basis.get_scale()
+	# The gun's barrel runs along its -Z.
+	_gun.global_basis = Basis.looking_at(dir.normalized(), Vector3.UP).scaled(sc)
+	_sync_laser(end3d)
+
+
+var _laser: MeshInstance3D
+var _laser_dot: MeshInstance3D
+
+
+func _laser_mat(alpha: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_color = Color(1.0, 0.12, 0.12, alpha)
+	m.no_depth_test = false
+	return m
+
+
+func _sync_laser(end3d: Vector3) -> void:
+	if _gun_tip == null:
+		return
+	if _laser == null:
+		_laser = MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.03, 0.03, 1.0)
+		_laser.mesh = bm
+		_laser.material_override = _laser_mat(0.55)
+		_laser.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		hero3d.get_parent().add_child(_laser)
+		_laser_dot = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.06
+		sm.height = 0.12
+		_laser_dot.mesh = sm
+		_laser_dot.material_override = _laser_mat(0.95)
+		_laser_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		hero3d.get_parent().add_child(_laser_dot)
+	var from := _gun_tip.global_position
+	var v := end3d - from
+	# Only while the gun is on a zombie it can see (not into empty rooms).
+	var show := v.length() > 0.2 and _hero_dead <= 0.0 and battle.aim_subject != null
+	_laser.visible = show
+	_laser_dot.visible = show
+	if not show:
+		return
+	_laser.global_transform = Transform3D(Basis.looking_at(v.normalized(), Vector3.UP).scaled_local(Vector3(1, 1, v.length())), from + v / 2.0)
+	_laser_dot.global_position = end3d
+	var lock := battle.aim_locked
+	_laser_dot.scale = Vector3.ONE * (1.5 if lock else 0.7)
+	(_laser.material_override as StandardMaterial3D).albedo_color.a = 0.95 if lock else 0.6
 
 
 ## World pixel -> screen pixel, for 2D things drawn over the view.
@@ -606,16 +681,26 @@ func _attach_gun() -> void:
 	_gun_home = gun.position
 	_gun_k = k
 	_build_gun_mesh()
-	# Both arms reach forward to hold it.
+	# Both hands hold it at all times (grip points set per gun).
 	_arm_aim = ArmAim.new()
-	_arm_aim.grip_offset = Vector3(0, -0.1, 0.42) * k
-	_arm_aim.influence = 0.0
+	_arm_aim.influence = 1.0
+	_arm_aim.right_grip = _right_grip
+	_arm_aim.left_grip = _left_grip
 	skel.add_child(_arm_aim)
 	_build_armor()
 	GameState.changed.connect(_on_gear_changed)
 
 
 var _gun_kind := ""
+## Where the hands hold the current gun (children of _gun).
+var _right_grip: Node3D
+var _left_grip: Node3D
+const GRIPS := {
+	"pistol": [Vector3(0.0, -0.08, -0.29), Vector3(0.0, -0.09, -0.31)],
+	"smg": [Vector3(0.0, -0.06, -0.1), Vector3(0.0, -0.02, -0.36)],
+	"shotgun": [Vector3(0.0, -0.04, 0.06), Vector3(0.0, -0.06, -0.46)],
+	"rifle": [Vector3(0.0, -0.07, -0.04), Vector3(0.0, -0.03, -0.4)],
+}
 var _helmet_tier := -1
 var _vest_tier := -1
 var _armor_nodes: Array[Node3D] = []
@@ -695,6 +780,16 @@ func _build_gun_mesh() -> void:
 	_gun_tip = Node3D.new()
 	_gun_tip.position = Vector3(0, 0.03, tip)
 	_gun.add_child(_gun_tip)
+	var grips: Array = GRIPS.get(GameState.weapon, GRIPS["rifle"])
+	_right_grip = Node3D.new()
+	_right_grip.position = grips[0]
+	_gun.add_child(_right_grip)
+	_left_grip = Node3D.new()
+	_left_grip.position = grips[1]
+	_gun.add_child(_left_grip)
+	if _arm_aim:
+		_arm_aim.right_grip = _right_grip
+		_arm_aim.left_grip = _left_grip
 	_muzzle_fx = _make_muzzle_flash()
 	_gun_tip.add_child(_muzzle_fx)
 
@@ -985,6 +1080,7 @@ func _sync_hero(delta: float) -> void:
 	_flash.look_at(hero3d.position + fwd * 6.0, Vector3.UP)
 	_update_beam(hero3d.position + fwd * 0.1, yaw)
 	_sync_shot_fx(delta)
+	_point_gun(yaw)
 	if h.hp_ratio < _last_hp - 0.001:
 		_hurt_flash = 1.0
 	_last_hp = h.hp_ratio
@@ -999,8 +1095,6 @@ func _sync_hero(delta: float) -> void:
 		hero3d.play("cwalk", 0.25, clampf(walk_speed / 0.32, 0.5, 2.5))
 	else:
 		hero3d.play("crouch" if any_target else "idle", 0.3)
-	if _arm_aim:
-		_arm_aim.influence = move_toward(_arm_aim.influence, 1.0 if any_target or battle.hero_moving() else 0.0, delta * 4.0)
 	# Recoil: the rifle kicks back along its own axis on each shot.
 	if _gun:
 		if _gun_rest == Vector3.ZERO:
@@ -1033,16 +1127,48 @@ func _new_zombie(z: Zombie) -> Character3D:
 		height *= 1.45
 	elif z.is_boss:
 		height *= 1.3
+	elif z.kind == "brute":
+		height *= 1.35
+	elif z.kind == "runner":
+		height *= 0.9
+	elif z.kind == "bloater":
+		height *= 1.15
 	var c := Character3D.new(ZOMBIE_SCENE, height)
 	world.add_child(c)
 	c.position = ground(z.position)
 	c.rotation.y = 0.0
-	c.override_material(_boss_mat if z.is_boss else _shade_mat)
-	_add_eyes(c, z.is_boss)
+	c.override_material(_boss_mat if z.is_boss else _kind_mat(z.kind))
+	if z.kind == "bloater":
+		c.scale = Vector3(1.45, 1.0, 1.45)  # swollen
+	_add_eyes(c, z.is_boss or z.kind == "brute" or z.kind == "bloater")
 	c.play("run" if _is_charger(z) else "walk", 0.0)
 	if c.anim:
 		c.anim.seek(randf() * c.anim.current_animation_length, true)
 	return c
+
+
+var _kind_mats := {}
+
+
+## Zone specials: burners glow like embers, bloaters are a sickly
+## grey-green, shadows are pure black.
+func _kind_mat(kind: String) -> Material:
+	if not kind in ["burner", "bloater", "shadow"]:
+		return _shade_mat
+	if not _kind_mats.has(kind):
+		var m := _shade_mat.duplicate() as StandardMaterial3D
+		match kind:
+			"burner":
+				m.albedo_color = Color("2a1208")
+				m.emission_enabled = true
+				m.emission = Color("ff5a10")
+				m.emission_energy_multiplier = 0.28
+			"bloater":
+				m.albedo_color = Color("3c4636")
+			"shadow":
+				m.albedo_color = Color("050505")
+		_kind_mats[kind] = m
+	return _kind_mats[kind]
 
 
 func _add_eyes(c: Character3D, big: bool) -> void:
@@ -1112,7 +1238,7 @@ func _sync_blood(delta: float) -> void:
 
 
 func _is_charger(z: Zombie) -> bool:
-	return z.is_boss and z.boss_kind != Balance.BOSS_TANK["name"]
+	return (z.is_boss and z.boss_kind != Balance.BOSS_TANK["name"]) or z.kind == "runner"
 
 
 func _sync_zombies(delta: float) -> void:
@@ -1136,6 +1262,8 @@ func _sync_zombies(delta: float) -> void:
 			if hd.length() > 1.0:
 				c.rotation.y = lerp_angle(c.rotation.y, _heading(pos, ground(z.position + hd.normalized() * 40.0)), minf(delta * 6.0, 1.0))
 			var mv := z.current_speed()
+			var hidden := z.kind == "shadow" and z.position.distance_to(battle.hero.position) > Balance.SHADOW_REVEAL
+			c.visible = not hidden
 			for e in c.get_meta("eyes", []):
 				(e as Node3D).visible = not z.lurking
 			if z.lurking:

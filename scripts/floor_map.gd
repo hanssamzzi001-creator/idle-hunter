@@ -32,8 +32,9 @@ const DOORS: Array[Vector2] = [
 	Vector2(570, 300), Vector2(870, 300),
 ]
 const DOOR_WIDTH := 90.0
-## Where a new floor starts: the middle of the hall.
-const START_SPOT := Vector2(720, 900)
+## Where a new floor starts: inside the hall, in front of the bottom
+## (entrance) door.
+const START_SPOT := Vector2(720, 1225)
 const BOSS_SPAWN := Vector2(1080, 150)
 ## Zombies placed per room on a fresh floor (10 in all).
 const ROOM_WEIGHTS: Array[int] = [0, 2, 1, 1, 1, 1, 1, 1, 1, 1]

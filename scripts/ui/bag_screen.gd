@@ -26,6 +26,7 @@ var _parts_title: Label
 var _tiles := {}
 var _part_info: Label
 var _drag_from := -1.0
+var detail := WeaponDetail.new()
 
 
 func _init() -> void:
@@ -79,7 +80,7 @@ func _init() -> void:
 	_card_button = Button.new()
 	_card_button.custom_minimum_size = Vector2(0, 56)
 	_card_button.add_theme_font_size_override("font_size", 24)
-	_card_button.pressed.connect(_equip_current)
+	_card_button.pressed.connect(_card_pressed)
 	col.add_child(_card_button)
 
 	_dots = HBoxContainer.new()
@@ -103,6 +104,9 @@ func _init() -> void:
 	UiKit.place(_part_info, at(40, 1012), Vector2(640, 60))
 	add_child(_part_info)
 	action.pressed.connect(func() -> void: GameState.upgrade_equip(_part[_tab]))
+	# The big gun window sits over this screen (same frame as the screen).
+	detail.position = Vector2.ZERO
+	add_child(detail)
 
 
 func _make_peek(p: Vector2) -> PanelContainer:
@@ -152,12 +156,18 @@ func _card_input(e: InputEvent) -> void:
 			_drag_from = -1.0
 			if absf(dx) > 60.0:
 				_step(-1 if dx > 0 else 1)
+			elif absf(dx) < 16.0 and _tab == 0 and _card_art.get_rect().has_point(e.position - _card_art.get_parent().position):
+				detail.open(_keys()[_index[0]])
 
 
-func _equip_current() -> void:
+## Equip the card's gun or suit; on the worn gun, upgrade or promote it.
+func _card_pressed() -> void:
 	var key: String = _keys()[_index[_tab]]
 	if _tab == 0:
-		GameState.equip_weapon(key)
+		if GameState.weapon == key:
+			GameState.upgrade_gun(key)
+		else:
+			GameState.equip_weapon(key)
 	else:
 		GameState.equip_suit(key)
 
@@ -183,17 +193,26 @@ func refresh() -> void:
 	_card.add_theme_stylebox_override("panel", UiKit.box(Color("1f1f24") if owned else Color("16161a"), 26, 26, 3 if worn else 2, UiKit.ACCENT if worn else UiKit.LINE))
 	_card_status.text = "장착 중" if worn else "보유" if owned else "%s 도달 시 획득" % unlock
 	_card_status.add_theme_color_override("font_color", UiKit.ACCENT if worn else UiKit.DIM)
+	if _tab == 0 and owned:
+		var g := gs.gun_grade(key)
+		_card_status.text += "  ·  %s Lv.%d/%d" % [Balance.GUN_GRADE_NAMES[g], gs.gun_level(key), Balance.GUN_LEVELS_PER_GRADE]
+		_card_status.add_theme_color_override("font_color", Color(Balance.GUN_GRADE_COLORS[g]))
 	_card_name.text = str(info["name"])
 	for c in _card_art.get_children():
 		c.queue_free()
 	if _tab == 0:
-		_card_art.add_child(UiKit.gun_shape(key, 300, false, UiKit.WHITE if owned else Color(1, 1, 1, 0.35)))
+		var gv := GunView.new()
+		gv.custom_minimum_size = Vector2(440, 140)
+		gv.add_hint()
+		gv.show_gun(key, gs.equip)
+		gv.modulate = Color.WHITE if owned else Color(0.45, 0.45, 0.5, 0.7)
+		_card_art.add_child(gv)
 		var mults: Array = [Balance.weapon_dps_mult(key) / 1.5, (1.0 / float(info["interval"])) / 3.2, float(info["range"]) / 400.0]
 		var names := ["초당 피해", "연사", "사거리"]
 		for b in 3:
 			_bars[b][0].text = names[b]
 			_bars[b][1].value = clampf(mults[b], 0.05, 1.0)
-		_card_desc.text = "%s\n사거리 %d · 초당 피해 x%.2f" % [info["desc"], int(info["range"]), Balance.weapon_dps_mult(key)]
+		_card_desc.text = "%s · %s\n사거리 %d · 초당 피해 x%.2f" % [info["desc"], info["trait"], int(info["range"]), gs.weapon_rating(key)]
 	else:
 		var tr := TextureRect.new()
 		tr.texture = UiKit.icon("suit", 160, UiKit.WHITE if owned else Color(1, 1, 1, 0.35), 1.2)
@@ -206,6 +225,15 @@ func refresh() -> void:
 		_card_desc.text = str(info["desc"])
 	_card_button.text = "장착 중" if worn else "장착하기" if owned else "%s 도달 시 획득" % unlock
 	_card_button.disabled = worn or not owned
+	if _tab == 0 and worn:
+		if gs.gun_maxed(key):
+			_card_button.text = "최고 등급"
+		elif gs.gun_promoting(key):
+			var g := gs.gun_grade(key)
+			_card_button.text = "%s 승급 · %s G · 코어 %d" % [Balance.GUN_GRADE_NAMES[g + 1], Balance.format_num(gs.gun_cost(key)), gs.gun_core_cost(key)]
+		else:
+			_card_button.text = "총 강화 · %s G" % Balance.format_num(gs.gun_cost(key))
+		_card_button.disabled = gs.gun_maxed(key) or gs.gold < gs.gun_cost(key) or gs.cores < gs.gun_core_cost(key)
 	UiKit.style_button(_card_button, UiKit.ACCENT, 32)
 
 	for p in [[_peek_l, i - 1], [_peek_r, i + 1]]:
@@ -232,7 +260,7 @@ func refresh() -> void:
 		_dots.add_child(dot)
 
 	var parts: Array = Balance.GUN_PARTS if _tab == 0 else Balance.ARMOR_PARTS
-	_parts_title.text = "부품 · 모든 총에 함께 적용" if _tab == 0 else "방어구 · 방어복과 함께 적용"
+	_parts_title.text = ("부품 · 모든 총에 함께 적용" if _tab == 0 else "방어구 · 세트 %d단계" % gs.armor_set_tier()) + "  ·  코어 %d" % gs.cores
 	var w := 150.0 if parts.size() == 4 else 206.0
 	var gap := (640.0 - w * parts.size()) / (parts.size() - 1)
 	for slot in _tiles:
@@ -249,9 +277,10 @@ func refresh() -> void:
 	var slot: String = _part[_tab]
 	var lv: int = gs.equip[slot]
 	var cost := gs.upgrade_cost(slot)
+	var need := gs.upgrade_core_cost(slot)
 	_part_info.text = "%s Lv.%d → %d · %s" % [Balance.EQUIP_NAMES[slot], lv, lv + 1, UiKit.part_effect(slot, lv + 1)]
-	action.text = "%s 강화 · %s G" % [_short_name(slot), Balance.format_num(cost)]
-	action.disabled = gs.gold < cost
+	action.text = "%s 강화 · %s G" % [_short_name(slot), Balance.format_num(cost)] + (" · 코어 %d" % need if need > 0 else "")
+	action.disabled = gs.gold < cost or gs.cores < need
 
 
 static func _short_name(slot: String) -> String:
