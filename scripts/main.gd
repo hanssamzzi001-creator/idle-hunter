@@ -266,7 +266,7 @@ func _build_hud() -> void:
 	_mode_button.pressed.connect(battle.toggle_manual_lock)
 	add_child(_mode_button)
 
-	var order := ["focus", "grenade", "aid", "decoy"]
+	var order := ["focus", "grenade", "aid", "decoy", "hide"]
 	var fan := UiKit.skill_fan(order.size())
 	for i in order.size():
 		var sb := SkillButton.new(order[i], battle, UiKit.SKILL_D)

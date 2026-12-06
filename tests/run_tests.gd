@@ -313,7 +313,7 @@ func _test_zone_specials() -> void:
 
 
 func _test_agent_skills() -> void:
-	check(Balance.AGENT_SKILL_ORDER.size() == 4, "four agent skills")
+	check(Balance.AGENT_SKILL_ORDER.size() == 5, "five agent skills")
 	var last := 0
 	for k in Balance.AGENT_SKILL_ORDER:
 		var d: Dictionary = Balance.AGENT_SKILLS[k]

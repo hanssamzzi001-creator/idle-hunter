@@ -348,7 +348,7 @@ func _process(delta: float) -> void:
 
 
 func _wake_zombies(delta: float) -> void:
-	if manual or in_boss:
+	if manual or in_boss or _hide_left > 0.0:
 		return
 	var sleeping: Array[Zombie] = []
 	var awake := 0
@@ -479,10 +479,13 @@ func step_noise() -> float:
 	return STEP_NOISE / (1.0 + 0.03 * int(GameState.equip["boots"])) * float(GameState.suit_info()["noise"])
 
 
-func _process_zombies(_delta: float) -> void:
+func _process_zombies(delta: float) -> void:
 	var moving := hero.running
 	for z in _zombies():
 		z.target_hint = hero.position
+		if _hide_left > 0.0 and not z.is_boss:
+			_search_for_hidden(z, delta)
+			continue
 		if _lured(z):
 			if not z.is_alert():
 				z.alert()
@@ -558,7 +561,7 @@ func _alert(z: Zombie) -> void:
 
 
 func _on_zombie_attack(z: Zombie) -> void:
-	if not z.alive or _lured(z):
+	if not z.alive or _lured(z) or (_hide_left > 0.0 and not z.is_boss):
 		return
 	var dmg := Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * float(Balance.ZOMBIE_KINDS[z.kind]["dmg"])
 	if z.is_boss:
@@ -757,7 +760,9 @@ func _fit(p: Vector2, home: Vector2) -> Vector2:
 # --- Agent skills (bottom-left buttons) ------------------------------------------
 
 ## Seconds until each skill is ready again, and focus fire's time left.
-var skill_cd := {"grenade": 0.0, "aid": 0.0, "decoy": 0.0, "focus": 0.0}
+var skill_cd := {"grenade": 0.0, "aid": 0.0, "decoy": 0.0, "focus": 0.0, "hide": 0.0}
+var _hide_left := 0.0
+var _hide_reveal := 0.0
 var _decoy_left := 0.0
 var _decoy_pos := Vector2.ZERO
 var _decoy_node: Node2D
@@ -774,7 +779,7 @@ func skill_cooldown_ratio(key: String) -> float:
 
 
 func skill_active(key: String) -> bool:
-	return key == "focus" and _focus_left > 0.0
+	return (key == "focus" and _focus_left > 0.0) or (key == "hide" and _hide_left > 0.0)
 
 
 func can_cast(key: String) -> bool:
@@ -793,6 +798,8 @@ func cast_skill(key: String) -> bool:
 			_throw_grenade(at)
 		"decoy":
 			_throw_decoy()
+		"hide":
+			_start_hide()
 		"focus":
 			_focus_left = Balance.FOCUS_TIME
 			DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "집중 사격!", Color("ff6b6b"), true)
@@ -947,6 +954,89 @@ func _decoy_ring() -> void:
 	t.tween_property(ring, "scale", Vector2.ONE * 7.0, 0.7)
 	t.tween_property(ring, "modulate:a", 0.0, 0.7)
 	t.chain().tween_callback(ring.queue_free)
+
+
+## Hiding: flashlight off, crouched, no shots. Lasts longer with quieter
+## boots and suit; moving, or a zombie stumbling right onto the survivor,
+## ends it.
+func _start_hide() -> void:
+	# Manual control from here (no auto fighting), but the outpost stays up.
+	manual = true
+	_manual_idle = 0.0
+	_route.clear()
+	var quiet := clampf(STEP_NOISE / step_noise(), 1.0, Balance.HIDE_TIME_MAX / Balance.HIDE_TIME)
+	_hide_left = Balance.HIDE_TIME * quiet
+	_hide_reveal = Balance.HIDE_REVEAL_COVER if _near_cover(hero.position) else Balance.HIDE_REVEAL_OPEN
+	_target = null
+	aim_locked = false
+	hero.running = false
+	for z in _zombies():
+		z.remove_meta("search_t")
+	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "숨는 중..." if _hide_reveal < Balance.HIDE_REVEAL_OPEN else "숨는 중... (트인 곳)", Color("b8c0d0"), true)
+
+
+func hiding() -> bool:
+	return _hide_left > 0.0
+
+
+func _end_hide(found: bool) -> void:
+	if _hide_left <= 0.0:
+		return
+	_hide_left = 0.0
+	if found:
+		DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "발각!", Color("ff3a40"), true)
+		_shake = maxf(_shake, 5.0)
+
+
+func _process_hiding(delta: float) -> void:
+	_hide_left -= delta
+	_manual_idle = 0.0
+	hero.in_cover = true
+	hero.running = false
+	if _touching and stick.length() > 0.25:
+		_end_hide(false)
+	elif _hide_left <= 0.0:
+		_hide_left = 0.0
+		DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "다시 움직인다", Color("b8c0d0"), true)
+
+
+## Beside a wall or a piece of furniture.
+func _near_cover(p: Vector2) -> bool:
+	for a in 8:
+		var probe := p + Vector2.from_angle(TAU * a / 8.0) * Balance.HIDE_COVER_DIST
+		if not FloorMap.walkable(probe) or not FloorMap.line_clear(p, probe):
+			return true
+	return false
+
+
+## A chaser that lost the survivor walks to where it last saw them,
+## stops short, looks around, and gives up. Too close and it finds them.
+func _search_for_hidden(z: Zombie, delta: float) -> void:
+	var d := z.position.distance_to(hero.position)
+	if d < _hide_reveal and z.alive:
+		_end_hide(true)
+		_alert(z)
+		return
+	if not z.is_alert():
+		return
+	var to_hero := hero.position - z.position
+	var stop := hero.position - to_hero.normalized() * Balance.HIDE_SEARCH_STOP
+	if d <= Balance.HIDE_SEARCH_STOP + 14.0:
+		# Stands and looks around (stun only holds it still).
+		z.stun(0.12)
+		var t := float(z.get_meta("search_t", 0.0)) + delta
+		z.set_meta("search_t", t)
+		z.target_hint = z.position + Vector2.from_angle(t * 2.5) * 40.0
+		if t >= Balance.HIDE_SEARCH_TIME:
+			z.remove_meta("search_t")
+			z.calm()
+			DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -50), "?", Color("b8c0d0"), true)
+		return
+	var way := FloorMap.path(z.position, stop)
+	z.goal = way[0]
+	z.reach = 0.0
+	if way.size() > 1 and z.position.distance_to(way[0]) < 6.0:
+		z.goal = way[1]
 
 
 func _end_decoy() -> void:
@@ -1258,6 +1348,9 @@ func _process_hero(delta: float) -> void:
 	for z in _zombies():
 		if z.is_alert():
 			alert_count += 1
+	if _hide_left > 0.0:
+		_process_hiding(delta)
+		return
 	if manual:
 		_process_manual(delta)
 		return

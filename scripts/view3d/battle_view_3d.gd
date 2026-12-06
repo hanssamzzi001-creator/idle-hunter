@@ -1338,6 +1338,11 @@ func _sync_hero(delta: float) -> void:
 	_flash.position = hero3d.position + Vector3(0, HERO_HEIGHT * 0.9, 0) + fwd * 0.5
 	_flash.look_at(hero3d.position + fwd * 6.0, Vector3.UP)
 	_update_beam(hero3d.position + fwd * 0.1, yaw)
+	# Hiding: flashlight off.
+	var dark := battle.hiding()
+	_flash.visible = not dark
+	if _beam:
+		_beam.visible = not dark
 	_sync_shot_fx(delta)
 	_point_gun(yaw)
 	if h.hp_ratio < _last_hp - 0.001:
@@ -1353,7 +1358,7 @@ func _sync_hero(delta: float) -> void:
 		# Crouched sneak; the clip covers about 0.32 m/s on this body.
 		hero3d.play("cwalk", 0.25, clampf(walk_speed / 0.32, 0.5, 2.5))
 	else:
-		hero3d.play("crouch" if any_target else "idle", 0.3)
+		hero3d.play("crouch" if any_target or battle.hiding() else "idle", 0.3)
 	# Recoil: the rifle kicks back along its own axis on each shot.
 	if _gun:
 		if _gun_rest == Vector3.ZERO:

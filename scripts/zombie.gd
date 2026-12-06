@@ -227,6 +227,18 @@ func take_hit(damage: float, from := Vector2.ZERO) -> bool:
 
 ## Damage over time (barbed wire): no flash or knockback.
 ## Blinded (flashbang): stands still, no attacks, for t seconds.
+## Lost the survivor: back to shuffling around its room.
+func calm() -> void:
+	if not alive or is_boss:
+		return
+	state = State.WANDER
+	lurking = false
+	windup = 0.0
+	lunge = 0.0
+	_wander_to = FloorMap.random_spot(home_room, _rng)
+	_pause = _rng.randf_range(0.3, 1.2)
+
+
 func stun(t: float) -> void:
 	if alive:
 		_stagger = maxf(_stagger, t)

@@ -357,8 +357,19 @@ const AGENT_SKILLS := {
 	"aid": {"name": "응급처치", "cd": 30.0, "unlock": 2, "desc": "체력 35% 회복"},
 	"decoy": {"name": "소음 미끼", "cd": 20.0, "unlock": 4, "desc": "삑삑대는 미끼로 주변 좀비를 5초간 끌어모음"},
 	"focus": {"name": "집중 사격", "cd": 25.0, "unlock": 6, "desc": "6초 동안 연사 1.6배"},
+	"hide": {"name": "숨기", "cd": 40.0, "unlock": 3, "manual": true, "desc": "손전등 끄고 웅크림: 좀비가 못 보고 지나침 (직접 눌러서만)"},
 }
-const AGENT_SKILL_ORDER: Array[String] = ["grenade", "aid", "decoy", "focus"]
+const AGENT_SKILL_ORDER: Array[String] = ["grenade", "aid", "hide", "decoy", "focus"]
+## Hiding: chasers walk to where they last saw the survivor, look around
+## and give up; only one that comes this close still finds them (further
+## out in the open than beside a wall or furniture).
+const HIDE_TIME := 5.0
+const HIDE_TIME_MAX := 9.0
+const HIDE_REVEAL_COVER := 45.0
+const HIDE_REVEAL_OPEN := 85.0
+const HIDE_COVER_DIST := 70.0
+const HIDE_SEARCH_STOP := 110.0
+const HIDE_SEARCH_TIME := 1.6
 const GRENADE_RANGE := 300.0
 const GRENADE_RADIUS := 110.0
 const GRENADE_MULT := 4.0
