@@ -256,9 +256,14 @@ static func layout_name(i: int) -> String:
 	return str(_all[i]["name"])
 
 
-## Which building a stage is searched in: a new one every stage, in turn.
-static func layout_for_stage(stage: int) -> int:
-	return (maxi(stage, 1) - 1) % layout_count()
+## A building picked at random for a new stage, never the one just
+## searched (so the same map doesn't come twice in a row).
+static func random_layout(rng: RandomNumberGenerator) -> int:
+	var n := layout_count()
+	if current < 0 or n < 2:
+		return rng.randi() % n
+	var pick := rng.randi() % (n - 1)
+	return pick + 1 if pick >= current else pick
 
 
 ## Switch to a layout (no-op if it is already the current one).

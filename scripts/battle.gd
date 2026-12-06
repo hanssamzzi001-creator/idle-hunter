@@ -96,6 +96,8 @@ var _range_ring: Node2D
 ## True while the laser sight lies on the target (the gun may fire).
 var aim_locked := false
 var _rng := RandomNumberGenerator.new()
+## The stage the current building was picked for.
+var _map_stage := -1
 var _wake_timer := 2.0
 ## Idle mode: a pack of the floor's zombies notices the survivor this often
 ## (Balance.WAKE_PACK at a time), so a few arrive together.
@@ -194,8 +196,12 @@ func _new_floor() -> void:
 		z.retreat()
 	for m in _mines():
 		m.queue_free()
-	# Each stage is searched in its own building (see FloorMap layouts).
-	var layout := FloorMap.layout_for_stage(GameState.stage)
+	# Each new stage is searched in a random building (see FloorMap
+	# layouts); searching the same stage again keeps the building.
+	var layout := FloorMap.current
+	if layout < 0 or GameState.stage != _map_stage:
+		layout = FloorMap.random_layout(_rng)
+	_map_stage = GameState.stage
 	if "layout" in OS.get_cmdline_user_args():
 		var args := OS.get_cmdline_user_args()
 		layout = int(args[args.find("layout") + 1])

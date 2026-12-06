@@ -182,6 +182,16 @@ func _test_ambush() -> void:
 ## (and the boss's spawn) can be walked to from the start.
 func _test_layouts() -> void:
 	check(FloorMap.layout_count() >= 5, "several map layouts")
+	var rr := RandomNumberGenerator.new()
+	rr.seed = 11
+	var seen := {}
+	var repeat := false
+	for k in 60:
+		var nxt := FloorMap.random_layout(rr)
+		repeat = repeat or nxt == FloorMap.current
+		seen[nxt] = true
+		FloorMap.use_layout(nxt)
+	check(not repeat and seen.size() == FloorMap.layout_count(), "random next map, never the same twice in a row")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
 	for li in FloorMap.layout_count():
