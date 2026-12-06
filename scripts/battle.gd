@@ -22,9 +22,10 @@ static var use_3d := false
 
 const AREA_TOP := 110.0
 const AREA_BOTTOM := 1280.0  # the battle runs to the bottom edge; the HUD floats over it
-## Movement stick at the bottom right, under the right thumb.
-const PAD_CENTER := Vector2(590, 1150)
-const PAD_GRAB := 115.0
+## The movement stick appears wherever the thumb lands in this band
+## (below the top bars, above the bottom button row).
+const STICK_TOP := AREA_TOP + 40.0
+const STICK_BOTTOM := 1160.0
 ## A lurking zombie springs when the survivor comes this close.
 const AMBUSH_RANGE := 150.0
 const HERO_POS := FloorMap.START_SPOT
@@ -60,7 +61,11 @@ var _entities: Node2D
 var _ground_fx: Node2D
 var _fx_layer: Node2D
 var _attack_timer := 0.0
-var _mine_timer := 0.0
+## Defense skills: seconds until each can be cast again, and how long
+## the timed ones (wire, turret) stay set up.
+var skill_cd := {"wall": 0.0, "wire": 0.0, "turret": 0.0, "mine": 0.0}
+var skill_left := {"wire": 0.0, "turret": 0.0}
+signal skill_cast(key: String)
 var _boss_delay := 0.0
 var _boss_time := 0.0
 var _hero_hp := 1.0
@@ -255,6 +260,7 @@ func _process(delta: float) -> void:
 	_process_wire(delta)
 	_process_turret(delta)
 	_process_mines(delta)
+	_process_skills(delta)
 	_process_hero(delta)
 
 
@@ -277,7 +283,6 @@ func _wake_zombies(delta: float) -> void:
 		sleeping.shuffle()
 		for i in mini(Balance.WAKE_PACK, sleeping.size()):
 			_alert(sleeping[i])
-		_mine_timer = minf(_mine_timer, 0.5)
 
 
 func _process_floor(delta: float) -> void:
@@ -441,36 +446,91 @@ func _on_wall_broke() -> void:
 
 # --- Gear ------------------------------------------------------------------
 
-## Set the gear up facing the threat.
+## Set the barricade up facing the threat. Wire, turret and mines are
+## skills now: they come out when cast (see "Skills" below).
 func _deploy_gear(dir: Vector2) -> void:
 	_threat_dir = dir
-	var rot := Vector2.UP.angle_to(dir)
 	wall.position = hero.position + dir * 52.0
-	wall.rotation = rot
+	wall.rotation = Vector2.UP.angle_to(dir)
 	if not wall.deployed:
 		wall.deployed = true
 		wall.visible = true
-		if wall.broken:
-			wall.visible = true
-	if wire.level > 0:
-		wire.deployed = true
-		wire.visible = true
-		wire.position = hero.position + dir * 120.0
-		wire.rotation = rot
-	if turret.level > 0:
-		turret.deployed = true
-		turret.visible = true
-		turret.position = hero.position + dir.rotated(-PI / 2.0) * 46.0 + dir * 8.0
-	_mine_timer = minf(_mine_timer, 0.3)
 
 
 func _pack_gear() -> void:
 	wall.deployed = false
 	wall.visible = false
-	wire.deployed = false
-	wire.visible = false
-	turret.deployed = false
-	turret.visible = false
+
+
+# --- Skills ------------------------------------------------------------------
+
+func skill_level(key: String) -> int:
+	return int(GameState.defenses.get(key, 0))
+
+
+## 0..1 of the cooldown still to run (1 = just cast), for the button.
+func skill_cooldown_ratio(key: String) -> float:
+	return clampf(skill_cd[key] / Balance.SKILL_COOLDOWN[key], 0.0, 1.0)
+
+
+func skill_active(key: String) -> bool:
+	return skill_left.get(key, 0.0) > 0.0
+
+
+func can_cast(key: String) -> bool:
+	return skill_level(key) > 0 and skill_cd[key] <= 0.0
+
+
+## Tapped on its button, or cast by itself in idle mode.
+func cast_skill(key: String) -> bool:
+	if not can_cast(key):
+		return false
+	var dir := _threat_dir if _threat_dir != Vector2.ZERO else Vector2.UP
+	var coming := _nearest_charger()
+	if coming != null:
+		dir = (coming.position - hero.position).normalized()
+	match key:
+		"wall":
+			_deploy_gear(dir)
+			wall.refill()
+			DamagePopup.spawn(_fx_layer, wall.position + Vector2(0, -50), "방벽 복구", UiKit.WHITE, false)
+		"wire":
+			wire.deployed = true
+			wire.visible = true
+			wire.position = hero.position + dir * 120.0
+			wire.rotation = Vector2.UP.angle_to(dir)
+			skill_left["wire"] = Balance.SKILL_DURATION["wire"]
+		"turret":
+			turret.deployed = true
+			turret.visible = true
+			turret.position = hero.position + dir.rotated(-PI / 2.0) * 46.0 + dir * 8.0
+			skill_left["turret"] = Balance.SKILL_DURATION["turret"]
+		"mine":
+			_lay_mines(dir, coming)
+	skill_cd[key] = Balance.SKILL_COOLDOWN[key]
+	skill_cast.emit(key)
+	return true
+
+
+func _process_skills(delta: float) -> void:
+	for k in skill_cd:
+		skill_cd[k] = maxf(skill_cd[k] - delta, 0.0)
+	for k in skill_left:
+		if skill_left[k] > 0.0:
+			skill_left[k] -= delta
+			if skill_left[k] <= 0.0:
+				var g: Node2D = wire if k == "wire" else turret
+				g.deployed = false
+				g.visible = false
+	if manual or not _fighting or _nearest_charger() == null:
+		return
+	# Idle mode casts by itself: timed gear and mines as soon as ready,
+	# the barricade repair once it is broken or badly worn.
+	for k in ["wire", "turret", "mine"]:
+		if can_cast(k) and not skill_active(k):
+			cast_skill(k)
+	if can_cast("wall") and wall.deployed and (wall.broken or wall.hp < wall.max_hp * 0.35):
+		cast_skill("wall")
 
 
 func _process_wire(delta: float) -> void:
@@ -529,27 +589,32 @@ func _mines() -> Array[Mine]:
 	return out
 
 
-func _process_mines(delta: float) -> void:
+## Thrown on the way the zombies are coming (or toward the threat).
+func _lay_mines(dir: Vector2, coming: Zombie) -> void:
+	var aim := hero.position + dir * 180.0
+	if coming != null:
+		var way := FloorMap.path(hero.position, coming.position)
+		aim = way[0] if way.size() > 0 else coming.position
+	var d := (aim - hero.position).normalized()
+	var reach := clampf(hero.position.distance_to(aim), 110.0, 200.0)
+	var old := _mines()
+	for i in maxi(old.size() + Balance.MINE_PER_CAST - Balance.MINE_MAX_ACTIVE, 0):
+		old[i].queue_free()
+	for i in Balance.MINE_PER_CAST:
+		var m := Mine.new()
+		var side := (i - (Balance.MINE_PER_CAST - 1) / 2.0) * 0.32
+		var p := hero.position + d.rotated(side) * (reach - absf(side) * 40.0)
+		if not FloorMap.walkable(p):
+			p = hero.position + d * reach * 0.6
+		m.position = p
+		_ground_fx.add_child(m)
+
+
+func _process_mines(_delta: float) -> void:
 	var lv := int(GameState.defenses["mine"])
 	if lv <= 0:
 		return
 	var mines := _mines()
-	_mine_timer -= delta
-	# Laid on the path of the zombies coming in (a fresh set each wave),
-	# or toward the threat when nothing is coming yet.
-	if _fighting and _mine_timer <= 0.0 and mines.size() < Balance.MINE_MAX_ACTIVE:
-		_mine_timer = Balance.MINE_COOLDOWN
-		var coming := _nearest_charger()
-		var d := _threat_dir.rotated(_rng.randf_range(-0.35, 0.35))
-		var dist := _rng.randf_range(150.0, 200.0)
-		if coming != null:
-			var way := FloorMap.path(hero.position, coming.position)
-			var aim: Vector2 = way[0] if way.size() > 0 else coming.position
-			d = (aim - hero.position).normalized().rotated(_rng.randf_range(-0.2, 0.2))
-			dist = minf(dist, hero.position.distance_to(aim))
-		var m := Mine.new()
-		m.position = hero.position + d * dist
-		_ground_fx.add_child(m)
 	for m in mines:
 		if not m.armed:
 			continue
@@ -583,10 +648,11 @@ func _explode(m: Mine, dmg: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
-		if mb.pressed and mb.position.distance_to(PAD_CENTER) < PAD_GRAB:
+		if mb.pressed and _stick_draw.visible and mb.position.y > STICK_TOP and mb.position.y < STICK_BOTTOM:
+			# The stick is born under the thumb, wherever it lands.
 			_touching = true
-			_stick_origin = PAD_CENTER
-			stick = ((mb.position - PAD_CENTER) / STICK_RADIUS).limit_length(1.0)
+			_stick_origin = mb.position
+			stick = Vector2.ZERO
 			set_manual(true)
 			get_viewport().set_input_as_handled()
 		elif not mb.pressed and _touching:
@@ -637,12 +703,10 @@ func _draw_range() -> void:
 
 
 func _draw_stick() -> void:
-	var o := PAD_CENTER
 	if not _touching:
-		_stick_draw.draw_circle(o, STICK_RADIUS + 18.0, Color(1, 1, 1, 0.04))
-		_stick_draw.draw_arc(o, STICK_RADIUS, 0.0, TAU, 48, Color(1, 1, 1, 0.22), 3.0)
-		_stick_draw.draw_circle(o, 30.0, Color(1, 1, 1, 0.3))
 		return
+	var o := _stick_origin
+	_stick_draw.draw_circle(o, STICK_RADIUS + 18.0, Color(1, 1, 1, 0.05))
 	_stick_draw.draw_arc(o, STICK_RADIUS, 0.0, TAU, 48, Color(1, 1, 1, 0.35), 3.0)
 	_stick_draw.draw_arc(o, STICK_RADIUS * STICK_RUN_FROM, 0.0, TAU, 40, Color(1, 1, 1, 0.12), 2.0)
 	var run := stick.length() >= STICK_RUN_FROM

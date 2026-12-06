@@ -260,8 +260,12 @@ const HERO_REGEN_PER_SEC := 0.005
 const WALL_REBUILD_SEC := 8.0
 const WALL_REBUILD_RATIO := 0.4
 const TURRET_INTERVAL := 0.6
-const MINE_COOLDOWN := 6.0
-const MINE_MAX_ACTIVE := 3
+const MINE_MAX_ACTIVE := 6
+const MINE_PER_CAST := 3
+## Defenses are skills (bottom-left buttons; idle mode casts them itself).
+## Seconds between casts, and how long wire / turret stay set up.
+const SKILL_COOLDOWN := {"wall": 30.0, "wire": 20.0, "turret": 24.0, "mine": 15.0}
+const SKILL_DURATION := {"wire": 15.0, "turret": 18.0}
 const MINE_RADIUS := 90.0
 
 ## Boss types alternate: tanks need firepower (turret, mines),
