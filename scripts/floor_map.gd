@@ -121,6 +121,31 @@ static func hiding_spot(room: int, rng: RandomNumberGenerator) -> Vector2:
 	return good[rng.randi() % good.size()] + Vector2(rng.randf_range(-6, 6), rng.randf_range(-6, 6))
 
 
+static var _wall_cache: Array[PackedVector2Array] = []
+
+
+## True when nothing but doorways lies between two points (shots and
+## sight stop at walls).
+static func line_clear(a: Vector2, b: Vector2) -> bool:
+	return clip(a, b) == b
+
+
+## The point where a line from a toward b first meets a wall (b if none).
+static func clip(a: Vector2, b: Vector2) -> Vector2:
+	if _wall_cache.is_empty():
+		_wall_cache = walls()
+	var best := b
+	var best_t := 1.0
+	for seg in _wall_cache:
+		var hit: Variant = Geometry2D.segment_intersects_segment(a, b, seg[0], seg[1])
+		if hit != null:
+			var t := a.distance_to(hit) / maxf(a.distance_to(b), 0.001)
+			if t < best_t:
+				best_t = t
+				best = hit
+	return best
+
+
 ## Wall segments: every room's outline with a gap at its door.
 static func walls() -> Array[PackedVector2Array]:
 	var out: Array[PackedVector2Array] = []

@@ -89,6 +89,7 @@ var _touching := false
 var _manual_idle := 0.0
 var _stick_draw: Node2D
 var _range_ring: Node2D
+var _aim_left := 0.0
 var _rng := RandomNumberGenerator.new()
 var _wake_timer := 2.0
 ## Idle mode: one more zombie on the floor notices the survivor this often.
@@ -647,6 +648,8 @@ func _can_see(z: Zombie, reach := -1.0) -> bool:
 		reach = GameState.weapon_range()
 	if d > reach or z.lurking:
 		return false
+	if not FloorMap.line_clear(hero.position, z.position):
+		return false
 	if z.is_alert():
 		return true
 	return FloorMap.room_of(z.position) == FloorMap.room_of(hero.position) or d < 120.0
@@ -684,11 +687,16 @@ func _nearest_charger() -> Zombie:
 
 
 func _process_hero(delta: float) -> void:
+	_aim_left = maxf(_aim_left - delta, 0.0)
 	_hero_hp = minf(_hero_hp + _hero_hp_max * Balance.HERO_REGEN_PER_SEC * delta, _hero_hp_max)
 	hero.hp_ratio = _hero_hp / _hero_hp_max
 	visited[FloorMap.room_of(hero.position)] = true
 	if _target == null or not is_instance_valid(_target) or not _target.alive or not _can_see(_target):
+		var was := _target
 		_target = _closest_threat()
+		if _target != was and _target != null:
+			# Bring the gun round and settle before the first shot.
+			_aim_left = Balance.AIM_TIME
 	var alert_count := 0
 	for z in _zombies():
 		if z.is_alert():
@@ -707,7 +715,7 @@ func _process_hero(delta: float) -> void:
 		hero.in_cover = true
 		hero.aim_at(_aim_point(_target))
 		_attack_timer += delta
-		if _attack_timer >= GameState.fire_interval() and not hero.firing:
+		if _attack_timer >= GameState.fire_interval() and not hero.firing and _aim_left <= 0.0:
 			_attack_timer = 0.0
 			_fire_at(_target)
 		return
@@ -768,7 +776,7 @@ func _process_manual(delta: float) -> void:
 	hero.in_cover = not moving
 	hero.aim_at(_aim_point(_target))
 	_attack_timer += delta
-	if _attack_timer >= GameState.fire_interval() and not hero.firing:
+	if _attack_timer >= GameState.fire_interval() and not hero.firing and _aim_left <= 0.0:
 		_attack_timer = 0.0
 		_fire_at(_target)
 
@@ -814,7 +822,8 @@ func _fire_at(z: Zombie) -> void:
 	var targets: Array[Zombie] = [z]
 	if pellets > 1:
 		for other in _zombies():
-			if other != z and targets.size() < 3 and other.position.distance_to(z.position) < 130.0:
+			if other != z and targets.size() < 3 and other.position.distance_to(z.position) < 130.0 \
+					and FloorMap.line_clear(hero.position, other.position):
 				targets.append(other)
 	for i in pellets:
 		var t: Zombie = targets[0] if i < 3 or targets.size() == 1 else targets[1 + i % (targets.size() - 1)]
