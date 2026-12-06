@@ -26,6 +26,7 @@ var _parts_title: Label
 var _tiles := {}
 var _part_info: Label
 var _drag_from := -1.0
+var detail := WeaponDetail.new()
 
 
 func _init() -> void:
@@ -103,6 +104,9 @@ func _init() -> void:
 	UiKit.place(_part_info, at(40, 1012), Vector2(640, 60))
 	add_child(_part_info)
 	action.pressed.connect(func() -> void: GameState.upgrade_equip(_part[_tab]))
+	# The big gun window sits over this screen (same frame as the screen).
+	detail.position = Vector2.ZERO
+	add_child(detail)
 
 
 func _make_peek(p: Vector2) -> PanelContainer:
@@ -152,6 +156,8 @@ func _card_input(e: InputEvent) -> void:
 			_drag_from = -1.0
 			if absf(dx) > 60.0:
 				_step(-1 if dx > 0 else 1)
+			elif absf(dx) < 16.0 and _tab == 0 and _card_art.get_rect().has_point(e.position - _card_art.get_parent().position):
+				detail.open(_keys()[_index[0]])
 
 
 func _equip_current() -> void:
@@ -187,7 +193,12 @@ func refresh() -> void:
 	for c in _card_art.get_children():
 		c.queue_free()
 	if _tab == 0:
-		_card_art.add_child(UiKit.gun_shape(key, 300, false, UiKit.WHITE if owned else Color(1, 1, 1, 0.35)))
+		var gv := GunView.new()
+		gv.custom_minimum_size = Vector2(440, 140)
+		gv.add_hint()
+		gv.show_gun(key, gs.equip)
+		gv.modulate = Color.WHITE if owned else Color(0.45, 0.45, 0.5, 0.7)
+		_card_art.add_child(gv)
 		var mults: Array = [Balance.weapon_dps_mult(key) / 1.5, (1.0 / float(info["interval"])) / 3.2, float(info["range"]) / 400.0]
 		var names := ["초당 피해", "연사", "사거리"]
 		for b in 3:
