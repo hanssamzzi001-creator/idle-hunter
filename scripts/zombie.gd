@@ -226,6 +226,12 @@ func take_hit(damage: float, from := Vector2.ZERO) -> bool:
 
 
 ## Damage over time (barbed wire): no flash or knockback.
+## Blinded (flashbang): stands still, no attacks, for t seconds.
+func stun(t: float) -> void:
+	if alive:
+		_stagger = maxf(_stagger, t)
+
+
 func take_dot(amount: float) -> bool:
 	if not alive:
 		return false

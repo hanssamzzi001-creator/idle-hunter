@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_test_layouts()
 	_test_gun_grades()
 	_test_zone_specials()
+	_test_agent_skills()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -308,6 +309,18 @@ func _test_zone_specials() -> void:
 	check(absi(int(counts.get("burner", 0)) - 250) <= 2, "a quarter of a fire floor burns (%s)" % counts)
 	check(counts.has("runner") and counts.has("brute"), "the rest still mixes runners and brutes")
 	check(Balance.zombie_fireproof("burner") and not Balance.zombie_fireproof("walker"), "burners don't burn")
+
+
+func _test_agent_skills() -> void:
+	check(Balance.AGENT_SKILL_ORDER.size() == 4, "four agent skills")
+	var last := 0
+	for k in Balance.AGENT_SKILL_ORDER:
+		var d: Dictionary = Balance.AGENT_SKILLS[k]
+		check(float(d["cd"]) > 0.0 and int(d["unlock"]) >= last, "%s: cooldown set, unlocks in order" % k)
+		last = int(d["unlock"])
+	check(int(Balance.AGENT_SKILLS["grenade"]["unlock"]) == 1, "grenade ready from the start")
+	check(Balance.FOCUS_RATE > 1.0 and Balance.AID_HEAL > 0.0 and Balance.FLASH_STUN > 0.0, "skill effects positive")
+	check(Balance.MINE_SPOTS >= 1 and Balance.MINE_REARM > 0.0, "mines re-arm on their spots")
 
 
 func _test_gun_grades() -> void:
