@@ -171,7 +171,7 @@ func _wander(delta: float) -> void:
 	var d := _wander_to - position
 	if d.length() < 4.0:
 		_pause = _rng.randf_range(1.0, 3.5)
-		_wander_to = FloorMap.random_spot(home_room, _rng)
+		_wander_to = FloorMap.wander_spot(home_room, position, _rng)
 		return
 	position += d.normalized() * minf(wander_speed * delta, d.length())
 

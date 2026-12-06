@@ -28,7 +28,6 @@ const STICK_TOP := AREA_TOP + 40.0
 const STICK_BOTTOM := 1160.0
 ## A lurking zombie springs when the survivor comes this close.
 const AMBUSH_RANGE := 150.0
-const HERO_POS := FloorMap.START_SPOT
 ## Sneaking speed (px/s) and how far that is heard; gunshots carry further.
 const SNEAK_SPEED := 55.0
 const STEP_NOISE := 95.0
@@ -127,7 +126,7 @@ func _ready() -> void:
 	_entities.add_child(turret)
 	hero = Hero.new()
 	hero.scale = Vector2.ONE * 1.25
-	hero.position = HERO_POS
+	hero.position = FloorMap.START_SPOT
 	_entities.add_child(hero)
 
 	_fx_layer = Node2D.new()
@@ -150,8 +149,8 @@ func _ready() -> void:
 	_new_floor()
 	# Debug: "-- tour" walks the survivor through every room (screenshots).
 	if "tour" in OS.get_cmdline_user_args():
-		for i in [2, 3, 4, 0, 7, 6, 5, 9, 8]:
-			_tour.append_array(FloorMap.path(_tour.back() if not _tour.is_empty() else HERO_POS, FloorMap.ROOMS[i].get_center()))
+		for i in range(2, FloorMap.ROOMS.size()) + [0]:
+			_tour.append_array(FloorMap.path(_tour.back() if not _tour.is_empty() else FloorMap.START_SPOT, FloorMap.random_spot(i, _rng)))
 		manual = true
 		manual_locked = true
 	if use_3d:
@@ -195,8 +194,17 @@ func _new_floor() -> void:
 		z.retreat()
 	for m in _mines():
 		m.queue_free()
+	# Each stage is searched in its own building (see FloorMap layouts).
+	var layout := FloorMap.layout_for_stage(GameState.stage)
+	if "layout" in OS.get_cmdline_user_args():
+		var args := OS.get_cmdline_user_args()
+		layout = int(args[args.find("layout") + 1])
+	var new_map := layout != FloorMap.current
+	FloorMap.use_layout(layout)
+	if new_map and view:
+		view.rebuild_floor()
 	visited = {FloorMap.START: true}
-	hero.position = HERO_POS
+	hero.position = FloorMap.START_SPOT
 	if _world2d:
 		_follow(0.0, true)
 	_search_i = 0
@@ -219,6 +227,8 @@ func _new_floor() -> void:
 			pool.append(room)
 	pool.shuffle()
 	_kind_tip()
+	if new_map and _fx_layer:
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), FloorMap.NAME + " 수색 시작", Color("e8e8e8"), true)
 	for i in count:
 		var room: int = pool[i % pool.size()]
 		var lurk := _rng.randf() < Balance.LURK_SHARE

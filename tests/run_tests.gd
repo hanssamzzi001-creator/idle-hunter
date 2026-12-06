@@ -16,6 +16,7 @@ func _initialize() -> void:
 	_test_retreat()
 	_test_weapons()
 	_test_ambush()
+	_test_layouts()
 	_test_gun_grades()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -164,13 +165,76 @@ func _test_ambush() -> void:
 	check(Balance.WEAPONS["shotgun"]["range"] < Balance.WEAPONS["smg"]["range"], "shotgun is shortest")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	for room in FloorMap.ROOMS.size():
-		for i in 5:
-			var p := FloorMap.hiding_spot(room, rng)
-			if FloorMap.room_of(p) != room or not FloorMap.walkable(p):
-				check(false, "hiding spot inside room %d: %s" % [room, p])
-				return
+	for li in FloorMap.layout_count():
+		FloorMap.use_layout(li)
+		for room in FloorMap.ROOMS.size():
+			for i in 5:
+				var p := FloorMap.hiding_spot(room, rng)
+				if FloorMap.room_of(p) != room or not FloorMap.walkable(p):
+					check(false, "hiding spot inside room %d of %s: %s" % [room, FloorMap.NAME, p])
+					return
 	check(true, "hiding spots stay inside their rooms")
+	FloorMap.use_layout(0)
+
+
+## Every building: rooms don't overlap, doors sit on the wall shared with
+## their parent room, furniture stays inside its room, and every room
+## (and the boss's spawn) can be walked to from the start.
+func _test_layouts() -> void:
+	check(FloorMap.layout_count() >= 5, "several map layouts")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	for li in FloorMap.layout_count():
+		FloorMap.use_layout(li)
+		var n := FloorMap.NAME
+		var rooms := FloorMap.ROOMS
+		var ok := true
+		for i in rooms.size():
+			for j in range(i + 1, rooms.size()):
+				if rooms[i].intersection(rooms[j]).get_area() > 0.5:
+					check(false, "%s: rooms %d and %d overlap" % [n, i, j])
+					ok = false
+		for i in rooms.size():
+			if i == FloorMap.HALL:
+				continue
+			var d := FloorMap.DOORS[i]
+			var par := rooms[FloorMap.PARENTS[i]]
+			var on_room := rooms[i].grow(0.5).has_point(d) and not rooms[i].grow(-0.5).has_point(d)
+			var on_par := par.grow(0.5).has_point(d) and not par.grow(-0.5).has_point(d)
+			var dv := FloorMap.door_vertical(i)
+			var along := Vector2(0, FloorMap.DOOR_WIDTH / 2.0) if dv else Vector2(FloorMap.DOOR_WIDTH / 2.0, 0)
+			var span_ok := rooms[i].grow(0.5).has_point(d - along) and rooms[i].grow(0.5).has_point(d + along) \
+					and par.grow(0.5).has_point(d - along) and par.grow(0.5).has_point(d + along)
+			if not (on_room and on_par and span_ok):
+				check(false, "%s: door of %s not on a shared wall" % [n, FloorMap.ROOM_NAMES[i]])
+				ok = false
+		for f in FloorMap.FURNITURE:
+			if not rooms[int(f[0])].encloses(f[1]):
+				check(false, "%s: furniture %s outside room %d" % [n, f[1], f[0]])
+				ok = false
+		check(FloorMap.room_of(FloorMap.START_SPOT) == FloorMap.HALL and FloorMap.walkable(FloorMap.START_SPOT), "%s: start spot in the hall" % n)
+		check(FloorMap.is_free(FloorMap.BOSS_SPAWN), "%s: boss spawn is free" % n)
+		print("  %s: %d rooms, %d cells boxed in by furniture" % [n, rooms.size(), FloorMap.pocket_cells])
+		check(FloorMap.START_SPOT.y > FloorMap.SIZE.y * 0.5 or FloorMap.SIZE.y < 1300.0, "%s: start near the bottom" % n)
+		var targets: Array[Vector2] = [FloorMap.BOSS_SPAWN]
+		for i in rooms.size():
+			targets.append(FloorMap.random_spot(i, rng))
+		for t in targets:
+			var way := FloorMap.path(FloorMap.START_SPOT, t)
+			var at := FloorMap.START_SPOT
+			var walked := true
+			for w in way:
+				var steps := int(at.distance_to(w) / 6.0) + 1
+				for k in steps + 1:
+					if not FloorMap.walkable(at.lerp(w, float(k) / steps)):
+						walked = false
+				at = w
+			if not walked or at.distance_to(t) > 1.0:
+				check(false, "%s: no clear walk from the start to %s (room %s)" % [n, t, FloorMap.ROOM_NAMES[FloorMap.room_of(t)]])
+				ok = false
+				break
+		check(ok, "%s layout is consistent" % n)
+	FloorMap.use_layout(0)
 
 
 func _test_weapons() -> void:

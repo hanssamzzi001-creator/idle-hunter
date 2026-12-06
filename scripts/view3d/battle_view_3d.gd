@@ -337,7 +337,7 @@ func _room_mat(tex: Texture2D, color := Color.WHITE) -> StandardMaterial3D:
 
 ## Ground quad under a rectangle of the battle field; UVs follow world
 ## meters so tiles keep one size.
-func _floor_quad(r: Rect2, mat: Material, tile := 1.6) -> void:
+func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) -> void:
 	var pts: Array[Vector3] = [ground(r.position), ground(Vector2(r.end.x, r.position.y)), ground(r.end), ground(Vector2(r.position.x, r.end.y))]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -349,17 +349,17 @@ func _floor_quad(r: Rect2, mat: Material, tile := 1.6) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = mat
-	world.add_child(mi)
+	(parent if parent else world).add_child(mi)
 
 
 ## A wall along the floor between two field points: black block with a
 ## grey rim, like a floor plan.
-func _wall(a: Vector2, b: Vector2) -> void:
+func _wall(a: Vector2, b: Vector2, parent: Node3D = null) -> void:
 	var p := ground(a)
 	var q := ground(b)
 	var len := p.distance_to(q)
 	var node := Node3D.new()
-	world.add_child(node)
+	(parent if parent else world).add_child(node)
 	node.position = (p + q) / 2.0
 	node.rotation.y = _heading(p, q)
 	_box(Vector3(0.2, 0.5, len + 0.2), Vector3(0, 0.25, 0), _wall_rim, node)
@@ -371,10 +371,15 @@ func _wall(a: Vector2, b: Vector2) -> void:
 
 
 var _wall_rim: StandardMaterial3D
+var _floor_root: Node3D
 var _wall_top: StandardMaterial3D
 
 
 func _build_floor() -> void:
+	_floor_root = Node3D.new()
+	world.add_child(_floor_root)
+	world.move_child(_floor_root, 0)
+	_rooms.clear()
 	_wall_rim = StandardMaterial3D.new()
 	_wall_rim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_wall_rim.albedo_color = Color("6c6c70")
@@ -387,10 +392,10 @@ func _build_floor() -> void:
 		if not textures.has(kind):
 			textures[kind] = _floor_texture(kind)
 		var m := _room_mat(textures[kind])
-		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6)
+		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
 	for seg in FloorMap.walls():
-		_wall(seg[0], seg[1])
+		_wall(seg[0], seg[1], _floor_root)
 	# Furniture, grey, part of its room's light.
 	var grey := _floor_texture("concrete")
 	var rug := _floor_texture("check")
@@ -402,10 +407,18 @@ func _build_floor() -> void:
 		var q := ground(rr.end)
 		var m := _room_mat(rug if h < 0.05 else grey, Color(0.5, 0.5, 0.54) if h < 0.05 else Color(0.8, 0.8, 0.82))
 		room["mats"].append(m)
-		_box(Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0), m)
-	for n in world.find_children("*", "MeshInstance3D", true, false):
+		_box(Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0), m, _floor_root)
+	for n in _floor_root.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 				if n.has_meta("shadow_only") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+
+## A new stage in another building: swap the floor, walls and furniture.
+func rebuild_floor() -> void:
+	if _floor_root:
+		_floor_root.queue_free()
+		_floor_root = null
+	_build_floor()
 
 
 ## Rooms ahead light up as the stage's kills come in; a new stage is a
