@@ -88,6 +88,10 @@ func setup(hp_value: float, boss: bool, shirt_index: int, kind_name := "") -> vo
 			_shirt = Color("6a4a3a")
 		elif kind == "runner":
 			_size = 0.9
+		elif kind == "bloater":
+			_size = 1.3
+		elif kind == "burner":
+			_shirt = Color("d35400")
 	_rng.randomize()
 
 
