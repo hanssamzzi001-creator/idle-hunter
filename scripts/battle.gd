@@ -103,7 +103,7 @@ var _map_stage := -1
 var _wake_timer := 2.0
 ## Idle mode: a pack of the floor's zombies notices the survivor this often
 ## (Balance.WAKE_PACK at a time), so a few arrive together.
-const WAKE_INTERVAL := 6.0
+const WAKE_INTERVAL := 5.0
 
 
 func _ready() -> void:
@@ -334,7 +334,7 @@ func _wake_zombies(delta: float) -> void:
 	if _wake_timer <= 0.0:
 		_wake_timer = WAKE_INTERVAL * _rng.randf_range(0.8, 1.2)
 		sleeping.shuffle()
-		for i in mini(Balance.WAKE_PACK, sleeping.size()):
+		for i in mini(Balance.wake_pack(GameState.stage), sleeping.size()):
 			_alert(sleeping[i])
 
 

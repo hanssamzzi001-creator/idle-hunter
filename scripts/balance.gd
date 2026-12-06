@@ -7,11 +7,17 @@ const KILLS_PER_STAGE := 10
 ## Floor zombies hit harder and take more to bring down than the base
 ## curve (bosses keep their own numbers).
 const ZOMBIE_HP_MULT := 1.6
-const ZOMBIE_DMG_MULT := 1.5
+const ZOMBIE_DMG_MULT := 2.2
 ## Share of a floor's zombies that hide in corners and ambush.
 const LURK_SHARE := 0.7
 ## Idle mode: this many zombies wake together (see Battle.WAKE_INTERVAL).
-const WAKE_PACK := 3
+const WAKE_PACK := 4
+
+
+## Zombies waking together: fewer on the first floors, so the very
+## first minutes teach the game before the packs arrive.
+static func wake_pack(stage: int) -> int:
+	return 2 if stage <= 2 else 3 if stage <= 6 else WAKE_PACK
 const TURRET_RANGE := 320.0
 ## The survivor takes this long to bring the gun onto a new target.
 ## Laser sight: the gun swings toward its target this fast (rad/s) and
@@ -150,7 +156,7 @@ static func armor_tier(level: int) -> int:
 
 
 static func exp_to_next(level: int) -> float:
-	return 100.0 * pow(1.15, level - 1)
+	return 100.0 * pow(1.19, level - 1)
 
 
 static func kill_exp(stage: int) -> float:
@@ -162,7 +168,7 @@ static func kill_gold(stage: int) -> float:
 
 
 static func monster_hp(stage: int) -> float:
-	return 25.0 * pow(1.105, stage - 1) * (1.0 + (stage - 1) / 20.0)
+	return 25.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0)
 
 
 static func boss_hp(stage: int) -> float:
@@ -170,7 +176,7 @@ static func boss_hp(stage: int) -> float:
 
 
 static func boss_damage(stage: int) -> float:
-	return 15.0 * pow(1.105, stage - 1) * (1.0 + (stage - 1) / 20.0)
+	return 15.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0)
 
 
 static func base_attack(level: int) -> float:
@@ -224,14 +230,13 @@ const DEFENSE_NAMES := {
 	"mine": "지뢰",
 	"wire": "철조망",
 }
-## Stage number at which each defense unlocks: each arrives with the
-## zombie it answers (wire with runners, turret with packs from every
-## door, mines with brutes).
-const DEFENSE_UNLOCK := {"wall": 1, "wire": 10, "turret": 20, "mine": 30}
-const DEFENSE_BASE_COST := {"wall": 100.0, "wire": 500.0, "turret": 1500.0, "mine": 5000.0}
+## Stage number at which each defense unlocks: early, so the first
+## floors already need them (이드: defenses felt useless).
+const DEFENSE_UNLOCK := {"wall": 1, "wire": 3, "turret": 5, "mine": 8}
+const DEFENSE_BASE_COST := {"wall": 60.0, "wire": 120.0, "turret": 250.0, "mine": 500.0}
 const DEFENSE_COST_GROWTH := 1.20
 ## Behind a standing wall the survivor takes this much less damage.
-const WALL_COVER_REDUCTION := 0.3
+const WALL_COVER_REDUCTION := 0.4
 ## Share of the wall's durability repaired per second when no zombie is coming.
 const WALL_REPAIR_PER_SEC := 0.1
 
@@ -311,7 +316,7 @@ static func boss_type(stage: int) -> Dictionary:
 
 
 static func zombie_damage(stage: int) -> float:
-	return 4.0 * pow(1.105, stage - 1) * (1.0 + (stage - 1) / 20.0)
+	return 4.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0)
 
 
 ## Wall durability as a share of the survivor's max health.
@@ -322,18 +327,18 @@ static func wall_hp_ratio(level: int) -> float:
 ## Turret damage per second as a share of the survivor's damage per second.
 ## It covers the flanks: zombies away from the survivor's line of fire first.
 static func turret_ratio(level: int) -> float:
-	return 0.35 + 0.01 * level
+	return 0.6 + 0.02 * level
 
 
 ## Mine blast damage as a multiple of the survivor's firepower.
 static func mine_mult(level: int) -> float:
-	return 3.0 + 0.1 * level
+	return 4.0 + 0.2 * level
 
 
 static func wire_slow(level: int) -> float:
-	return minf(0.3 + 0.01 * level, 0.6)
+	return minf(0.4 + 0.01 * level, 0.65)
 
 
 ## Wire damage per second as a share of the survivor's damage per second.
 static func wire_ratio(level: int) -> float:
-	return 0.15 + 0.005 * level
+	return 0.25 + 0.01 * level
