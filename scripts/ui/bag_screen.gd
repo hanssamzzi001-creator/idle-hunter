@@ -26,6 +26,9 @@ var _parts_title: Label
 var _tiles := {}
 var _part_info: Label
 var _drag_from := -1.0
+## Grade of the gun on the card; S and above make its frame shine.
+var _glow_grade := -1
+var _glow_t := 0.0
 var detail := WeaponDetail.new()
 
 
@@ -181,6 +184,8 @@ func open() -> void:
 
 func refresh() -> void:
 	var gs := GameState
+	_glow_grade = -1
+	_card.self_modulate = Color.WHITE
 	style_tabs(_tabs, _tab)
 	var keys := _keys()
 	var i: int = _index[_tab]
@@ -195,7 +200,10 @@ func refresh() -> void:
 	_card_status.add_theme_color_override("font_color", UiKit.ACCENT if worn else UiKit.DIM)
 	if _tab == 0 and owned:
 		var g := gs.gun_grade(key)
-		_card_status.text += "  ·  %s Lv.%d/%d" % [Balance.GUN_GRADE_NAMES[g], gs.gun_level(key), Balance.GUN_LEVELS_PER_GRADE]
+		_card_status.text += "  ·  %s등급 %d/%d단계" % [Balance.GRADE_LETTERS[g], gs.gun_level(key), Balance.GUN_LEVELS_PER_GRADE]
+		var gc := Balance.grade_color(g)
+		_card.add_theme_stylebox_override("panel", UiKit.box(Color("1f1f24"), 26, 26, 4 if g >= Balance.GRADE_GLOW_FROM else 3, gc))
+		_glow_grade = g
 		_card_status.add_theme_color_override("font_color", Color(Balance.GUN_GRADE_COLORS[g]))
 	_card_name.text = str(info["name"])
 	for c in _card_art.get_children():
@@ -215,7 +223,7 @@ func refresh() -> void:
 		_card_desc.text = "%s · %s\n사거리 %d · 초당 피해 x%.2f" % [info["desc"], info["trait"], int(info["range"]), gs.weapon_rating(key)]
 	else:
 		var tr := TextureRect.new()
-		tr.texture = UiKit.icon("suit", 160, UiKit.WHITE if owned else Color(1, 1, 1, 0.35), 1.2)
+		tr.texture = UiKit.icon("suit_" + key, 160, UiKit.WHITE if owned else Color(1, 1, 1, 0.35), 1.2)
 		_card_art.add_child(tr)
 		var vals: Array = [float(info["hp"]) / 1.3, 0.65 / float(info["noise"]), float(info["speed"]) / 1.12]
 		var names := ["체력", "조용함", "이동"]
@@ -230,7 +238,7 @@ func refresh() -> void:
 			_card_button.text = "최고 등급"
 		elif gs.gun_promoting(key):
 			var g := gs.gun_grade(key)
-			_card_button.text = "%s 승급 · %s G · 코어 %d" % [Balance.GUN_GRADE_NAMES[g + 1], Balance.format_num(gs.gun_cost(key)), gs.gun_core_cost(key)]
+			_card_button.text = "%s등급 승급 · %s G · 코어 %d" % [Balance.GRADE_LETTERS[g + 1], Balance.format_num(gs.gun_cost(key)), gs.gun_core_cost(key)]
 		else:
 			_card_button.text = "총 강화 · %s G" % Balance.format_num(gs.gun_cost(key))
 		_card_button.disabled = gs.gun_maxed(key) or gs.gold < gs.gun_cost(key) or gs.cores < gs.gun_core_cost(key)
@@ -260,7 +268,7 @@ func refresh() -> void:
 		_dots.add_child(dot)
 
 	var parts: Array = Balance.GUN_PARTS if _tab == 0 else Balance.ARMOR_PARTS
-	_parts_title.text = ("부품 · 모든 총에 함께 적용" if _tab == 0 else "방어구 · 세트 %d단계" % gs.armor_set_tier()) + "  ·  코어 %d" % gs.cores
+	_parts_title.text = ("부품 · 모든 총에 함께 적용" if _tab == 0 else "방어구 · 세트 보너스 체력 +%d%%" % roundi(Balance.ARMOR_SET_HP_PER_TIER * gs.armor_set_tier() * 100.0)) + "  ·  코어 %d" % gs.cores
 	var w := 150.0 if parts.size() == 4 else 206.0
 	var gap := (640.0 - w * parts.size()) / (parts.size() - 1)
 	for slot in _tiles:
@@ -271,17 +279,37 @@ func refresh() -> void:
 		b.position = at(40 + n * (w + gap), 822)
 		b.size = Vector2(w, 170)
 		var lv: int = gs.equip[slot]
-		b.text = "%s\nLv.%d" % [_short_name(slot), lv]
+		var eg := Balance.equip_grade(lv)
+		b.text = "%s\n%s" % [_short_name(slot), ("%s · %d단계" % [Balance.GRADE_LETTERS[eg], Balance.equip_step(lv)]) if eg >= 0 else "미장착"]
 		style_tile(b, slot == _part[_tab])
+		if eg >= 0:
+			b.add_theme_color_override("font_color", Balance.grade_color(eg))
+			b.add_theme_color_override("font_hover_color", Balance.grade_color(eg))
+			b.add_theme_color_override("font_pressed_color", Balance.grade_color(eg))
 
 	var slot: String = _part[_tab]
 	var lv: int = gs.equip[slot]
 	var cost := gs.upgrade_cost(slot)
 	var need := gs.upgrade_core_cost(slot)
-	_part_info.text = "%s Lv.%d → %d · %s" % [Balance.EQUIP_NAMES[slot], lv, lv + 1, UiKit.part_effect(slot, lv + 1)]
-	action.text = "%s 강화 · %s G" % [_short_name(slot), Balance.format_num(cost)] + (" · 코어 %d" % need if need > 0 else "")
-	action.disabled = gs.gold < cost or gs.cores < need
+	var maxed := lv >= Balance.EQUIP_MAX_LEVEL
+	var promote := need > 0
+	_part_info.text = "%s %s → %s · %s" % [Balance.EQUIP_NAMES[slot], Balance.equip_grade_label(lv), "최고" if maxed else Balance.equip_grade_label(lv + 1), UiKit.part_effect(slot, mini(lv + 1, Balance.EQUIP_MAX_LEVEL))]
+	if maxed:
+		action.text = "%s 최고 등급" % _short_name(slot)
+	elif promote:
+		action.text = "%s등급 승급 · %s G · 코어 %d" % [Balance.GRADE_LETTERS[Balance.equip_grade(lv + 1)], Balance.format_num(cost), need]
+	else:
+		action.text = "%s 강화 · %s G" % [_short_name(slot), Balance.format_num(cost)]
+	action.disabled = maxed or gs.gold < cost or gs.cores < need
 
 
 static func _short_name(slot: String) -> String:
 	return {"weapon": "총열", "gloves": "탄창", "ring": "조준경", "silencer": "소음기", "helmet": "헬멧", "armor": "방탄조끼", "boots": "전투화"}[slot]
+
+
+func _process(delta: float) -> void:
+	if _glow_grade < Balance.GRADE_GLOW_FROM or not visible:
+		return
+	_glow_t += delta
+	var k := 1.0 + 0.35 * (0.5 + 0.5 * sin(_glow_t * 4.0)) * (1.0 + 0.3 * (_glow_grade - Balance.GRADE_GLOW_FROM))
+	_card.self_modulate = Color(k, k, k)

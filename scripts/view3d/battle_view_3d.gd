@@ -703,11 +703,13 @@ const GRIPS := {
 }
 var _helmet_tier := -1
 var _vest_tier := -1
+var _boots_grade := -1
+var _gun_grade := -1
 var _armor_nodes: Array[Node3D] = []
 
 
 func _gun_signature() -> String:
-	var sig := GameState.weapon
+	var sig := GameState.weapon + str(GameState.gun_grade(GameState.weapon))
 	for p in Balance.GUN_PARTS:
 		sig += str(Balance.part_tier(GameState.equip[p]))
 	return sig
@@ -716,7 +718,8 @@ func _gun_signature() -> String:
 func _on_gear_changed() -> void:
 	if _gun_signature() != _gun_kind:
 		_build_gun_mesh()
-	if Balance.armor_tier(GameState.equip["helmet"]) != _helmet_tier or Balance.armor_tier(GameState.equip["armor"]) != _vest_tier or GameState.suit != _suit:
+	if Balance.equip_grade(GameState.equip["helmet"]) != _helmet_tier or Balance.equip_grade(GameState.equip["armor"]) != _vest_tier \
+			or Balance.equip_grade(GameState.equip["boots"]) != _boots_grade or GameState.suit != _suit:
 		_build_armor()
 
 
@@ -790,6 +793,13 @@ func _build_gun_mesh() -> void:
 	if _arm_aim:
 		_arm_aim.right_grip = _right_grip
 		_arm_aim.left_grip = _left_grip
+	# Gun grade: a stripe along the receiver in the grade colour (glowing from S).
+	var gg := GameState.gun_grade(GameState.weapon)
+	if gg >= 1:
+		var gm := _grade_mat(gg, 0.85)
+		_box(Vector3(0.068, 0.014 + 0.002 * gg, 0.12 + 0.02 * gg), Vector3(0, 0.068, -0.12), gm, _gun)
+		if gg >= 4:
+			_box(Vector3(0.066, 0.03, 0.02), Vector3(0, 0.0, -0.06), gm, _gun)
 	_muzzle_fx = _make_muzzle_flash()
 	_gun_tip.add_child(_muzzle_fx)
 
@@ -800,8 +810,9 @@ func _build_armor() -> void:
 	for n in _armor_nodes:
 		n.queue_free()
 	_armor_nodes.clear()
-	_helmet_tier = Balance.armor_tier(GameState.equip["helmet"])
-	_vest_tier = Balance.armor_tier(GameState.equip["armor"])
+	_helmet_tier = Balance.equip_grade(GameState.equip["helmet"])
+	_vest_tier = Balance.equip_grade(GameState.equip["armor"])
+	_boots_grade = Balance.equip_grade(GameState.equip["boots"])
 	_suit = GameState.suit
 	var k := (HERO_HEIGHT / 1.85) / hero3d.model_scale
 	# The suit sets the outline seen from above: a dark slim scout, the
@@ -827,51 +838,81 @@ func _build_armor() -> void:
 		return
 	var big := 1.4 if _suit == "heavy" else 1.0
 	if _suit == "heavy":
-		_helmet_tier = maxi(_helmet_tier, 1)
-		_vest_tier = maxi(_vest_tier, 1)
+		_helmet_tier = maxi(_helmet_tier, 0)
+		_vest_tier = maxi(_vest_tier, 0)
 		var back := _part("mixamorig_Spine2", Vector3(0, -0.02, -0.17), k)
 		if back:
 			_box(Vector3(0.5, 0.5, 0.1), Vector3.ZERO, _mat(Color("8a8d94"), 0.9), back)
 			_box(Vector3(0.36, 0.03, 0.02), Vector3(0, 0.12, -0.045), _mat(RED, 0.5), back)
-	var shell := _mat(Color("44474d"), 0.95)
-	var plate := _mat(Color("7a7d84") if _suit == "heavy" else Color("2c2e33"), 0.95)
-	var red := _mat(RED, 0.5)
-	if _helmet_tier > 0:
+	_build_graded_armor(k, big)
+
+
+## Helmet, shoulder plates and shin guards by letter grade (-1 = none):
+## the shell takes the grade colour, more pieces come with each grade
+## (brim from D, band from B, crest from S), and from S they glow.
+func _build_graded_armor(k: float, big: float) -> void:
+	var g := _helmet_tier
+	if g >= 0:
 		var node := _part("mixamorig_Head", Vector3(0, 0.135, -0.015), k)
 		if node:
-			var r := ([0.0, 0.122, 0.128, 0.134][_helmet_tier] as float) * (1.12 if big > 1.0 else 1.0)
+			var r := (0.12 + 0.003 * g) * (1.12 if big > 1.0 else 1.0)
+			var shell := _grade_mat(g, 0.35)
 			var dome := MeshInstance3D.new()
 			var sm := SphereMesh.new()
 			sm.radius = r
 			sm.height = r * 1.6
-			sm.is_hemisphere = false
 			dome.mesh = sm
 			dome.material_override = shell
 			node.add_child(dome)
-			if _helmet_tier >= 2:
+			if g >= 2:
 				_box(Vector3(r * 2.1, 0.025, r * 1.6), Vector3(0, -0.06, 0.0), shell, node)
-			if _helmet_tier >= 3:
+			if g >= 4:
 				var band := MeshInstance3D.new()
 				var tm := TorusMesh.new()
 				tm.inner_radius = r * 0.93
 				tm.outer_radius = r * 1.03
 				band.mesh = tm
-				band.material_override = red
+				band.material_override = _grade_mat(g, 1.0)
 				band.position = Vector3(0, -0.035, 0)
 				band.scale = Vector3(1, 0.6, 1)
 				node.add_child(band)
-	if _vest_tier > 0:
+			if g >= Balance.GRADE_GLOW_FROM:
+				_box(Vector3(0.025, 0.05 + 0.01 * (g - 6), r * 1.5), Vector3(0, r * 0.75, 0), _grade_mat(g, 1.0), node)
+	var v := _vest_tier
+	if v >= 0:
 		# The model already wears a backpack and webbing, so the vest shows
 		# where the top-down camera sees it: plates riding the upper arms.
-		var t := _vest_tier
+		var plate := _grade_mat(v, 0.3)
 		for arm in ["mixamorig_LeftArm", "mixamorig_RightArm"]:
 			var node := _part(arm, Vector3(0, 0.035, 0), k)
 			if node == null:
 				continue
-			var w := ([0.0, 0.1, 0.12, 0.14][t] as float) * big
-			_box(Vector3(w, (0.03 + t * 0.012) * big, (0.1 + t * 0.015) * big), Vector3.ZERO, plate, node)
-			if t >= 3:
-				_box(Vector3(w * 0.9, 0.012, 0.025), Vector3(0, 0.03, 0), red, node)
+			var w := (0.095 + 0.006 * v) * big
+			_box(Vector3(w, (0.032 + v * 0.005) * big, (0.1 + v * 0.007) * big), Vector3.ZERO, plate, node)
+			if v >= 3:
+				_box(Vector3(w * 0.9, 0.012, 0.025), Vector3(0, 0.03 + v * 0.002, 0), _grade_mat(v, 1.0), node)
+	var b := _boots_grade
+	if b >= 0:
+		var guard := _grade_mat(b, 0.3)
+		for leg in ["mixamorig_LeftLeg", "mixamorig_RightLeg"]:
+			var node := _part(leg, Vector3(0, 0.2, 0.06), k)
+			if node == null:
+				continue
+			_box(Vector3(0.07 + 0.004 * b, 0.16 + 0.01 * b, 0.03), Vector3.ZERO, guard, node)
+			if b >= 4:
+				_box(Vector3(0.06, 0.015, 0.032), Vector3(0, 0.05, 0.005), _grade_mat(b, 1.0), node)
+
+
+## Material in a grade's colour: `amount` of the colour over dark steel;
+## S and above glow.
+func _grade_mat(g: int, amount: float) -> StandardMaterial3D:
+	var c := Balance.grade_color(g)
+	var m := _mat(Color("2c2e33").lerp(c, amount), 0.55, 0.3)
+	if g >= Balance.GRADE_GLOW_FROM:
+		m.emission_enabled = true
+		m.emission = c
+		m.emission_energy_multiplier = [0.6, 0.5, 0.3][mini(g - Balance.GRADE_GLOW_FROM, 2)]
+	return m
 
 
 ## A node riding a bone, offset in meters in the model's rest frame, with

@@ -252,3 +252,12 @@ func _test_gun_grades() -> void:
 	check(b.gun_grade("pistol") == 1 and b.cores == st.cores, "guns and cores saved")
 	st.equip["armor"] = 1000
 	check(st.damage_taken_mult(false) >= 1.0 - Balance.VEST_REDUCTION_CAP - 0.0001, "vest capped")
+	check(Balance.vest_reduction(90) > Balance.vest_reduction(40), "vest keeps growing to SSS")
+	check(Balance.equip_grade(1) == 0 and Balance.equip_grade(10) == 0 and Balance.equip_grade(11) == 1 and Balance.equip_grade(90) == 8, "letter grade per 10 levels")
+	check(Balance.equip_grade_label(34) == "C등급 4단계", "grade label")
+	var cap := _new_state()
+	cap.gold = 1e30
+	cap.cores = 100000
+	cap.equip["armor"] = Balance.EQUIP_MAX_LEVEL
+	check(not cap.upgrade_equip("armor"), "SSS 10 is the top")
+	cap.free()

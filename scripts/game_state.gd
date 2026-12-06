@@ -134,10 +134,10 @@ func weapon_rating(key: String) -> float:
 
 ## Damage taken is cut by the vest, ambush hits also by the helmet.
 func damage_taken_mult(ambush: bool) -> float:
-	var m := 1.0 - minf(Balance.VEST_REDUCTION_PER_LEVEL * int(equip["armor"]), Balance.VEST_REDUCTION_CAP)
+	var m := 1.0 - Balance.vest_reduction(int(equip["armor"]))
 	m *= 1.0 - float(suit_info()["guard"])
 	if ambush:
-		m *= 1.0 - minf(Balance.HELMET_AMBUSH_PER_LEVEL * int(equip["helmet"]), Balance.HELMET_AMBUSH_CAP)
+		m *= 1.0 - Balance.helmet_ambush(int(equip["helmet"]))
 	return m
 
 
@@ -355,7 +355,7 @@ func upgrade_core_cost(slot: String) -> int:
 
 
 func upgrade_equip(slot: String) -> bool:
-	if not equip.has(slot):
+	if not equip.has(slot) or int(equip[slot]) >= Balance.EQUIP_MAX_LEVEL:
 		return false
 	var cost := upgrade_cost(slot)
 	var need := upgrade_core_cost(slot)
