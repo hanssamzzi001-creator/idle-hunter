@@ -254,7 +254,6 @@ func _new_floor() -> void:
 		for k in FloorMap.ROOM_WEIGHTS[room]:
 			pool.append(room)
 	pool.shuffle()
-	_kind_tip()
 	if new_map and _fx_layer:
 		var hz := ""
 		if FloorMap.HAZARD != "":
@@ -265,7 +264,8 @@ func _new_floor() -> void:
 		var lurk := _rng.randf() < Balance.LURK_SHARE
 		var z := _spawn_zombie(false, FloorMap.hiding_spot(room, _rng) if lurk else FloorMap.random_spot(room, _rng))
 		z.home_room = room
-		z.lurking = lurk
+		z.lurking = lurk or z.kind == "shadow"
+	_kind_tip()
 	queue_redraw()
 
 
@@ -273,8 +273,18 @@ func _new_floor() -> void:
 func _kind_tip() -> void:
 	for key in Balance.ZOMBIE_KIND_ORDER:
 		var k: Dictionary = Balance.ZOMBIE_KINDS[key]
-		if k.has("tip") and GameState.stage == int(k["from"]):
+		if k.has("tip") and int(k["from"]) > 0 and GameState.stage == int(k["from"]):
 			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), "%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"), true)
+	# Zone specials: told once per run, the first floor they show up on.
+	for z in _zombies():
+		if Balance.THEME_SPECIAL.values().has(z.kind) and not _told_kinds.has(z.kind):
+			_told_kinds[z.kind] = true
+			var k: Dictionary = Balance.ZOMBIE_KINDS[z.kind]
+			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), "%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"), true)
+			return
+
+
+var _told_kinds := {}
 
 
 ## A screen point (for announcements) in world pixels.
@@ -384,11 +394,28 @@ func _zombies() -> Array[Zombie]:
 	return out
 
 
+## The zone theme at a floor point ("blackout", "flood", "fire" or "").
+## The map side fills this in (FloorMap.hazard_at).
+func _zone_theme(pos: Vector2) -> String:
+	return debug_theme if debug_theme != "" else FloorMap.hazard_at(pos)
+
+
+## Debug arg `theme=fire` etc.: every floor gets that theme's specials.
+static var debug_theme := _arg_theme()
+
+
+static func _arg_theme() -> String:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("theme="):
+			return a.substr(6)
+	return ""
+
+
 func _spawn_zombie(as_boss: bool, at: Vector2) -> Zombie:
 	var stage := GameState.stage
 	var kind := ""
 	if not as_boss:
-		kind = Balance.zombie_kind_for(stage, _rng.randf())
+		kind = Balance.zombie_kind_for(stage, _rng.randf(), _zone_theme(at))
 	var hp := Balance.monster_hp(stage) * Balance.ZOMBIE_HP_MULT * float(Balance.ZOMBIE_KINDS.get(kind, {"hp": 1.0})["hp"])
 	if as_boss:
 		var bt := Balance.boss_type(stage)
@@ -593,7 +620,7 @@ func _process_hazards(delta: float) -> void:
 		return
 	for z in _zombies():
 		z.speed_mult *= FloorMap.speed_at(z.position)
-		if not FloorMap.FIRES.is_empty() and FloorMap.in_fire(z.position):
+		if not FloorMap.FIRES.is_empty() and FloorMap.in_fire(z.position) and not Balance.zombie_fireproof(z.kind):
 			if z.take_dot(z.max_hp * FloorMap.FIRE_ZOMBIE_DPS * delta):
 				_on_zombie_dead(z, z.is_boss)
 	if not FloorMap.FIRES.is_empty() and FloorMap.in_fire(hero.position):
@@ -826,6 +853,8 @@ func _can_see(z: Zombie, reach := -1.0) -> bool:
 	if reach < 0.0:
 		reach = GameState.weapon_range() * FloorMap.reach_mult()
 	if d > reach or z.lurking:
+		return false
+	if z.kind == "shadow" and d > Balance.SHADOW_REVEAL:
 		return false
 	if not FloorMap.line_clear(hero.position, z.position):
 		return false
@@ -1096,6 +1125,8 @@ func _spark(at: Vector2) -> void:
 
 func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	var stage := GameState.stage
+	if z.kind == "bloater":
+		_burst(z)
 	var mult := Balance.BOSS_REWARD_MULT if was_boss else float(Balance.ZOMBIE_KINDS[z.kind]["reward"])
 	var gold_gain := Balance.kill_gold(stage) * mult
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
@@ -1108,6 +1139,34 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		_reset_delay = 1.6
 	else:
 		GameState.register_kill()
+
+
+## A bloater bursts: the survivor (or the barricade in the way) and
+## other zombies close by take a heavy hit.
+func _burst(z: Zombie) -> void:
+	var at := z.position
+	var dmg := Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * Balance.BLOATER_BURST_MULT
+	Explosion.spawn(_fx_layer, at, Balance.BLOATER_BURST_RADIUS)
+	_shake = maxf(_shake, 7.0)
+	if at.distance_to(hero.position) <= Balance.BLOATER_BURST_RADIUS:
+		if wall.deployed and not wall.broken and wall.blocks(at):
+			wall.take_damage(dmg)
+		else:
+			dmg *= GameState.damage_taken_mult(false)
+			_hero_hp -= dmg
+			hero.hurt()
+			DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -60), "펑! " + Balance.format_num(dmg), Color("ff6b6b"), true)
+			if _hero_hp <= 0.0:
+				_down_after_burst.call_deferred()
+	for other in _zombies():
+		if other != z and other.position.distance_to(at) <= Balance.BLOATER_BURST_RADIUS:
+			if other.take_hit(dmg):
+				_on_zombie_dead(other, other.is_boss)
+
+
+func _down_after_burst() -> void:
+	if _hero_hp <= 0.0:
+		_on_hero_down()
 
 
 func _on_hero_down() -> void:

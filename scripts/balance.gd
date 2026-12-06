@@ -244,12 +244,36 @@ const ZOMBIE_KINDS := {
 		"tip": "빠른 좀비! 철조망으로 늦출 수 있어요"},
 	"brute": {"name": "브루트", "hp": 4.0, "dmg": 2.0, "speed": 0.7, "wall_dmg": 2.5, "reward": 2.5, "from": 30, "share": 0.12,
 		"tip": "방벽을 부수는 덩치! 지뢰로 잡으세요"},
+	# Zone specials: only on a floor with that theme (THEME_SPECIAL).
+	"shadow": {"name": "그림자", "hp": 0.8, "dmg": 1.4, "speed": 1.3, "wall_dmg": 1.0, "reward": 1.5, "from": 0, "share": 0.0,
+		"tip": "정전 구역의 그림자! 가까이 와야 보여요. 헬멧이 기습을 막아줘요"},
+	"bloater": {"name": "익사체", "hp": 2.6, "dmg": 0.8, "speed": 0.6, "wall_dmg": 1.5, "reward": 1.8, "from": 0, "share": 0.0,
+		"tip": "침수 구역의 익사체! 가까이서 터지면 크게 다쳐요. 멀리서 잡으세요"},
+	"burner": {"name": "불붙은 좀비", "hp": 0.9, "dmg": 1.2, "speed": 1.6, "wall_dmg": 3.0, "reward": 1.5, "from": 0, "share": 0.0,
+		"fireproof": true, "tip": "화재 구역의 불붙은 좀비! 방벽을 태워요. 철조망으로 늦추세요"},
 }
-const ZOMBIE_KIND_ORDER: Array[String] = ["walker", "runner", "brute"]
+const ZOMBIE_KIND_ORDER: Array[String] = ["walker", "runner", "brute", "shadow", "bloater", "burner"]
+## Zone theme id (map side: FloorMap.hazard_at) -> its special zombie.
+const THEME_SPECIAL := {"blackout": "shadow", "flood": "bloater", "fire": "burner"}
+const THEME_SPECIAL_SHARE := 0.25
+## A shadow can't be seen (or shot) from further than this.
+const SHADOW_REVEAL := 170.0
+## A bloater bursts when it dies: everything this close takes its hit x3.
+const BLOATER_BURST_RADIUS := 110.0
+const BLOATER_BURST_MULT := 3.0
 
 
-## Pick a floor zombie's kind for this stage (r in 0..1).
-static func zombie_kind_for(stage: int, r: float) -> String:
+static func zombie_fireproof(kind: String) -> bool:
+	return bool(ZOMBIE_KINDS.get(kind, {}).get("fireproof", false))
+
+
+## Pick a floor zombie's kind for this stage (r in 0..1); on a themed
+## floor a share of them are the theme's special kind.
+static func zombie_kind_for(stage: int, r: float, theme := "") -> String:
+	if THEME_SPECIAL.has(theme):
+		if r < THEME_SPECIAL_SHARE:
+			return THEME_SPECIAL[theme]
+		r = (r - THEME_SPECIAL_SHARE) / (1.0 - THEME_SPECIAL_SHARE)
 	var acc := 0.0
 	for key in ["brute", "runner"]:
 		var k: Dictionary = ZOMBIE_KINDS[key]

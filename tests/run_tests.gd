@@ -18,6 +18,7 @@ func _initialize() -> void:
 	_test_ambush()
 	_test_layouts()
 	_test_gun_grades()
+	_test_zone_specials()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -292,6 +293,20 @@ func _test_weapons() -> void:
 	check(Balance.armor_tier(0) == 0 and Balance.armor_tier(1) == 1 and Balance.armor_tier(25) == 3, "armor tiers")
 	st.free()
 	b.free()
+
+
+func _test_zone_specials() -> void:
+	check(Balance.zombie_kind_for(50, 0.1, "fire") == "burner", "fire floor: burner in the special share")
+	check(Balance.zombie_kind_for(50, 0.1, "flood") == "bloater", "flood floor: bloater")
+	check(Balance.zombie_kind_for(50, 0.1, "blackout") == "shadow", "blackout floor: shadow")
+	check(Balance.zombie_kind_for(50, 0.1) != "burner", "no theme: no specials")
+	var counts := {}
+	for i in 1000:
+		var k := Balance.zombie_kind_for(50, i / 1000.0, "fire")
+		counts[k] = counts.get(k, 0) + 1
+	check(absi(int(counts.get("burner", 0)) - 250) <= 2, "a quarter of a fire floor burns (%s)" % counts)
+	check(counts.has("runner") and counts.has("brute"), "the rest still mixes runners and brutes")
+	check(Balance.zombie_fireproof("burner") and not Balance.zombie_fireproof("walker"), "burners don't burn")
 
 
 func _test_gun_grades() -> void:

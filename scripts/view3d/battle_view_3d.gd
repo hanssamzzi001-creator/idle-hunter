@@ -1349,16 +1349,44 @@ func _new_zombie(z: Zombie) -> Character3D:
 		height *= 1.35
 	elif z.kind == "runner":
 		height *= 0.9
+	elif z.kind == "bloater":
+		height *= 1.15
 	var c := Character3D.new(ZOMBIE_SCENE, height)
 	world.add_child(c)
 	c.position = ground(z.position)
 	c.rotation.y = 0.0
-	c.override_material(_boss_mat if z.is_boss else _shade_mat)
-	_add_eyes(c, z.is_boss or z.kind == "brute")
+	c.override_material(_boss_mat if z.is_boss else _kind_mat(z.kind))
+	if z.kind == "bloater":
+		c.scale = Vector3(1.45, 1.0, 1.45)  # swollen
+	_add_eyes(c, z.is_boss or z.kind == "brute" or z.kind == "bloater")
 	c.play("run" if _is_charger(z) else "walk", 0.0)
 	if c.anim:
 		c.anim.seek(randf() * c.anim.current_animation_length, true)
 	return c
+
+
+var _kind_mats := {}
+
+
+## Zone specials: burners glow like embers, bloaters are a sickly
+## grey-green, shadows are pure black.
+func _kind_mat(kind: String) -> Material:
+	if not kind in ["burner", "bloater", "shadow"]:
+		return _shade_mat
+	if not _kind_mats.has(kind):
+		var m := _shade_mat.duplicate() as StandardMaterial3D
+		match kind:
+			"burner":
+				m.albedo_color = Color("2a1208")
+				m.emission_enabled = true
+				m.emission = Color("ff5a10")
+				m.emission_energy_multiplier = 0.28
+			"bloater":
+				m.albedo_color = Color("3c4636")
+			"shadow":
+				m.albedo_color = Color("050505")
+		_kind_mats[kind] = m
+	return _kind_mats[kind]
 
 
 func _add_eyes(c: Character3D, big: bool) -> void:
@@ -1452,6 +1480,8 @@ func _sync_zombies(delta: float) -> void:
 			if hd.length() > 1.0:
 				c.rotation.y = lerp_angle(c.rotation.y, _heading(pos, ground(z.position + hd.normalized() * 40.0)), minf(delta * 6.0, 1.0))
 			var mv := z.current_speed()
+			var hidden := z.kind == "shadow" and z.position.distance_to(battle.hero.position) > Balance.SHADOW_REVEAL
+			c.visible = not hidden
 			for e in c.get_meta("eyes", []):
 				(e as Node3D).visible = not z.lurking
 			if z.lurking:
