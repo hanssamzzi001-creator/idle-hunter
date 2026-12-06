@@ -264,7 +264,7 @@ func _build_hud() -> void:
 
 	# The agent's four skills, bottom left above the row (defenses are
 	# set up by themselves and upgraded in the 방어 menu).
-	var spots := {"grenade": Vector2(70, 1098), "aid": Vector2(172, 1098), "flash": Vector2(70, 996), "focus": Vector2(172, 996)}
+	var spots := {"grenade": Vector2(70, 1098), "aid": Vector2(172, 1098), "decoy": Vector2(70, 996), "focus": Vector2(172, 996)}
 	for k in spots:
 		var sb := SkillButton.new(k, battle, 92)
 		sb.position = spots[k] - Vector2(46, 46)

@@ -310,15 +310,17 @@ const MINE_REARM := 10.0
 const AGENT_SKILLS := {
 	"grenade": {"name": "수류탄", "cd": 15.0, "unlock": 1, "desc": "몰려 있는 좀비에게 폭발 (화력 x4)"},
 	"aid": {"name": "응급처치", "cd": 30.0, "unlock": 2, "desc": "체력 35% 회복"},
-	"flash": {"name": "섬광탄", "cd": 20.0, "unlock": 4, "desc": "주변 좀비 3초 기절"},
+	"decoy": {"name": "소음 미끼", "cd": 20.0, "unlock": 4, "desc": "삑삑대는 미끼로 주변 좀비를 5초간 끌어모음"},
 	"focus": {"name": "집중 사격", "cd": 25.0, "unlock": 6, "desc": "6초 동안 연사 1.6배"},
 }
-const AGENT_SKILL_ORDER: Array[String] = ["grenade", "aid", "flash", "focus"]
+const AGENT_SKILL_ORDER: Array[String] = ["grenade", "aid", "decoy", "focus"]
 const GRENADE_RANGE := 300.0
 const GRENADE_RADIUS := 110.0
 const GRENADE_MULT := 4.0
-const FLASH_RADIUS := 260.0
-const FLASH_STUN := 3.0
+## Noise decoy: thrown up the main approach, pulls zombies around it.
+const DECOY_THROW := 210.0
+const DECOY_RADIUS := 330.0
+const DECOY_TIME := 5.0
 const FOCUS_TIME := 6.0
 const FOCUS_RATE := 1.6
 const AID_HEAL := 0.35
