@@ -304,23 +304,23 @@ const TURRET_INTERVAL := 0.6
 ## Mines sit on the routes in (one per route, up to this many) and are
 ## dug in again this long after going off.
 const MINE_SPOTS := 3
-const MINE_REARM := 8.0
+const MINE_REARM := 10.0
 
 ## Agent skills (bottom-left buttons; idle mode uses them by itself).
 const AGENT_SKILLS := {
-	"grenade": {"name": "수류탄", "cd": 12.0, "unlock": 1, "desc": "몰려 있는 좀비에게 폭발 (화력 x6)"},
+	"grenade": {"name": "수류탄", "cd": 15.0, "unlock": 1, "desc": "몰려 있는 좀비에게 폭발 (화력 x4)"},
 	"aid": {"name": "응급처치", "cd": 30.0, "unlock": 2, "desc": "체력 35% 회복"},
 	"flash": {"name": "섬광탄", "cd": 20.0, "unlock": 4, "desc": "주변 좀비 3초 기절"},
-	"focus": {"name": "집중 사격", "cd": 25.0, "unlock": 6, "desc": "6초 동안 연사 2배"},
+	"focus": {"name": "집중 사격", "cd": 25.0, "unlock": 6, "desc": "6초 동안 연사 1.6배"},
 }
 const AGENT_SKILL_ORDER: Array[String] = ["grenade", "aid", "flash", "focus"]
 const GRENADE_RANGE := 300.0
 const GRENADE_RADIUS := 110.0
-const GRENADE_MULT := 6.0
+const GRENADE_MULT := 4.0
 const FLASH_RADIUS := 260.0
 const FLASH_STUN := 3.0
 const FOCUS_TIME := 6.0
-const FOCUS_RATE := 2.0
+const FOCUS_RATE := 1.6
 const AID_HEAL := 0.35
 const MINE_RADIUS := 90.0
 
