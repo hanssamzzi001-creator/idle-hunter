@@ -108,6 +108,8 @@ func _debug_args() -> void:
 		_bag_screen._pick_tab(1)
 	if "next" in args:
 		_bag_screen._step(1)
+	if "detail" in args:
+		_bag_screen.detail.open(GameState.weapon)
 
 
 # --- Theme -----------------------------------------------------------------
