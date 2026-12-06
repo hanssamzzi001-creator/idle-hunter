@@ -158,8 +158,8 @@ func _point_gun(_yaw: float) -> void:
 	var h := battle.hero
 	var end2d := battle.laser_end()
 	var end3d := ground(end2d) + Vector3(0, HERO_HEIGHT * 0.62, 0)
-	var tg: Zombie = battle._target
-	if tg != null and is_instance_valid(tg) and tg.alive:
+	var tg: Zombie = battle.aim_subject
+	if tg != null:
 		var c: Character3D = _zombies.get(tg.get_instance_id())
 		if c:
 			end3d.y = c.global_position.y + c.height * 0.6
@@ -207,12 +207,13 @@ func _sync_laser(end3d: Vector3) -> void:
 		hero3d.get_parent().add_child(_laser_dot)
 	var from := _gun_tip.global_position
 	var v := end3d - from
-	var show := v.length() > 0.2 and _hero_dead <= 0.0 and (battle._target != null or not battle.hero.running)
+	# Only while the gun is on a zombie it can see (not into empty rooms).
+	var show := v.length() > 0.2 and _hero_dead <= 0.0 and battle.aim_subject != null
 	_laser.visible = show
 	_laser_dot.visible = show
 	if not show:
 		return
-	_laser.global_transform = Transform3D(Basis.looking_at(v.normalized(), Vector3.UP).scaled(Vector3(1, 1, v.length())), from + v / 2.0)
+	_laser.global_transform = Transform3D(Basis.looking_at(v.normalized(), Vector3.UP).scaled_local(Vector3(1, 1, v.length())), from + v / 2.0)
 	_laser_dot.global_position = end3d
 	var lock := battle.aim_locked
 	_laser_dot.scale = Vector3.ONE * (1.5 if lock else 0.7)

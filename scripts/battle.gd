@@ -95,6 +95,8 @@ var _stick_draw: Node2D
 var _range_ring: Node2D
 ## True while the laser sight lies on the target (the gun may fire).
 var aim_locked := false
+## The zombie the gun is swinging toward this frame (null: none in sight).
+var aim_subject: Zombie = null
 var _rng := RandomNumberGenerator.new()
 ## The stage the current building was picked for.
 var _map_stage := -1
@@ -830,6 +832,7 @@ func _nearest_charger() -> Zombie:
 
 
 func _process_hero(delta: float) -> void:
+	aim_subject = null
 	if _nearest_charger() == null and not in_boss:
 		wall.repair(delta)
 	_hero_hp = minf(_hero_hp + _hero_hp_max * Balance.HERO_REGEN_PER_SEC * delta, _hero_hp_max)
@@ -958,6 +961,8 @@ func hero_moving() -> bool:
 ## True once the laser lies on it: only then does the survivor fire.
 func _swing_aim(z: Zombie, delta: float) -> bool:
 	# On the floor plane: the 3D gun and laser turn by the same heading.
+	if FloorMap.line_clear(hero.position, z.position):
+		aim_subject = z
 	var v := z.position - hero.position
 	var want := v.angle()
 	hero.aim_angle = rotate_toward(hero.aim_angle, want, float(Balance.AIM_TURN[GameState.weapon]) * delta)
@@ -972,8 +977,8 @@ func _swing_aim(z: Zombie, delta: float) -> bool:
 ## distance (so it sweeps across it), cut short by walls.
 func laser_end() -> Vector2:
 	var dist := GameState.weapon_range()
-	if _target != null and is_instance_valid(_target) and _target.alive:
-		dist = hero.position.distance_to(_target.position)
+	if aim_subject != null and is_instance_valid(aim_subject):
+		dist = hero.position.distance_to(aim_subject.position)
 	return FloorMap.clip(hero.position, hero.position + Vector2.from_angle(hero.aim_angle) * dist)
 
 
