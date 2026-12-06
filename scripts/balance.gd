@@ -3,21 +3,27 @@ extends RefCounted
 ## All tunable numbers and growth formulas live here, so balancing
 ## never needs to touch game logic. Values match the design doc draft.
 
-const KILLS_PER_STAGE := 10
-## Floor zombies hit harder and take more to bring down than the base
-## curve (bosses keep their own numbers).
-const ZOMBIE_HP_MULT := 2.6
-const ZOMBIE_DMG_MULT := 2.2
+## A floor is a horde: this many kills bring out the boss.
+const KILLS_PER_STAGE := 30
+const STAGES_PER_CHAPTER := 10
+## At most this many zombies are on the floor at once; the rest of the
+## horde keeps pouring in from empty rooms as they fall.
+const MAX_ALIVE := 14
+## Each horde zombie is worth this share of the old 10-a-floor reward.
+const HORDE_REWARD := 10.0 / 30.0
+## Floor zombies against the base curve (bosses keep their own numbers).
+const ZOMBIE_HP_MULT := 1.4
+const ZOMBIE_DMG_MULT := 1.1
 ## Share of a floor's zombies that hide in corners and ambush.
-const LURK_SHARE := 0.7
+const LURK_SHARE := 0.15
 ## Idle mode: this many zombies wake together (see Battle.WAKE_INTERVAL).
-const WAKE_PACK := 4
+const WAKE_PACK := 6
 
 
 ## Zombies waking together: fewer on the first floors, so the very
 ## first minutes teach the game before the packs arrive.
 static func wake_pack(stage: int) -> int:
-	return 2 if stage <= 2 else 3 if stage <= 6 else WAKE_PACK
+	return 3 if stage <= 2 else 4 if stage <= 6 else WAKE_PACK
 const TURRET_RANGE := 320.0
 ## The survivor takes this long to bring the gun onto a new target.
 ## Laser sight: the gun swings toward its target this fast (rad/s) and
@@ -82,22 +88,60 @@ const WEAPONS := {
 # --- Gun grades ----------------------------------------------------------------
 ## Each gun has its own grade (0..4) and level (0..10 within the grade).
 ## Level 10 is promoted to the next grade with gold and cores (보스 드롭).
-const GUN_GRADE_NAMES: Array[String] = ["일반", "개량", "정예", "특급", "전설"]
-const GUN_GRADE_COLORS: Array[String] = ["b8b8c0", "6fcf6f", "5b9fff", "b07cff", "ff4b55"]
-const GUN_MAX_GRADE := 4
+## Letter grades F..SSS, shared by guns, parts and armor. Each grade has
+## 10 steps; the colour (and from S a glow) shows on cards and the model.
+const GRADE_LETTERS: Array[String] = ["F", "E", "D", "C", "B", "A", "S", "SS", "SSS"]
+const GRADE_COLORS: Array[String] = ["8e8e96", "d6d6dc", "5fd068", "45b0ff", "b07cff", "ff9a2e", "ff4b55", "ffd23f", "f3e6a0"]
+## S and above shine.
+const GRADE_GLOW_FROM := 6
+const GUN_GRADE_NAMES := GRADE_LETTERS
+const GUN_GRADE_COLORS := GRADE_COLORS
+const GUN_MAX_GRADE := 8
 const GUN_LEVELS_PER_GRADE := 10
-const GUN_GRADE_MULT := 1.3
-const GUN_LEVEL_BONUS := 0.04
-const GUN_PROMO_CORES: Array[int] = [5, 15, 40, 100]
+const GUN_GRADE_MULT := 1.18
+const GUN_LEVEL_BONUS := 0.03
+const GUN_PROMO_CORES: Array[int] = [3, 6, 12, 20, 35, 60, 100, 160]
 ## A gun's own trait grows with its grade.
-const TRAIT_PER_GRADE := 0.25
+const TRAIT_PER_GRADE := 0.12
+## Parts and armor: level 1..10 is F, 11..20 E, ... up to SSS 10 (level 90).
+const EQUIP_MAX_LEVEL := 90
+
+
+static func grade_color(grade: int) -> Color:
+	return Color(GRADE_COLORS[clampi(grade, 0, GRADE_LETTERS.size() - 1)])
+
+
+## Grade of a part / armor level (-1 when not fitted).
+static func equip_grade(level: int) -> int:
+	return -1 if level <= 0 else mini((level - 1) / 10, GRADE_LETTERS.size() - 1)
+
+
+## Step within the grade, 1..10.
+static func equip_step(level: int) -> int:
+	return 0 if level <= 0 else (level - 1) % 10 + 1
+
+
+## "C 3단계" style label of a part / armor level.
+static func equip_grade_label(level: int) -> String:
+	if level <= 0:
+		return "미장착"
+	return "%s등급 %d단계" % [GRADE_LETTERS[equip_grade(level)], equip_step(level)]
 ## Gun parts and armor: every 10 levels the next step also needs cores.
 const PART_CORES_PER_TIER := 3
 ## Body armor: the vest cuts damage taken, the helmet cuts ambush hits.
-const VEST_REDUCTION_PER_LEVEL := 0.01
-const VEST_REDUCTION_CAP := 0.35
-const HELMET_AMBUSH_PER_LEVEL := 0.02
-const HELMET_AMBUSH_CAP := 0.6
+## Both keep growing through every grade, closing in on the cap at SSS.
+const VEST_REDUCTION_CAP := 0.4
+const VEST_HALF_LEVEL := 25.0
+const HELMET_AMBUSH_CAP := 0.7
+const HELMET_HALF_LEVEL := 20.0
+
+
+static func vest_reduction(level: int) -> float:
+	return VEST_REDUCTION_CAP * level / (level + VEST_HALF_LEVEL)
+
+
+static func helmet_ambush(level: int) -> float:
+	return HELMET_AMBUSH_CAP * level / (level + HELMET_HALF_LEVEL)
 ## Armor set: all three pieces past the same 10-level step add health.
 const ARMOR_SET_HP_PER_TIER := 0.05
 
@@ -108,7 +152,7 @@ static func gun_mult(grade: int, level: int) -> float:
 
 ## Gold for the next gun level (or promotion when the grade is full).
 static func gun_cost(grade: int, level: int) -> float:
-	var c := 100.0 * pow(1.17, grade * GUN_LEVELS_PER_GRADE + level)
+	var c := 100.0 * pow(1.12, grade * GUN_LEVELS_PER_GRADE + level)
 	return c * 5.0 if level >= GUN_LEVELS_PER_GRADE else c
 
 
@@ -134,9 +178,10 @@ const SILENCER_PER_LEVEL := 0.03
 const SILENCER_CAP := 0.6
 
 
-## Gun part look: 0 none, then 1..3 by level (same steps as armor).
+## Gun part look: 0 none, 1 from F, 2 from E, 3 from C.
 static func part_tier(level: int) -> int:
-	return armor_tier(level)
+	var g := equip_grade(level)
+	return 0 if g < 0 else 1 + (1 if g >= 1 else 0) + (1 if g >= 3 else 0)
 
 
 ## Helmet and vest look: tier by slot level (0 = not worn).
@@ -163,11 +208,11 @@ static func exp_to_next(level: int) -> float:
 
 
 static func kill_exp(stage: int) -> float:
-	return 10.0 * pow(1.095, stage - 1)
+	return 10.0 * pow(1.095, stage - 1) * HORDE_REWARD
 
 
 static func kill_gold(stage: int) -> float:
-	return 5.0 * pow(1.08, stage - 1)
+	return 5.0 * pow(1.08, stage - 1) * HORDE_REWARD
 
 
 static func monster_hp(stage: int) -> float:
@@ -201,11 +246,11 @@ static func equip_cost(current_level: int) -> float:
 
 ## Stage 1..10 is chapter 1, 11..20 chapter 2, and so on.
 static func chapter(stage: int) -> int:
-	return (stage - 1) / KILLS_PER_STAGE + 1
+	return (stage - 1) / STAGES_PER_CHAPTER + 1
 
 
 static func stage_label(stage: int) -> String:
-	return "%d-%d" % [chapter(stage), (stage - 1) % KILLS_PER_STAGE + 1]
+	return "%d-%d" % [chapter(stage), (stage - 1) % STAGES_PER_CHAPTER + 1]
 
 
 ## Korean short number format: 1.2만, 3.4억, 5.6조, 7.8경.
@@ -310,15 +355,17 @@ const MINE_REARM := 10.0
 const AGENT_SKILLS := {
 	"grenade": {"name": "수류탄", "cd": 15.0, "unlock": 1, "desc": "몰려 있는 좀비에게 폭발 (화력 x4)"},
 	"aid": {"name": "응급처치", "cd": 30.0, "unlock": 2, "desc": "체력 35% 회복"},
-	"flash": {"name": "섬광탄", "cd": 20.0, "unlock": 4, "desc": "주변 좀비 3초 기절"},
+	"decoy": {"name": "소음 미끼", "cd": 20.0, "unlock": 4, "desc": "삑삑대는 미끼로 주변 좀비를 5초간 끌어모음"},
 	"focus": {"name": "집중 사격", "cd": 25.0, "unlock": 6, "desc": "6초 동안 연사 1.6배"},
 }
-const AGENT_SKILL_ORDER: Array[String] = ["grenade", "aid", "flash", "focus"]
+const AGENT_SKILL_ORDER: Array[String] = ["grenade", "aid", "decoy", "focus"]
 const GRENADE_RANGE := 300.0
 const GRENADE_RADIUS := 110.0
 const GRENADE_MULT := 4.0
-const FLASH_RADIUS := 260.0
-const FLASH_STUN := 3.0
+## Noise decoy: thrown up the main approach, pulls zombies around it.
+const DECOY_THROW := 210.0
+const DECOY_RADIUS := 330.0
+const DECOY_TIME := 5.0
 const FOCUS_TIME := 6.0
 const FOCUS_RATE := 1.6
 const AID_HEAL := 0.35

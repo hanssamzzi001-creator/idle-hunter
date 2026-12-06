@@ -319,7 +319,7 @@ func _test_agent_skills() -> void:
 		check(float(d["cd"]) > 0.0 and int(d["unlock"]) >= last, "%s: cooldown set, unlocks in order" % k)
 		last = int(d["unlock"])
 	check(int(Balance.AGENT_SKILLS["grenade"]["unlock"]) == 1, "grenade ready from the start")
-	check(Balance.FOCUS_RATE > 1.0 and Balance.AID_HEAL > 0.0 and Balance.FLASH_STUN > 0.0, "skill effects positive")
+	check(Balance.FOCUS_RATE > 1.0 and Balance.AID_HEAL > 0.0 and Balance.DECOY_TIME > 0.0, "skill effects positive")
 	check(Balance.MINE_SPOTS >= 1 and Balance.MINE_REARM > 0.0, "mines re-arm on their spots")
 
 
@@ -349,3 +349,12 @@ func _test_gun_grades() -> void:
 	check(b.gun_grade("pistol") == 1 and b.cores == st.cores, "guns and cores saved")
 	st.equip["armor"] = 1000
 	check(st.damage_taken_mult(false) >= 1.0 - Balance.VEST_REDUCTION_CAP - 0.0001, "vest capped")
+	check(Balance.vest_reduction(90) > Balance.vest_reduction(40), "vest keeps growing to SSS")
+	check(Balance.equip_grade(1) == 0 and Balance.equip_grade(10) == 0 and Balance.equip_grade(11) == 1 and Balance.equip_grade(90) == 8, "letter grade per 10 levels")
+	check(Balance.equip_grade_label(34) == "C등급 4단계", "grade label")
+	var cap := _new_state()
+	cap.gold = 1e30
+	cap.cores = 100000
+	cap.equip["armor"] = Balance.EQUIP_MAX_LEVEL
+	check(not cap.upgrade_equip("armor"), "SSS 10 is the top")
+	cap.free()

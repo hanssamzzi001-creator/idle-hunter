@@ -99,7 +99,9 @@ var _map_stage := -1
 var _wake_timer := 2.0
 ## Idle mode: a pack of the floor's zombies notices the survivor this often
 ## (Balance.WAKE_PACK at a time), so a few arrive together.
-const WAKE_INTERVAL := 5.0
+const WAKE_INTERVAL := 4.0
+## How fast crowding zombies ease apart (px/s).
+const SEPARATE_SPEED := 70.0
 
 
 func _ready() -> void:
@@ -255,7 +257,8 @@ func _new_floor() -> void:
 		if FloorMap.HAZARD != "":
 			hz = " · " + str(FloorMap.HAZARD_NAMES[FloorMap.HAZARD])
 		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), FloorMap.NAME + hz + " 수색 시작", Color("ff8a6a") if hz != "" else Color("e8e8e8"), true)
-	for i in count:
+	_reserve = maxi(count - Balance.MAX_ALIVE, 0)
+	for i in mini(count, Balance.MAX_ALIVE):
 		var room: int = pool[i % pool.size()]
 		var lurk := _rng.randf() < Balance.LURK_SHARE
 		var z := _spawn_zombie(false, FloorMap.hiding_spot(room, _rng) if lurk else FloorMap.random_spot(room, _rng))
@@ -263,6 +266,35 @@ func _new_floor() -> void:
 		z.lurking = lurk or z.kind == "shadow"
 	_kind_tip()
 	queue_redraw()
+
+
+## Zombies of this floor's horde still to come.
+var _reserve := 0
+
+
+## One fallen: the next of the horde comes out of a room away from the
+## survivor (straight at them in idle mode, wandering in manual).
+func _reinforce() -> void:
+	if _reserve <= 0 or in_boss:
+		return
+	_reserve -= 1
+	var here := FloorMap.room_of(hero.position)
+	var rooms: Array[int] = []
+	for r in FloorMap.ROOMS.size():
+		if r != here and FloorMap.ROOMS[r].get_center().distance_to(hero.position) > 420.0:
+			rooms.append(r)
+	if rooms.is_empty():
+		for r in FloorMap.ROOMS.size():
+			if r != here:
+				rooms.append(r)
+	if rooms.is_empty():
+		rooms.append(0)
+	var room: int = rooms[_rng.randi() % rooms.size()]
+	var z := _spawn_zombie(false, FloorMap.random_spot(room, _rng))
+	z.home_room = room
+	z.lurking = z.kind == "shadow"
+	if not manual and not z.lurking:
+		z.alert()
 
 
 ## The first floor a new zombie kind appears on says how to answer it.
@@ -305,6 +337,7 @@ func _process(delta: float) -> void:
 		_process_boss(delta)
 	_process_floor(delta)
 	_process_zombies(delta)
+	_separate_zombies(delta)
 	_process_wire(delta)
 	_process_hazards(delta)
 	_process_turret(delta)
@@ -344,10 +377,11 @@ func _process_floor(delta: float) -> void:
 	if _farming and GameState.auto_boss and not in_boss:
 		# "보스 도전" pressed while farming: the boss comes now.
 		_farming = false
+		_reserve = 0
 		for z in _zombies():
 			if not z.is_alert():
 				z.retreat()
-	if in_boss or not _zombies().is_empty():
+	if in_boss or not _zombies().is_empty() or _reserve > 0:
 		return
 	if _reset_delay > 0.0:
 		_reset_delay -= delta
@@ -448,6 +482,16 @@ func _process_zombies(_delta: float) -> void:
 	var moving := hero.running
 	for z in _zombies():
 		z.target_hint = hero.position
+		if _lured(z):
+			if not z.is_alert():
+				z.alert()
+			z.target_hint = _decoy_pos
+			var lure := FloorMap.path(z.position, _decoy_pos)
+			z.goal = lure[0]
+			z.reach = 14.0 if lure.size() == 1 else 0.0
+			if lure.size() > 1 and z.position.distance_to(lure[0]) < 6.0:
+				z.goal = lure[1]
+			continue
 		if not z.is_alert():
 			if z.lurking and z.position.distance_to(hero.position) < AMBUSH_RANGE \
 					and (FloorMap.room_of(z.position) == FloorMap.room_of(hero.position) or z.position.distance_to(hero.position) < 80.0):
@@ -471,6 +515,34 @@ func _process_zombies(_delta: float) -> void:
 				z.goal = way[1]
 
 
+## A crowd keeps its shape: zombies closer than their bodies allow ease
+## apart (never into walls), so a horde fans out at the cover instead
+## of stacking on one spot.
+func _separate_zombies(delta: float) -> void:
+	var zs := _zombies()
+	var n := zs.size()
+	for i in n:
+		var a: Zombie = zs[i]
+		for j in range(i + 1, n):
+			var b: Zombie = zs[j]
+			var need := (48.0 if a.is_boss else 27.0) + (48.0 if b.is_boss else 27.0)
+			need *= 0.5
+			var d := b.position - a.position
+			var dist := d.length()
+			if dist >= need:
+				continue
+			var dir := d / dist if dist > 0.01 else Vector2.from_angle(float(i * 7 + j))
+			var push := minf((need - dist) * 0.5, SEPARATE_SPEED * delta)
+			var wa := 0.0 if a.is_boss else (0.5 if not b.is_boss else 1.0)
+			var wb := 0.0 if b.is_boss else (0.5 if not a.is_boss else 1.0)
+			var pa := a.position - dir * push * wa * 2.0
+			var pb := b.position + dir * push * wb * 2.0
+			if wa > 0.0 and FloorMap.walkable(pa):
+				a.position = pa
+			if wb > 0.0 and FloorMap.walkable(pb):
+				b.position = pb
+
+
 func _alert(z: Zombie) -> void:
 	if z.is_alert():
 		return
@@ -485,7 +557,7 @@ func _alert(z: Zombie) -> void:
 
 
 func _on_zombie_attack(z: Zombie) -> void:
-	if not z.alive:
+	if not z.alive or _lured(z):
 		return
 	var dmg := Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * float(Balance.ZOMBIE_KINDS[z.kind]["dmg"])
 	if z.is_boss:
@@ -569,6 +641,7 @@ func _deploy_gear(dir: Vector2) -> void:
 
 
 func _pack_gear() -> void:
+	_end_decoy()
 	wall.deployed = false
 	wall.visible = false
 	wire.deployed = false
@@ -683,7 +756,10 @@ func _fit(p: Vector2, home: Vector2) -> Vector2:
 # --- Agent skills (bottom-left buttons) ------------------------------------------
 
 ## Seconds until each skill is ready again, and focus fire's time left.
-var skill_cd := {"grenade": 0.0, "aid": 0.0, "flash": 0.0, "focus": 0.0}
+var skill_cd := {"grenade": 0.0, "aid": 0.0, "decoy": 0.0, "focus": 0.0}
+var _decoy_left := 0.0
+var _decoy_pos := Vector2.ZERO
+var _decoy_node: Node2D
 var _focus_left := 0.0
 
 
@@ -714,8 +790,8 @@ func cast_skill(key: String) -> bool:
 			if at == Vector2.INF:
 				return false
 			_throw_grenade(at)
-		"flash":
-			_flashbang()
+		"decoy":
+			_throw_decoy()
 		"focus":
 			_focus_left = Balance.FOCUS_TIME
 			DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "집중 사격!", Color("ff6b6b"), true)
@@ -737,6 +813,10 @@ func _process_skills(delta: float) -> void:
 	for k in skill_cd:
 		skill_cd[k] = maxf(skill_cd[k] - delta, 0.0)
 	_focus_left = maxf(_focus_left - delta, 0.0)
+	if _decoy_left > 0.0:
+		_decoy_left -= delta
+		if _decoy_left <= 0.0:
+			_end_decoy()
 	if manual:
 		return
 	# Idle mode: the survivor uses them when they pay off.
@@ -747,10 +827,10 @@ func _process_skills(delta: float) -> void:
 	for z in _zombies():
 		if z.is_alert():
 			alert += 1
-			if z.position.distance_to(hero.position) < Balance.FLASH_RADIUS * 0.7:
+			if z.position.distance_to(hero.position) < 190.0 and not z.is_boss:
 				near += 1
-	if can_cast("flash") and (near >= 3 or (in_boss and boss != null and boss.alive and boss.position.distance_to(hero.position) < 140.0)):
-		cast_skill("flash")
+	if can_cast("decoy") and (near >= 3 or (near >= 2 and _hero_hp < _hero_hp_max * 0.6)):
+		cast_skill("decoy")
 	if can_cast("grenade") and _grenade_target() != Vector2.INF:
 		cast_skill("grenade")
 	if can_cast("focus") and (alert >= 3 or in_boss):
@@ -804,23 +884,80 @@ func _blast(at: Vector2, radius: float, dmg: float, label: String) -> void:
 	_noise(at, SHOT_NOISE * 1.3)
 
 
-## Everything close by is blinded and stands still for a few seconds.
-func _flashbang() -> void:
-	var n := 0
-	for z in _zombies():
-		if z.position.distance_to(hero.position) <= Balance.FLASH_RADIUS and FloorMap.line_clear(hero.position, z.position):
-			z.stun(Balance.FLASH_STUN * (0.5 if z.is_boss else 1.0))
-			n += 1
-	var w := ColorRect.new()
-	w.color = Color(1, 1, 1, 0.75)
-	w.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	w.position = scroll - Vector2(40, 40)
-	w.size = Vector2(800, 1360)
-	_fx_layer.add_child(w)
-	var t := w.create_tween()
-	t.tween_property(w, "color:a", 0.0, 0.5)
-	t.tween_callback(w.queue_free)
-	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "섬광! %d마리 기절" % n, Color.WHITE, true)
+## A beeping decoy up the main approach: zombies around it go for it
+## instead of the survivor for a few seconds (bosses ignore it).
+func _throw_decoy() -> void:
+	var routes := _approach_routes()
+	var at := hero.position
+	if not routes.is_empty():
+		at = _along(routes[0]["way"], Balance.DECOY_THROW)
+	else:
+		var dir := Vector2.UP
+		for z in _zombies():
+			if z.is_alert():
+				dir = (z.position - hero.position).normalized()
+				break
+		at = hero.position + dir * Balance.DECOY_THROW
+	at = _fit(at, hero.position)
+	_end_decoy()
+	_decoy_pos = at
+	_decoy_left = Balance.DECOY_TIME
+	var d := Node2D.new()
+	d.position = hero.position
+	var body := Polygon2D.new()
+	body.polygon = PackedVector2Array([Vector2(-6, -8), Vector2(6, -8), Vector2(6, 8), Vector2(-6, 8)])
+	body.color = Color(0.55, 0.58, 0.6)
+	d.add_child(body)
+	var led := Polygon2D.new()
+	var pts := PackedVector2Array()
+	for k in 12:
+		pts.append(Vector2.from_angle(TAU * k / 12.0) * 4.0)
+	led.polygon = pts
+	led.position = Vector2(0, -3)
+	led.color = Color("ff3a40")
+	d.add_child(led)
+	_fx_layer.add_child(d)
+	_decoy_node = d
+	var t := d.create_tween()
+	t.tween_property(d, "position", at, 0.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	var blink := led.create_tween().set_loops()
+	blink.tween_property(led, "modulate:a", 0.15, 0.18)
+	blink.tween_property(led, "modulate:a", 1.0, 0.18)
+	var pulse := d.create_tween().set_loops()
+	pulse.tween_interval(0.4)
+	pulse.tween_callback(_decoy_ring)
+	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "소음 미끼!", Color("ff6b6b"), true)
+
+
+## One expanding red ring: the beep zombies hear.
+func _decoy_ring() -> void:
+	if _decoy_node == null or _decoy_left <= 0.0:
+		return
+	var ring := Line2D.new()
+	var pts := PackedVector2Array()
+	for k in 33:
+		pts.append(Vector2.from_angle(TAU * k / 32.0) * 10.0)
+	ring.points = pts
+	ring.width = 1.5
+	ring.default_color = Color(1, 0.23, 0.25, 0.8)
+	ring.position = _decoy_pos
+	_fx_layer.add_child(ring)
+	var t := ring.create_tween().set_parallel()
+	t.tween_property(ring, "scale", Vector2.ONE * 7.0, 0.7)
+	t.tween_property(ring, "modulate:a", 0.0, 0.7)
+	t.chain().tween_callback(ring.queue_free)
+
+
+func _end_decoy() -> void:
+	_decoy_left = 0.0
+	if _decoy_node != null:
+		_decoy_node.queue_free()
+		_decoy_node = null
+
+
+## True while this zombie is drawn to the decoy.
+func _lured(z: Zombie) -> bool:
+	return _decoy_left > 0.0 and not z.is_boss and z.position.distance_to(_decoy_pos) <= Balance.DECOY_RADIUS
 
 
 func _process_wire(delta: float) -> void:
@@ -1331,7 +1468,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	var stage := GameState.stage
 	if z.kind == "bloater":
 		_burst(z)
-	var mult := Balance.BOSS_REWARD_MULT if was_boss else float(Balance.ZOMBIE_KINDS[z.kind]["reward"])
+	var mult := Balance.BOSS_REWARD_MULT / Balance.HORDE_REWARD if was_boss else float(Balance.ZOMBIE_KINDS[z.kind]["reward"])
 	var gold_gain := Balance.kill_gold(stage) * mult
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)
@@ -1343,6 +1480,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		_reset_delay = 1.6
 	else:
 		GameState.register_kill()
+		_reinforce()
 
 
 ## A bloater bursts: the survivor (or the barricade in the way) and

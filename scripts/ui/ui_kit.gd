@@ -30,11 +30,14 @@ const _ICONS := {
 	"vest": '<path d="M8 3L4 6v14h16V6l-4-3-1.5 3h-5z"/><path d="M4 12h16M12 6v14"/>',
 	"boot": '<path d="M7 3h5v9l6.5 3v4.5H5V15l2-3z"/><path d="M5 17.5h13.5"/>',
 	"suit": '<path d="M8 3L3 6l2 5 2-1v11h10V10l2 1 2-5-5-3-2 2h-2z"/>',
+	"suit_assault": '<path d="M8 3L3 6l2 5 2-1v11h10V10l2 1 2-5-5-3-2 2h-2z"/><path d="M8.5 12h3v3h-3zM12.5 12h3v3h-3zM12 5v16"/>',
+	"suit_scout": '<path d="M12 2c-3.5 0-5.5 2.6-5.5 6v2L3 12l2.5 9h13L21 12l-3.5-2V8c0-3.4-2-6-5.5-6z"/><path d="M9 9.5c1.8 1.3 4.2 1.3 6 0"/>',
+	"suit_heavy": '<path d="M7 4h10l3 3v5l-2 1v8H6v-8l-2-1V7z"/><path d="M8.5 8h7v5h-7zM8.5 16h7M12 4v4"/>',
 	"wall": '<path d="M3 8h18v12H3z"/><path d="M3 14h18M9 8v6M15 8v6M6 14v6M12 14v6M18 14v6"/><path d="M5 8l1-3h12l1 3"/>',
 	"turret": '<circle cx="10" cy="13" r="5"/><path d="M14 11h8v3h-8"/><path d="M6 18l-2 3h12l-2-3"/>',
 	"mine": '<ellipse cx="12" cy="15" rx="8" ry="4"/><path d="M12 11V7"/><circle cx="12" cy="6" r="1.5"/>',
 	"grenade": '<circle cx="11" cy="14" r="6.5"/><path d="M9 7.5h4v-2h-4z"/><path d="M13 6l4-2.5 1.5 1.5"/><path d="M8 13h6M8 16h6"/>',
-	"flash": '<path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.8 2.8M16.2 16.2L19 19M5 19l2.8-2.8M16.2 7.8L19 5"/><circle cx="12" cy="12" r="3.2"/>',
+	"decoy": '<rect x="9" y="11" width="6" height="9" rx="1.2"/><circle cx="12" cy="8" r="1.4"/><path d="M6.5 6.5a7.5 7.5 0 0 0 0 10M17.5 6.5a7.5 7.5 0 0 1 0 10M3.8 4a11 11 0 0 0 0 15M20.2 4a11 11 0 0 1 0 15"/>',
 	"focus": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/>',
 	"aid": '<rect x="3.5" y="6.5" width="17" height="13" rx="2"/><path d="M9 6.5V4.5h6v2"/><path d="M12 10v6M9 13h6"/>',
 	"wire": '<path d="M2 12c2-3 4 3 6 0s4 3 6 0 4 3 6 0 2 1 2 1"/><path d="M5 9l1.5 3M9 15l1.5-3M13 9l1.5 3M17 15l1.5-3"/>',
@@ -186,9 +189,9 @@ static func part_effect(slot: String, lv: int) -> String:
 		"boots":
 			return "체력 +%d%% · 발소리 -%d%%" % [b, roundi((1.0 - 1.0 / (1.0 + 0.03 * lv)) * 100.0)]
 		"helmet":
-			return "체력 +%d%% · 기습 피해 -%d%%" % [b, roundi(minf(lv * Balance.HELMET_AMBUSH_PER_LEVEL, Balance.HELMET_AMBUSH_CAP) * 100.0)]
+			return "체력 +%d%% · 기습 피해 -%d%%" % [b, roundi(Balance.helmet_ambush(lv) * 100.0)]
 		"armor":
-			return "체력 +%d%% · 받는 피해 -%.1f%%" % [b, minf(lv * Balance.VEST_REDUCTION_PER_LEVEL, Balance.VEST_REDUCTION_CAP) * 100.0]
+			return "체력 +%d%% · 받는 피해 -%.1f%%" % [b, Balance.vest_reduction(lv) * 100.0]
 	return "체력 +%d%%" % b
 
 
