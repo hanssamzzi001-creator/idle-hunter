@@ -58,7 +58,8 @@ func face_towards(v: Vector2) -> void:
 
 
 func aim_at(world_point: Vector2) -> void:
-	var v := world_point - global_position
+	# World pixels (the field layer itself scrolls, so not global_position).
+	var v := world_point - position
 	aim_angle = v.angle()
 	face_towards(v)
 
