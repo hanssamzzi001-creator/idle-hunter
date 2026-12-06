@@ -135,6 +135,7 @@ func weapon_rating(key: String) -> float:
 ## Damage taken is cut by the vest, ambush hits also by the helmet.
 func damage_taken_mult(ambush: bool) -> float:
 	var m := 1.0 - minf(Balance.VEST_REDUCTION_PER_LEVEL * int(equip["armor"]), Balance.VEST_REDUCTION_CAP)
+	m *= 1.0 - float(suit_info()["guard"])
 	if ambush:
 		m *= 1.0 - minf(Balance.HELMET_AMBUSH_PER_LEVEL * int(equip["helmet"]), Balance.HELMET_AMBUSH_CAP)
 	return m
@@ -163,6 +164,7 @@ func crit_chance() -> float:
 	var c := Balance.CRIT_BASE + Balance.CRIT_PER_POINT * int(stats["crit"]) + Balance.SCOPE_CRIT_PER_LEVEL * int(equip["ring"])
 	if weapon == "pistol":
 		c += 0.1 * trait_scale()
+	c += float(suit_info()["crit"])
 	return minf(c, Balance.CRIT_CAP)
 
 
@@ -176,7 +178,7 @@ func crit_mult() -> float:
 ## Seconds between shots with the extended magazine.
 func fire_interval() -> float:
 	var faster := minf(Balance.MAG_RATE_PER_LEVEL * int(equip["gloves"]), Balance.MAG_RATE_CAP)
-	return float(weapon_info()["interval"]) * (1.0 - faster)
+	return float(weapon_info()["interval"]) * (1.0 - faster) / float(suit_info()["rate"])
 
 
 ## Gunshots carry this share of their normal distance.
