@@ -219,12 +219,20 @@ func _new_floor() -> void:
 	if "layout" in args:
 		theme = int(args[args.find("layout") + 1])
 	var new_map := FloorMap.use_map(theme, stage)
+	if new_map and "hazard" in args:
+		FloorMap.force_hazard(args[args.find("hazard") + 1], stage)
 	if new_map and view:
 		view.rebuild_floor()
 	if new_map:
 		_tour.clear()  # debug tour spots belong to the old building
 	visited = {FloorMap.START: true}
 	hero.position = FloorMap.START_SPOT
+	# Debug: "-- hazard <id>" also starts the survivor next to one.
+	if "hazard" in OS.get_cmdline_user_args():
+		var zs: Array = FloorMap.FIRES if not FloorMap.FIRES.is_empty() else FloorMap.WATER
+		if not zs.is_empty():
+			var r: Rect2 = zs[0]
+			hero.position = FloorMap._nearest_free(r.get_center() + Vector2(r.size.x / 2.0 + 70.0, 0))
 	if _world2d:
 		_follow(0.0, true)
 	_search_i = 0
@@ -248,7 +256,10 @@ func _new_floor() -> void:
 	pool.shuffle()
 	_kind_tip()
 	if new_map and _fx_layer:
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), FloorMap.NAME + " 수색 시작", Color("e8e8e8"), true)
+		var hz := ""
+		if FloorMap.HAZARD != "":
+			hz = " · " + str(FloorMap.HAZARD_NAMES[FloorMap.HAZARD])
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), FloorMap.NAME + hz + " 수색 시작", Color("ff8a6a") if hz != "" else Color("e8e8e8"), true)
 	for i in count:
 		var room: int = pool[i % pool.size()]
 		var lurk := _rng.randf() < Balance.LURK_SHARE
@@ -289,6 +300,7 @@ func _process(delta: float) -> void:
 	_process_floor(delta)
 	_process_zombies(delta)
 	_process_wire(delta)
+	_process_hazards(delta)
 	_process_turret(delta)
 	_process_mines(delta)
 	_process_skills(delta)
@@ -575,6 +587,28 @@ func _process_wire(delta: float) -> void:
 			z.speed_mult = 1.0
 
 
+## Zone themes: water slows, fire burns (see FloorMap hazards).
+func _process_hazards(delta: float) -> void:
+	if FloorMap.HAZARD == "":
+		return
+	for z in _zombies():
+		z.speed_mult *= FloorMap.speed_at(z.position)
+		if not FloorMap.FIRES.is_empty() and FloorMap.in_fire(z.position):
+			if z.take_dot(z.max_hp * FloorMap.FIRE_ZOMBIE_DPS * delta):
+				_on_zombie_dead(z, z.is_boss)
+	if not FloorMap.FIRES.is_empty() and FloorMap.in_fire(hero.position):
+		_hero_hp -= _hero_hp_max * FloorMap.FIRE_HERO_DPS * delta
+		_burn_tick -= delta
+		if _burn_tick <= 0.0:
+			_burn_tick = 0.6
+			DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -70), "앗 뜨거!", Color("ff5a3a"), false)
+		if _hero_hp <= 0.0:
+			_on_hero_down()
+
+
+var _burn_tick := 0.0
+
+
 func _process_turret(delta: float) -> void:
 	if turret.level <= 0 or not turret.deployed:
 		return
@@ -752,7 +786,7 @@ func _move_manual(delta: float) -> bool:
 		return false
 	var run := amount >= STICK_RUN_FROM or not _tour.is_empty()
 	var speed := RUN_SPEED if run else SNEAK_SPEED * clampf(amount / STICK_RUN_FROM, 0.4, 1.0)
-	speed *= float(GameState.suit_info()["speed"])
+	speed *= float(GameState.suit_info()["speed"]) * FloorMap.speed_at(hero.position)
 	var step := stick.normalized() * speed * delta
 	var p := hero.position
 	if FloorMap.walkable(p + step):
@@ -790,7 +824,7 @@ func _noise(at: Vector2, loudness: float) -> void:
 func _can_see(z: Zombie, reach := -1.0) -> bool:
 	var d := z.position.distance_to(hero.position)
 	if reach < 0.0:
-		reach = GameState.weapon_range()
+		reach = GameState.weapon_range() * FloorMap.reach_mult()
 	if d > reach or z.lurking:
 		return false
 	if not FloorMap.line_clear(hero.position, z.position):

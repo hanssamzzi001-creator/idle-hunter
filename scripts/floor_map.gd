@@ -299,6 +299,7 @@ static func use_map(theme: int, stage: int) -> bool:
 		return false
 	if stage <= HANDMADE_UNTIL:
 		_apply(_all[theme], theme)
+		_clear_hazard()
 	else:
 		# Keep the floor within about nine screens.
 		var g := growth(stage)
@@ -314,12 +315,124 @@ static func use_map(theme: int, stage: int) -> bool:
 			l = MapGen.generate(theme, g, seed_value)
 		_apply(l, theme)
 		_settle_generated(l)
+		_place_hazard(stage)
 		var b := basement(stage)
 		if b > 0:
 			NAME = "%s 지하 %d층" % [NAME, b]
 			ROOM_NAMES[START] = "계단"
 	key = k
 	return true
+
+
+# --- Zone themes (hazards) ----------------------------------------------------
+# A generated floor may have one hazard for the whole floor:
+#  blackout: cleared rooms stay dark, flashlight and sight reach less;
+#  flood: some rooms (and part of the hall) stand in water, which slows
+#    everyone down;
+#  fire: burning patches that hurt the survivor and zombies in them.
+# Special zombie kinds per hazard are chosen in Balance (another thread);
+# Battle._zone_theme(pos) asks hazard_at(pos).
+
+const HAZARDS: Array[String] = ["blackout", "flood", "fire"]
+const HAZARD_NAMES := {"blackout": "정전", "flood": "침수", "fire": "화재"}
+const WATER_SLOW := 0.6
+const DARK_REACH := 0.75
+## Burn per second, as a share of max hp.
+const FIRE_HERO_DPS := 0.08
+const FIRE_ZOMBIE_DPS := 0.2
+
+static var HAZARD := ""
+static var WATER: Array[Rect2] = []
+static var FIRES: Array[Rect2] = []
+
+
+## Which hazard a stage's floor has ("" for none). Deterministic per stage.
+static func hazard_for_stage(stage: int) -> String:
+	if stage <= HANDMADE_UNTIL:
+		return ""
+	var rng := RandomNumberGenerator.new()
+	rng.seed = stage * 977 + 13
+	var chance := 0.8 if basement(stage) > 0 else 0.35 + 0.35 * growth(stage)
+	if rng.randf() >= chance:
+		return ""
+	return HAZARDS[rng.randi() % HAZARDS.size()]
+
+
+## The zone theme at a point: the floor's hazard (it covers the floor).
+static func hazard_at(_pos: Vector2) -> String:
+	return HAZARD
+
+
+static func in_water(p: Vector2) -> bool:
+	for r in WATER:
+		if r.has_point(p):
+			return true
+	return false
+
+
+static func in_fire(p: Vector2) -> bool:
+	for r in FIRES:
+		if r.has_point(p):
+			return true
+	return false
+
+
+## Movement multiplier at a point (water slows).
+static func speed_at(p: Vector2) -> float:
+	return WATER_SLOW if not WATER.is_empty() and in_water(p) else 1.0
+
+
+## Flashlight and sight reach multiplier on this floor.
+static func reach_mult() -> float:
+	return DARK_REACH if HAZARD == "blackout" else 1.0
+
+
+static func _clear_hazard() -> void:
+	HAZARD = ""
+	WATER.clear()
+	FIRES.clear()
+
+
+static func _place_hazard(stage: int, forced := "") -> void:
+	_clear_hazard()
+	HAZARD = forced if forced != "" else hazard_for_stage(stage)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = stage * 6151 + 7
+	if HAZARD == "flood":
+		for i in ROOMS.size():
+			if i == START or i == HALL:
+				continue
+			if rng.randf() < 0.45:
+				WATER.append(ROOMS[i].grow(-2.0))
+		# A band of the hall too, away from the start.
+		var h := ROOMS[HALL]
+		var y := rng.randf_range(h.position.y + 60.0, maxf(h.position.y + 60.0, START_SPOT.y - 700.0))
+		var hh := minf(rng.randf_range(260, 480), START_SPOT.y - 250.0 - y)
+		if hh >= 150.0:
+			WATER.append(Rect2(h.position.x, y, h.size.x, hh))
+	elif HAZARD == "fire":
+		var want := 4 + int(6.0 * growth(stage))
+		for attempt in want * 8:
+			if FIRES.size() >= want:
+				break
+			var room := 2 + rng.randi() % maxi(ROOMS.size() - 2, 1)
+			var c := random_spot(room, rng)
+			var sz := Vector2(rng.randf_range(70, 130), rng.randf_range(70, 130)).snapped(Vector2(10, 10))
+			var r := Rect2(c - sz / 2.0, sz)
+			var ok := c.distance_to(START_SPOT) > 320.0 and room != BOSS_ROOM and ROOMS[room].grow(-10.0).encloses(r)
+			for d in DOORS:
+				if d != Vector2(-1, -1) and r.grow(90.0).has_point(d):
+					ok = false
+			for f in FIRES:
+				if f.grow(60.0).intersects(r):
+					ok = false
+			if ok:
+				FIRES.append(r)
+
+
+## Debug: put a given hazard on the current floor.
+static func force_hazard(name: String, stage: int) -> void:
+	_place_hazard(maxi(stage, HANDMADE_UNTIL + 1), name)
 
 
 ## Switch to a hand-made layout.

@@ -235,6 +235,17 @@ func _test_layouts() -> void:
 				ok = false
 		check(FloorMap.room_of(FloorMap.START_SPOT) == FloorMap.HALL and FloorMap.walkable(FloorMap.START_SPOT), "%s: start spot in the hall" % n)
 		check(FloorMap.is_free(FloorMap.BOSS_SPAWN), "%s: boss spawn is free" % n)
+		for hz in ["", "flood", "fire", "blackout"]:
+			if hz != "":
+				FloorMap.force_hazard(hz, m.y)
+			if FloorMap.in_fire(FloorMap.START_SPOT) or FloorMap.in_water(FloorMap.START_SPOT) or FloorMap.in_fire(FloorMap.BOSS_SPAWN):
+				check(false, "%s: %s hazard on the start or boss spot" % [n, hz])
+				ok = false
+			for f in FloorMap.FIRES:
+				for d in FloorMap.DOORS:
+					if d != Vector2(-1, -1) and f.grow(60.0).has_point(d):
+						check(false, "%s: fire in a doorway" % n)
+						ok = false
 		print("  %s: %d rooms, %.1f screens, %d furniture, %d walls, %d ms, %d boxed-in cells" % [n, rooms.size(), screens, FloorMap.FURNITURE.size(), FloorMap.walls().size(), ms, FloorMap.pocket_cells])
 		check(FloorMap.START_SPOT.y > FloorMap.SIZE.y * 0.5 or FloorMap.SIZE.y < 1300.0, "%s: start near the bottom" % n)
 		var targets: Array[Vector2] = [FloorMap.BOSS_SPAWN]
