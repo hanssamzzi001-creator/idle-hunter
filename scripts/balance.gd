@@ -14,7 +14,11 @@ const LURK_SHARE := 0.7
 const WAKE_PACK := 3
 const TURRET_RANGE := 320.0
 ## The survivor takes this long to bring the gun onto a new target.
-const AIM_TIME := 0.4
+## Laser sight: the gun swings toward its target this fast (rad/s) and
+## fires only once the laser lies on the zombie (within AIM_LOCK_PX of
+## its middle, scaled by its size).
+const AIM_TURN := {"pistol": 5.5, "smg": 4.5, "rifle": 3.4, "shotgun": 4.0}
+const AIM_LOCK_PX := 14.0
 const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
 const BOSS_TIME_LIMIT := 30.0

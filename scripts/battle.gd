@@ -94,7 +94,8 @@ var _touching := false
 var _manual_idle := 0.0
 var _stick_draw: Node2D
 var _range_ring: Node2D
-var _aim_left := 0.0
+## True while the laser sight lies on the target (the gun may fire).
+var aim_locked := false
 var _rng := RandomNumberGenerator.new()
 var _wake_timer := 2.0
 ## Idle mode: a pack of the floor's zombies notices the survivor this often
@@ -801,18 +802,14 @@ func _nearest_charger() -> Zombie:
 
 
 func _process_hero(delta: float) -> void:
-	_aim_left = maxf(_aim_left - delta, 0.0)
 	if _nearest_charger() == null and not in_boss:
 		wall.repair(delta)
 	_hero_hp = minf(_hero_hp + _hero_hp_max * Balance.HERO_REGEN_PER_SEC * delta, _hero_hp_max)
 	hero.hp_ratio = _hero_hp / _hero_hp_max
 	visited[FloorMap.room_of(hero.position)] = true
 	if _target == null or not is_instance_valid(_target) or not _target.alive or not _can_see(_target):
-		var was := _target
 		_target = _closest_threat()
-		if _target != was and _target != null:
-			# Bring the gun round and settle before the first shot.
-			_aim_left = Balance.AIM_TIME
+		aim_locked = false
 	var alert_count := 0
 	for z in _zombies():
 		if z.is_alert():
@@ -829,9 +826,9 @@ func _process_hero(delta: float) -> void:
 			_deploy_gear((_target.position - hero.position).normalized())
 		hero.running = false
 		hero.in_cover = true
-		hero.aim_at(_aim_point(_target))
+		var on := _swing_aim(_target, delta)
 		_attack_timer += delta
-		if _attack_timer >= GameState.fire_interval() and not hero.firing and _aim_left <= 0.0:
+		if _attack_timer >= GameState.fire_interval() and not hero.firing and on:
 			_attack_timer = 0.0
 			_fire_at(_target)
 		return
@@ -844,7 +841,7 @@ func _process_hero(delta: float) -> void:
 	if coming != null:
 		# Out of reach still: face it, gear toward it, wait for range.
 		var cdir := (coming.position - hero.position).normalized()
-		hero.aim_at(_aim_point(coming))
+		_swing_aim(coming, delta)
 		if not _fighting:
 			_fighting = true
 			_deploy_gear(cdir)
@@ -890,9 +887,9 @@ func _process_manual(delta: float) -> void:
 		_fighting = true
 		_deploy_gear(dir)
 	hero.in_cover = not moving
-	hero.aim_at(_aim_point(_target))
+	var on := _swing_aim(_target, delta)
 	_attack_timer += delta
-	if _attack_timer >= GameState.fire_interval() and not hero.firing and _aim_left <= 0.0:
+	if _attack_timer >= GameState.fire_interval() and not hero.firing and on:
 		_attack_timer = 0.0
 		_fire_at(_target)
 
@@ -921,6 +918,29 @@ func room_cleared(room: int) -> bool:
 ## True while the survivor is walking (for the 3D walk cycle).
 func hero_moving() -> bool:
 	return hero.running
+
+
+## Swing the gun (and its laser) toward z at the gun's turn rate.
+## True once the laser lies on it: only then does the survivor fire.
+func _swing_aim(z: Zombie, delta: float) -> bool:
+	# On the floor plane: the 3D gun and laser turn by the same heading.
+	var v := z.position - hero.position
+	var want := v.angle()
+	hero.aim_angle = rotate_toward(hero.aim_angle, want, float(Balance.AIM_TURN[GameState.weapon]) * delta)
+	hero.face_towards(Vector2.from_angle(hero.aim_angle))
+	var half := Balance.AIM_LOCK_PX * z.scale.x * (1.6 if z.is_boss else 1.0)
+	var tol := maxf(atan2(half, maxf(v.length(), 1.0)), 0.03)
+	aim_locked = z == _target and absf(angle_difference(hero.aim_angle, want)) <= tol
+	return aim_locked
+
+
+## Where the laser ends, in world pixels on the floor: at the target's
+## distance (so it sweeps across it), cut short by walls.
+func laser_end() -> Vector2:
+	var dist := GameState.weapon_range()
+	if _target != null and is_instance_valid(_target) and _target.alive:
+		dist = hero.position.distance_to(_target.position)
+	return FloorMap.clip(hero.position, hero.position + Vector2.from_angle(hero.aim_angle) * dist)
 
 
 func _aim_point(z: Zombie) -> Vector2:

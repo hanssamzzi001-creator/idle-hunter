@@ -148,22 +148,75 @@ func _ground_ray(cam: Camera3D, p: Vector2) -> Vector3:
 
 
 ## The crouch and walk clips twist the chest, so the gun (carried on the
-## chest) is turned every frame in world space to point at the target's
-## body, or straight ahead (slightly down) when there is none.
-func _point_gun(yaw: float) -> void:
+## chest) is turned every frame in world space. It follows the survivor's
+## aim heading (which swings at the gun's turn rate) and tilts to the
+## target's chest height; a red laser runs from the muzzle to where it
+## points, with a dot that lights up once it lies on the zombie.
+func _point_gun(_yaw: float) -> void:
 	if _gun == null or not _gun.is_inside_tree():
 		return
-	var dir := Vector3(sin(yaw), -0.12, cos(yaw))
+	var h := battle.hero
+	var end2d := battle.laser_end()
+	var end3d := ground(end2d) + Vector3(0, HERO_HEIGHT * 0.62, 0)
 	var tg: Zombie = battle._target
 	if tg != null and is_instance_valid(tg) and tg.alive:
 		var c: Character3D = _zombies.get(tg.get_instance_id())
 		if c:
-			var want := c.global_position + Vector3(0, c.height * 0.6, 0) - _gun.global_position
-			if want.length() > 0.3:
-				dir = want
+			end3d.y = c.global_position.y + c.height * 0.6
+	var dir := end3d - _gun.global_position
+	if dir.length() < 0.3:
+		dir = ground(h.position + Vector2.from_angle(h.aim_angle) * 60.0) - ground(h.position)
 	var sc := _gun.global_basis.get_scale()
 	# The gun's barrel runs along its -Z.
 	_gun.global_basis = Basis.looking_at(dir.normalized(), Vector3.UP).scaled(sc)
+	_sync_laser(end3d)
+
+
+var _laser: MeshInstance3D
+var _laser_dot: MeshInstance3D
+
+
+func _laser_mat(alpha: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_color = Color(1.0, 0.12, 0.12, alpha)
+	m.no_depth_test = false
+	return m
+
+
+func _sync_laser(end3d: Vector3) -> void:
+	if _gun_tip == null:
+		return
+	if _laser == null:
+		_laser = MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.03, 0.03, 1.0)
+		_laser.mesh = bm
+		_laser.material_override = _laser_mat(0.55)
+		_laser.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		hero3d.get_parent().add_child(_laser)
+		_laser_dot = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.06
+		sm.height = 0.12
+		_laser_dot.mesh = sm
+		_laser_dot.material_override = _laser_mat(0.95)
+		_laser_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		hero3d.get_parent().add_child(_laser_dot)
+	var from := _gun_tip.global_position
+	var v := end3d - from
+	var show := v.length() > 0.2 and _hero_dead <= 0.0 and (battle._target != null or not battle.hero.running)
+	_laser.visible = show
+	_laser_dot.visible = show
+	if not show:
+		return
+	_laser.global_transform = Transform3D(Basis.looking_at(v.normalized(), Vector3.UP).scaled(Vector3(1, 1, v.length())), from + v / 2.0)
+	_laser_dot.global_position = end3d
+	var lock := battle.aim_locked
+	_laser_dot.scale = Vector3.ONE * (1.5 if lock else 0.7)
+	(_laser.material_override as StandardMaterial3D).albedo_color.a = 0.95 if lock else 0.6
 
 
 ## World pixel -> screen pixel, for 2D things drawn over the view.
