@@ -3,21 +3,27 @@ extends RefCounted
 ## All tunable numbers and growth formulas live here, so balancing
 ## never needs to touch game logic. Values match the design doc draft.
 
-const KILLS_PER_STAGE := 10
-## Floor zombies hit harder and take more to bring down than the base
-## curve (bosses keep their own numbers).
-const ZOMBIE_HP_MULT := 2.6
-const ZOMBIE_DMG_MULT := 2.2
+## A floor is a horde: this many kills bring out the boss.
+const KILLS_PER_STAGE := 30
+const STAGES_PER_CHAPTER := 10
+## At most this many zombies are on the floor at once; the rest of the
+## horde keeps pouring in from empty rooms as they fall.
+const MAX_ALIVE := 14
+## Each horde zombie is worth this share of the old 10-a-floor reward.
+const HORDE_REWARD := 10.0 / 30.0
+## Floor zombies against the base curve (bosses keep their own numbers).
+const ZOMBIE_HP_MULT := 1.4
+const ZOMBIE_DMG_MULT := 1.1
 ## Share of a floor's zombies that hide in corners and ambush.
-const LURK_SHARE := 0.7
+const LURK_SHARE := 0.15
 ## Idle mode: this many zombies wake together (see Battle.WAKE_INTERVAL).
-const WAKE_PACK := 4
+const WAKE_PACK := 6
 
 
 ## Zombies waking together: fewer on the first floors, so the very
 ## first minutes teach the game before the packs arrive.
 static func wake_pack(stage: int) -> int:
-	return 2 if stage <= 2 else 3 if stage <= 6 else WAKE_PACK
+	return 3 if stage <= 2 else 4 if stage <= 6 else WAKE_PACK
 const TURRET_RANGE := 320.0
 ## The survivor takes this long to bring the gun onto a new target.
 ## Laser sight: the gun swings toward its target this fast (rad/s) and
@@ -163,11 +169,11 @@ static func exp_to_next(level: int) -> float:
 
 
 static func kill_exp(stage: int) -> float:
-	return 10.0 * pow(1.095, stage - 1)
+	return 10.0 * pow(1.095, stage - 1) * HORDE_REWARD
 
 
 static func kill_gold(stage: int) -> float:
-	return 5.0 * pow(1.08, stage - 1)
+	return 5.0 * pow(1.08, stage - 1) * HORDE_REWARD
 
 
 static func monster_hp(stage: int) -> float:
@@ -201,11 +207,11 @@ static func equip_cost(current_level: int) -> float:
 
 ## Stage 1..10 is chapter 1, 11..20 chapter 2, and so on.
 static func chapter(stage: int) -> int:
-	return (stage - 1) / KILLS_PER_STAGE + 1
+	return (stage - 1) / STAGES_PER_CHAPTER + 1
 
 
 static func stage_label(stage: int) -> String:
-	return "%d-%d" % [chapter(stage), (stage - 1) % KILLS_PER_STAGE + 1]
+	return "%d-%d" % [chapter(stage), (stage - 1) % STAGES_PER_CHAPTER + 1]
 
 
 ## Korean short number format: 1.2만, 3.4억, 5.6조, 7.8경.

@@ -98,7 +98,9 @@ var _rng := RandomNumberGenerator.new()
 var _wake_timer := 2.0
 ## Idle mode: a pack of the floor's zombies notices the survivor this often
 ## (Balance.WAKE_PACK at a time), so a few arrive together.
-const WAKE_INTERVAL := 5.0
+const WAKE_INTERVAL := 4.0
+## How fast crowding zombies ease apart (px/s).
+const SEPARATE_SPEED := 70.0
 
 
 func _ready() -> void:
@@ -216,7 +218,8 @@ func _new_floor() -> void:
 		for k in FloorMap.ROOM_WEIGHTS[room]:
 			pool.append(room)
 	pool.shuffle()
-	for i in count:
+	_reserve = maxi(count - Balance.MAX_ALIVE, 0)
+	for i in mini(count, Balance.MAX_ALIVE):
 		var room: int = pool[i % pool.size()]
 		var lurk := _rng.randf() < Balance.LURK_SHARE
 		var z := _spawn_zombie(false, FloorMap.hiding_spot(room, _rng) if lurk else FloorMap.random_spot(room, _rng))
@@ -224,6 +227,35 @@ func _new_floor() -> void:
 		z.lurking = lurk or z.kind == "shadow"
 	_kind_tip()
 	queue_redraw()
+
+
+## Zombies of this floor's horde still to come.
+var _reserve := 0
+
+
+## One fallen: the next of the horde comes out of a room away from the
+## survivor (straight at them in idle mode, wandering in manual).
+func _reinforce() -> void:
+	if _reserve <= 0 or in_boss:
+		return
+	_reserve -= 1
+	var here := FloorMap.room_of(hero.position)
+	var rooms: Array[int] = []
+	for r in FloorMap.ROOMS.size():
+		if r != here and FloorMap.ROOMS[r].get_center().distance_to(hero.position) > 420.0:
+			rooms.append(r)
+	if rooms.is_empty():
+		for r in FloorMap.ROOMS.size():
+			if r != here:
+				rooms.append(r)
+	if rooms.is_empty():
+		rooms.append(0)
+	var room: int = rooms[_rng.randi() % rooms.size()]
+	var z := _spawn_zombie(false, FloorMap.random_spot(room, _rng))
+	z.home_room = room
+	z.lurking = z.kind == "shadow"
+	if not manual and not z.lurking:
+		z.alert()
 
 
 ## The first floor a new zombie kind appears on says how to answer it.
@@ -266,6 +298,7 @@ func _process(delta: float) -> void:
 		_process_boss(delta)
 	_process_floor(delta)
 	_process_zombies(delta)
+	_separate_zombies(delta)
 	_process_wire(delta)
 	_process_turret(delta)
 	_process_mines(delta)
@@ -304,10 +337,11 @@ func _process_floor(delta: float) -> void:
 	if _farming and GameState.auto_boss and not in_boss:
 		# "보스 도전" pressed while farming: the boss comes now.
 		_farming = false
+		_reserve = 0
 		for z in _zombies():
 			if not z.is_alert():
 				z.retreat()
-	if in_boss or not _zombies().is_empty():
+	if in_boss or not _zombies().is_empty() or _reserve > 0:
 		return
 	if _reset_delay > 0.0:
 		_reset_delay -= delta
@@ -439,6 +473,34 @@ func _process_zombies(_delta: float) -> void:
 			z.reach = 0.0
 			if z.position.distance_to(way[0]) < 6.0:
 				z.goal = way[1]
+
+
+## A crowd keeps its shape: zombies closer than their bodies allow ease
+## apart (never into walls), so a horde fans out at the cover instead
+## of stacking on one spot.
+func _separate_zombies(delta: float) -> void:
+	var zs := _zombies()
+	var n := zs.size()
+	for i in n:
+		var a: Zombie = zs[i]
+		for j in range(i + 1, n):
+			var b: Zombie = zs[j]
+			var need := (48.0 if a.is_boss else 27.0) + (48.0 if b.is_boss else 27.0)
+			need *= 0.5
+			var d := b.position - a.position
+			var dist := d.length()
+			if dist >= need:
+				continue
+			var dir := d / dist if dist > 0.01 else Vector2.from_angle(float(i * 7 + j))
+			var push := minf((need - dist) * 0.5, SEPARATE_SPEED * delta)
+			var wa := 0.0 if a.is_boss else (0.5 if not b.is_boss else 1.0)
+			var wb := 0.0 if b.is_boss else (0.5 if not a.is_boss else 1.0)
+			var pa := a.position - dir * push * wa * 2.0
+			var pb := b.position + dir * push * wb * 2.0
+			if wa > 0.0 and FloorMap.walkable(pa):
+				a.position = pa
+			if wb > 0.0 and FloorMap.walkable(pb):
+				b.position = pb
 
 
 func _alert(z: Zombie) -> void:
@@ -1338,7 +1400,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	var stage := GameState.stage
 	if z.kind == "bloater":
 		_burst(z)
-	var mult := Balance.BOSS_REWARD_MULT if was_boss else float(Balance.ZOMBIE_KINDS[z.kind]["reward"])
+	var mult := Balance.BOSS_REWARD_MULT / Balance.HORDE_REWARD if was_boss else float(Balance.ZOMBIE_KINDS[z.kind]["reward"])
 	var gold_gain := Balance.kill_gold(stage) * mult
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)
@@ -1350,6 +1412,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		_reset_delay = 1.6
 	else:
 		GameState.register_kill()
+		_reinforce()
 
 
 ## A bloater bursts: the survivor (or the barricade in the way) and
