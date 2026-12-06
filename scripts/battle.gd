@@ -28,7 +28,6 @@ const STICK_TOP := AREA_TOP + 40.0
 const STICK_BOTTOM := 1160.0
 ## A lurking zombie springs when the survivor comes this close.
 const AMBUSH_RANGE := 150.0
-const HERO_POS := FloorMap.START_SPOT
 ## Sneaking speed (px/s) and how far that is heard; gunshots carry further.
 const SNEAK_SPEED := 55.0
 const STEP_NOISE := 95.0
@@ -95,6 +94,8 @@ var aim_locked := false
 ## The zombie the gun is swinging toward this frame (null: none in sight).
 var aim_subject: Zombie = null
 var _rng := RandomNumberGenerator.new()
+## The stage the current building was picked for.
+var _map_stage := -1
 var _wake_timer := 2.0
 ## Idle mode: a pack of the floor's zombies notices the survivor this often
 ## (Balance.WAKE_PACK at a time), so a few arrive together.
@@ -127,7 +128,7 @@ func _ready() -> void:
 	_entities.add_child(turret)
 	hero = Hero.new()
 	hero.scale = Vector2.ONE * 1.25
-	hero.position = HERO_POS
+	hero.position = FloorMap.START_SPOT
 	_entities.add_child(hero)
 
 	_fx_layer = Node2D.new()
@@ -147,11 +148,16 @@ func _ready() -> void:
 	GameState.weapon_unlocked.connect(func(key: String) -> void:
 		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "새 무기 획득: " + str(Balance.WEAPONS[key]["name"]) + ("" if GameState.weapon == key else " (가방에서 장착)"), Color("ff5a60"), true))
 	_pack_gear()
+	# Debug: "-- stage N" starts on that stage (map size checks).
+	var dargs := OS.get_cmdline_user_args()
+	if "stage" in dargs:
+		GameState.stage = int(dargs[dargs.find("stage") + 1])
+		GameState.max_stage = maxi(GameState.max_stage, GameState.stage)
 	_new_floor()
 	# Debug: "-- tour" walks the survivor through every room (screenshots).
 	if "tour" in OS.get_cmdline_user_args():
-		for i in [2, 3, 4, 0, 7, 6, 5, 9, 8]:
-			_tour.append_array(FloorMap.path(_tour.back() if not _tour.is_empty() else HERO_POS, FloorMap.ROOMS[i].get_center()))
+		for i in range(2, FloorMap.ROOMS.size()) + [0]:
+			_tour.append(FloorMap.random_spot(i, _rng))
 		manual = true
 		manual_locked = true
 	if use_3d:
@@ -195,8 +201,36 @@ func _new_floor() -> void:
 		z.retreat()
 	for m in _mines():
 		m.queue_free()
+	# Each new stage is searched in a random building (never the one just
+	# searched); searching the same stage again keeps it. Past stage 50
+	# the run goes down basement floors: one building per chapter, a new
+	# layout on every floor.
+	var theme := FloorMap.current
+	var stage := GameState.stage
+	if theme < 0 or stage != _map_stage:
+		var same_building := FloorMap.basement(stage) > 1 and _map_stage > 0 \
+				and Balance.chapter(stage) == Balance.chapter(_map_stage) and FloorMap.basement(_map_stage) > 0
+		if not same_building:
+			theme = FloorMap.random_layout(_rng)
+	_map_stage = stage
+	var args := OS.get_cmdline_user_args()
+	if "layout" in args:
+		theme = int(args[args.find("layout") + 1])
+	var new_map := FloorMap.use_map(theme, stage)
+	if new_map and "hazard" in args:
+		FloorMap.force_hazard(args[args.find("hazard") + 1], stage)
+	if new_map and view:
+		view.rebuild_floor()
+	if new_map:
+		_tour.clear()  # debug tour spots belong to the old building
 	visited = {FloorMap.START: true}
-	hero.position = HERO_POS
+	hero.position = FloorMap.START_SPOT
+	# Debug: "-- hazard <id>" also starts the survivor next to one.
+	if "hazard" in OS.get_cmdline_user_args():
+		var zs: Array = FloorMap.FIRES if not FloorMap.FIRES.is_empty() else FloorMap.WATER
+		if not zs.is_empty():
+			var r: Rect2 = zs[0]
+			hero.position = FloorMap._nearest_free(r.get_center() + Vector2(r.size.x / 2.0 + 70.0, 0))
 	if _world2d:
 		_follow(0.0, true)
 	_search_i = 0
@@ -218,6 +252,11 @@ func _new_floor() -> void:
 		for k in FloorMap.ROOM_WEIGHTS[room]:
 			pool.append(room)
 	pool.shuffle()
+	if new_map and _fx_layer:
+		var hz := ""
+		if FloorMap.HAZARD != "":
+			hz = " · " + str(FloorMap.HAZARD_NAMES[FloorMap.HAZARD])
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), FloorMap.NAME + hz + " 수색 시작", Color("ff8a6a") if hz != "" else Color("e8e8e8"), true)
 	_reserve = maxi(count - Balance.MAX_ALIVE, 0)
 	for i in mini(count, Balance.MAX_ALIVE):
 		var room: int = pool[i % pool.size()]
@@ -300,6 +339,7 @@ func _process(delta: float) -> void:
 	_process_zombies(delta)
 	_separate_zombies(delta)
 	_process_wire(delta)
+	_process_hazards(delta)
 	_process_turret(delta)
 	_process_mines(delta)
 	_process_skills(delta)
@@ -386,8 +426,8 @@ func _zombies() -> Array[Zombie]:
 
 ## The zone theme at a floor point ("blackout", "flood", "fire" or "").
 ## The map side fills this in (FloorMap.hazard_at).
-func _zone_theme(_pos: Vector2) -> String:
-	return debug_theme
+func _zone_theme(pos: Vector2) -> String:
+	return debug_theme if debug_theme != "" else FloorMap.hazard_at(pos)
 
 
 ## Debug arg `theme=fire` etc.: every floor gets that theme's specials.
@@ -931,6 +971,28 @@ func _process_wire(delta: float) -> void:
 			z.speed_mult = 1.0
 
 
+## Zone themes: water slows, fire burns (see FloorMap hazards).
+func _process_hazards(delta: float) -> void:
+	if FloorMap.HAZARD == "":
+		return
+	for z in _zombies():
+		z.speed_mult *= FloorMap.speed_at(z.position)
+		if not FloorMap.FIRES.is_empty() and FloorMap.in_fire(z.position) and not Balance.zombie_fireproof(z.kind):
+			if z.take_dot(z.max_hp * FloorMap.FIRE_ZOMBIE_DPS * delta):
+				_on_zombie_dead(z, z.is_boss)
+	if not FloorMap.FIRES.is_empty() and FloorMap.in_fire(hero.position):
+		_hero_hp -= _hero_hp_max * FloorMap.FIRE_HERO_DPS * delta
+		_burn_tick -= delta
+		if _burn_tick <= 0.0:
+			_burn_tick = 0.6
+			DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -70), "앗 뜨거!", Color("ff5a3a"), false)
+		if _hero_hp <= 0.0:
+			_on_hero_down()
+
+
+var _burn_tick := 0.0
+
+
 func _process_turret(delta: float) -> void:
 	if turret.level <= 0 or not turret.deployed:
 		return
@@ -1092,7 +1154,7 @@ func _move_manual(delta: float) -> bool:
 		return false
 	var run := amount >= STICK_RUN_FROM or not _tour.is_empty()
 	var speed := RUN_SPEED if run else SNEAK_SPEED * clampf(amount / STICK_RUN_FROM, 0.4, 1.0)
-	speed *= float(GameState.suit_info()["speed"])
+	speed *= float(GameState.suit_info()["speed"]) * FloorMap.speed_at(hero.position)
 	var step := stick.normalized() * speed * delta
 	var p := hero.position
 	if FloorMap.walkable(p + step):
@@ -1130,7 +1192,7 @@ func _noise(at: Vector2, loudness: float) -> void:
 func _can_see(z: Zombie, reach := -1.0) -> bool:
 	var d := z.position.distance_to(hero.position)
 	if reach < 0.0:
-		reach = GameState.weapon_range()
+		reach = GameState.weapon_range() * FloorMap.reach_mult()
 	if d > reach or z.lurking:
 		return false
 	if z.kind == "shadow" and d > Balance.SHADOW_REVEAL:
@@ -1232,7 +1294,13 @@ func _room_has_zombies(room: int) -> bool:
 func _process_manual(delta: float) -> void:
 	_running = false
 	if not _tour.is_empty():
-		var d := _tour[0] - hero.position
+		# Walk to the next room's spot along a fresh path (fights can push
+		# the survivor off a precomputed one).
+		var d := Vector2.ZERO
+		for w in FloorMap.path(hero.position, _tour[0]):
+			d = w - hero.position
+			if d.length() >= 8.0:
+				break
 		if d.length() < 8.0:
 			_tour.remove_at(0)
 		stick = d.normalized() if d.length() >= 8.0 else Vector2.ZERO

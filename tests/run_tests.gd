@@ -16,6 +16,7 @@ func _initialize() -> void:
 	_test_retreat()
 	_test_weapons()
 	_test_ambush()
+	_test_layouts()
 	_test_gun_grades()
 	_test_zone_specials()
 	_test_agent_skills()
@@ -167,13 +168,109 @@ func _test_ambush() -> void:
 	check(Balance.WEAPONS["shotgun"]["range"] < Balance.WEAPONS["smg"]["range"], "shotgun is shortest")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	for room in FloorMap.ROOMS.size():
-		for i in 5:
-			var p := FloorMap.hiding_spot(room, rng)
-			if FloorMap.room_of(p) != room or not FloorMap.walkable(p):
-				check(false, "hiding spot inside room %d: %s" % [room, p])
-				return
+	for li in FloorMap.layout_count():
+		FloorMap.use_layout(li)
+		for room in FloorMap.ROOMS.size():
+			for i in 5:
+				var p := FloorMap.hiding_spot(room, rng)
+				if FloorMap.room_of(p) != room or not FloorMap.walkable(p):
+					check(false, "hiding spot inside room %d of %s: %s" % [room, FloorMap.NAME, p])
+					return
 	check(true, "hiding spots stay inside their rooms")
+	FloorMap.use_layout(0)
+
+
+## Every building: rooms don't overlap, doors sit on the wall shared with
+## their parent room, furniture stays inside its room, and every room
+## (and the boss's spawn) can be walked to from the start.
+func _test_layouts() -> void:
+	check(FloorMap.layout_count() >= 5, "several map layouts")
+	var rr := RandomNumberGenerator.new()
+	rr.seed = 11
+	var seen := {}
+	var repeat := false
+	for k in 60:
+		var nxt := FloorMap.random_layout(rr)
+		repeat = repeat or nxt == FloorMap.current
+		seen[nxt] = true
+		FloorMap.use_layout(nxt)
+	check(not repeat and seen.size() == FloorMap.layout_count(), "random next map, never the same twice in a row")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var maps: Array[Vector2i] = []
+	for li in FloorMap.layout_count():
+		maps.append(Vector2i(li, 1))
+	for st in [11, 23, 37, 50, 61, 90]:
+		for li in FloorMap.layout_count():
+			maps.append(Vector2i(li, st))
+	var biggest := 0.0
+	for m in maps:
+		var t0 := Time.get_ticks_msec()
+		FloorMap.use_map(m.x, m.y)
+		var ms := Time.get_ticks_msec() - t0
+		var n := "%s(st %d)" % [FloorMap.NAME, m.y]
+		var rooms := FloorMap.ROOMS
+		var screens := FloorMap.SIZE.x * FloorMap.SIZE.y / (720.0 * 1280.0)
+		biggest = maxf(biggest, screens)
+		var ok := true
+		for i in rooms.size():
+			for j in range(i + 1, rooms.size()):
+				if rooms[i].intersection(rooms[j]).get_area() > 0.5:
+					check(false, "%s: rooms %d and %d overlap" % [n, i, j])
+					ok = false
+		for i in rooms.size():
+			if i == FloorMap.HALL:
+				continue
+			var d := FloorMap.DOORS[i]
+			var par := rooms[FloorMap.PARENTS[i]]
+			var on_room := rooms[i].grow(0.5).has_point(d) and not rooms[i].grow(-0.5).has_point(d)
+			var on_par := par.grow(0.5).has_point(d) and not par.grow(-0.5).has_point(d)
+			var dv := FloorMap.door_vertical(i)
+			var along := Vector2(0, FloorMap.DOOR_WIDTH / 2.0) if dv else Vector2(FloorMap.DOOR_WIDTH / 2.0, 0)
+			var span_ok := rooms[i].grow(0.5).has_point(d - along) and rooms[i].grow(0.5).has_point(d + along) \
+					and par.grow(0.5).has_point(d - along) and par.grow(0.5).has_point(d + along)
+			if not (on_room and on_par and span_ok):
+				check(false, "%s: door of %s not on a shared wall" % [n, FloorMap.ROOM_NAMES[i]])
+				ok = false
+		for f in FloorMap.FURNITURE:
+			if not rooms[int(f[0])].encloses(f[1]):
+				check(false, "%s: furniture %s outside room %d" % [n, f[1], f[0]])
+				ok = false
+		check(FloorMap.room_of(FloorMap.START_SPOT) == FloorMap.HALL and FloorMap.walkable(FloorMap.START_SPOT), "%s: start spot in the hall" % n)
+		check(FloorMap.is_free(FloorMap.BOSS_SPAWN), "%s: boss spawn is free" % n)
+		for hz in ["", "flood", "fire", "blackout"]:
+			if hz != "":
+				FloorMap.force_hazard(hz, m.y)
+			if FloorMap.in_fire(FloorMap.START_SPOT) or FloorMap.in_water(FloorMap.START_SPOT) or FloorMap.in_fire(FloorMap.BOSS_SPAWN):
+				check(false, "%s: %s hazard on the start or boss spot" % [n, hz])
+				ok = false
+			for f in FloorMap.FIRES:
+				for d in FloorMap.DOORS:
+					if d != Vector2(-1, -1) and f.grow(60.0).has_point(d):
+						check(false, "%s: fire in a doorway" % n)
+						ok = false
+		print("  %s: %d rooms, %.1f screens, %d furniture, %d walls, %d ms, %d boxed-in cells" % [n, rooms.size(), screens, FloorMap.FURNITURE.size(), FloorMap.walls().size(), ms, FloorMap.pocket_cells])
+		check(FloorMap.START_SPOT.y > FloorMap.SIZE.y * 0.5 or FloorMap.SIZE.y < 1300.0, "%s: start near the bottom" % n)
+		var targets: Array[Vector2] = [FloorMap.BOSS_SPAWN]
+		for i in rooms.size():
+			targets.append(FloorMap.random_spot(i, rng))
+		for t in targets:
+			var way := FloorMap.path(FloorMap.START_SPOT, t)
+			var at := FloorMap.START_SPOT
+			var walked := true
+			for w in way:
+				var steps := int(at.distance_to(w) / 6.0) + 1
+				for k in steps + 1:
+					if not FloorMap.passable(at.lerp(w, float(k) / steps)):
+						walked = false
+				at = w
+			if not walked or at.distance_to(t) > 1.0:
+				check(false, "%s: no clear walk from the start to %s (room %s)" % [n, t, FloorMap.ROOM_NAMES[FloorMap.room_of(t)]])
+				ok = false
+				break
+		check(ok, "%s layout is consistent" % n)
+	check(biggest <= 10.0, "largest map stays within ~9 screens (%.1f)" % biggest)
+	FloorMap.use_layout(0)
 
 
 func _test_weapons() -> void:

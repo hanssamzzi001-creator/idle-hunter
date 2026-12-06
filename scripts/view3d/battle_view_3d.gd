@@ -338,7 +338,7 @@ func _room_mat(tex: Texture2D, color := Color.WHITE) -> StandardMaterial3D:
 
 ## Ground quad under a rectangle of the battle field; UVs follow world
 ## meters so tiles keep one size.
-func _floor_quad(r: Rect2, mat: Material, tile := 1.6) -> void:
+func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) -> void:
 	var pts: Array[Vector3] = [ground(r.position), ground(Vector2(r.end.x, r.position.y)), ground(r.end), ground(Vector2(r.position.x, r.end.y))]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -350,32 +350,50 @@ func _floor_quad(r: Rect2, mat: Material, tile := 1.6) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = mat
-	world.add_child(mi)
+	(parent if parent else world).add_child(mi)
 
 
 ## A wall along the floor between two field points: black block with a
-## grey rim, like a floor plan.
-func _wall(a: Vector2, b: Vector2) -> void:
+## grey rim, like a floor plan. Boxes are collected and merged into a few
+## meshes (big generated floors have well over a hundred walls).
+func _wall(a: Vector2, b: Vector2, boxes: Dictionary) -> void:
 	var p := ground(a)
 	var q := ground(b)
 	var len := p.distance_to(q)
-	var node := Node3D.new()
-	world.add_child(node)
-	node.position = (p + q) / 2.0
-	node.rotation.y = _heading(p, q)
-	_box(Vector3(0.2, 0.5, len + 0.2), Vector3(0, 0.25, 0), _wall_rim, node)
-	_box(Vector3(0.12, 0.5, len + 0.12), Vector3(0, 0.255, 0), _wall_top, node)
+	var t := Transform3D(Basis(Vector3.UP, _heading(p, q)), (p + q) / 2.0)
+	boxes["rim"].append([Vector3(0.2, 0.5, len + 0.2), t * Transform3D(Basis(), Vector3(0, 0.25, 0))])
+	boxes["top"].append([Vector3(0.12, 0.5, len + 0.12), t * Transform3D(Basis(), Vector3(0, 0.255, 0))])
 	# Unseen, tall shadow caster so the flashlight stops at walls.
-	var sc := _box(Vector3(0.14, 3.0, len), Vector3(0, 1.5, 0), _wall_top, node)
-	if sc:
-		sc.set_meta("shadow_only", true)
+	boxes["shadow"].append([Vector3(0.14, 3.0, len), t * Transform3D(Basis(), Vector3(0, 1.5, 0))])
+
+
+## One mesh from many boxes ([size, transform]).
+func _merged(boxes: Array, mat: Material, parent: Node3D) -> MeshInstance3D:
+	if boxes.is_empty():
+		return null
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for bx in boxes:
+		var bm := BoxMesh.new()
+		bm.size = bx[0]
+		st.append_from(bm, 0, bx[1])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
 
 
 var _wall_rim: StandardMaterial3D
+var _floor_root: Node3D
 var _wall_top: StandardMaterial3D
 
 
 func _build_floor() -> void:
+	_floor_root = Node3D.new()
+	world.add_child(_floor_root)
+	world.move_child(_floor_root, 0)
+	_rooms.clear()
 	_wall_rim = StandardMaterial3D.new()
 	_wall_rim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_wall_rim.albedo_color = Color("6c6c70")
@@ -388,25 +406,225 @@ func _build_floor() -> void:
 		if not textures.has(kind):
 			textures[kind] = _floor_texture(kind)
 		var m := _room_mat(textures[kind])
-		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6)
+		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
+	var wall_boxes := {"rim": [], "top": [], "shadow": []}
 	for seg in FloorMap.walls():
-		_wall(seg[0], seg[1])
-	# Furniture, grey, part of its room's light.
+		_wall(seg[0], seg[1], wall_boxes)
+	_merged(wall_boxes["rim"], _wall_rim, _floor_root)
+	_merged(wall_boxes["top"], _wall_top, _floor_root)
+	var sc := _merged(wall_boxes["shadow"], _wall_top, _floor_root)
+	if sc:
+		sc.set_meta("shadow_only", true)
+	# Furniture, grey, part of its room's light: one mesh per room and look.
 	var grey := _floor_texture("concrete")
 	var rug := _floor_texture("check")
+	var per_room := {}
 	for f in FloorMap.FURNITURE:
-		var room: Dictionary = _rooms[f[0]]
 		var rr: Rect2 = f[1]
 		var h: float = f[2]
 		var p := ground(rr.position)
 		var q := ground(rr.end)
-		var m := _room_mat(rug if h < 0.05 else grey, Color(0.5, 0.5, 0.54) if h < 0.05 else Color(0.8, 0.8, 0.82))
-		room["mats"].append(m)
-		_box(Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0), m)
-	for n in world.find_children("*", "MeshInstance3D", true, false):
+		var k := Vector2i(int(f[0]), 1 if h < 0.05 else 0)
+		if not per_room.has(k):
+			per_room[k] = []
+		per_room[k].append([Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Transform3D(Basis(), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0))])
+	for k in per_room:
+		var is_rug: bool = k.y == 1
+		var m := _room_mat(rug if is_rug else grey, Color(0.5, 0.5, 0.54) if is_rug else Color(0.8, 0.8, 0.82))
+		_rooms[k.x]["mats"].append(m)
+		_merged(per_room[k], m, _floor_root)
+	for n in _floor_root.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 				if n.has_meta("shadow_only") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_build_hazards()
+
+
+# --- Zone themes ----------------------------------------------------------------
+
+var _water_mat: StandardMaterial3D
+var _fire_mats: Array[StandardMaterial3D] = []
+var _lamp_mat: StandardMaterial3D
+
+
+## Flat quads over the floor at height y (field rects), merged in one mesh.
+func _flat(rects: Array, y: float, mat: Material, tile := 1.0) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for r in rects:
+		var rr: Rect2 = r
+		var pts: Array[Vector3] = [ground(rr.position), ground(Vector2(rr.end.x, rr.position.y)), ground(rr.end), ground(Vector2(rr.position.x, rr.end.y))]
+		var uvs: Array[Vector2] = [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
+		for i in [0, 1, 2, 0, 2, 3]:
+			var p: Vector3 = pts[i]
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2(p.x, p.z) / tile if tile > 0.0 else uvs[i])
+			st.add_vertex(Vector3(p.x, y, p.z))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_floor_root.add_child(mi)
+	return mi
+
+
+func _build_hazards() -> void:
+	_fire_mats.clear()
+	_lamp_mat = null
+	if not FloorMap.WATER.is_empty():
+		# Dark standing water: glossy, so the flashlight glints on it.
+		_water_mat = StandardMaterial3D.new()
+		_water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_water_mat.albedo_color = Color(0.16, 0.19, 0.23, 0.7)
+		_water_mat.metallic = 0.4
+		_water_mat.roughness = 0.05
+		_water_mat.emission_enabled = true
+		_water_mat.emission = Color(0.2, 0.26, 0.32)
+		_water_mat.emission_energy_multiplier = 0.35
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.04
+		var nt := NoiseTexture2D.new()
+		nt.width = 128
+		nt.height = 128
+		nt.seamless = true
+		nt.as_normal_map = true
+		nt.bump_strength = 6.0
+		nt.noise = noise
+		_water_mat.normal_enabled = true
+		_water_mat.normal_texture = nt
+		_water_mat.normal_scale = 0.6
+		_flat(FloorMap.WATER, 0.03, _water_mat, 2.5)
+	if not FloorMap.FIRES.is_empty():
+		var glow := _radial_texture()
+		for r in FloorMap.FIRES:
+			# Wide red glow on the floor, then a hot core.
+			for layer in 2:
+				var m := StandardMaterial3D.new()
+				m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				m.albedo_texture = glow
+				m.albedo_color = Color(1.0, 0.22, 0.06, 0.9) if layer == 0 else Color(1.0, 0.65, 0.3, 1.0)
+				m.set_meta("base", m.albedo_color)
+				m.set_meta("phase", randf() * TAU)
+				var rr: Rect2 = r.grow(40.0) if layer == 0 else r.grow(-r.size.x * 0.15)
+				_flat([rr], 0.04 + 0.01 * layer, m, 0.0)
+				_fire_mats.append(m)
+			# Flames: small additive flakes rising and fading.
+			var fl := CPUParticles3D.new()
+			fl.amount = 26
+			fl.lifetime = 1.0
+			fl.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+			var c := ground(r.get_center())
+			var half := (ground(r.end) - ground(r.position)).abs() / 2.0
+			fl.emission_box_extents = Vector3(half.x * 0.8, 0.02, half.z * 0.8)
+			fl.direction = Vector3.UP
+			fl.spread = 12.0
+			fl.gravity = Vector3(0, 0.6, 0)
+			fl.initial_velocity_min = 0.4
+			fl.initial_velocity_max = 0.9
+			fl.scale_amount_min = 0.6
+			fl.scale_amount_max = 1.2
+			var curve := Curve.new()
+			curve.add_point(Vector2(0, 0.4))
+			curve.add_point(Vector2(0.3, 1.0))
+			curve.add_point(Vector2(1, 0.0))
+			fl.scale_amount_curve = curve
+			var grad := Gradient.new()
+			grad.set_color(0, Color(1.0, 0.85, 0.4, 1.0))
+			grad.set_color(1, Color(0.9, 0.08, 0.05, 0.0))
+			fl.color_ramp = grad
+			var q := QuadMesh.new()
+			q.size = Vector2(0.4, 0.6)
+			var fm := StandardMaterial3D.new()
+			fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			fm.vertex_color_use_as_albedo = true
+			fm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+			fm.albedo_texture = glow
+			q.material = fm
+			fl.mesh = q
+			fl.position = c + Vector3(0, 0.05, 0)
+			fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_floor_root.add_child(fl)
+		# Charred floor under each fire.
+		var soot := StandardMaterial3D.new()
+		soot.albedo_color = Color(0.03, 0.03, 0.03, 0.55)
+		soot.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		soot.albedo_texture = glow
+		_flat(FloorMap.FIRES.map(func(r: Rect2) -> Rect2: return r.grow(25.0)), 0.025, soot, 0.0)
+	if FloorMap.HAZARD == "blackout":
+		# Red emergency lamps over the doors, the only light left on.
+		_lamp_mat = StandardMaterial3D.new()
+		_lamp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_lamp_mat.albedo_color = RED
+		var boxes: Array = []
+		for i in FloorMap.DOORS.size():
+			var d := FloorMap.DOORS[i]
+			if i == FloorMap.HALL:
+				continue
+			boxes.append([Vector3(0.16, 0.06, 0.16), Transform3D(Basis(), ground(d) + Vector3(0, 0.56, 0))])
+		_merged(boxes, _lamp_mat, _floor_root)
+		var glow_mat := StandardMaterial3D.new()
+		glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		glow_mat.albedo_texture = _radial_texture()
+		glow_mat.albedo_color = Color(0.9, 0.05, 0.08, 0.35)
+		var rects: Array = []
+		for i in FloorMap.DOORS.size():
+			if i != FloorMap.HALL:
+				rects.append(Rect2(FloorMap.DOORS[i] - Vector2(70, 70), Vector2(140, 140)))
+		_flat(rects, 0.035, glow_mat, 0.0)
+		_fire_mats.append(glow_mat)
+		glow_mat.set_meta("base", glow_mat.albedo_color)
+		glow_mat.set_meta("phase", 0.0)
+		glow_mat.set_meta("slow", true)
+
+
+var _radial: ImageTexture
+
+
+## Soft round spot, bright in the middle.
+func _radial_texture() -> ImageTexture:
+	if _radial:
+		return _radial
+	var n := 64
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var d := Vector2(x + 0.5 - n / 2.0, y + 0.5 - n / 2.0).length() / (n / 2.0)
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, a * a))
+	_radial = ImageTexture.create_from_image(img)
+	return _radial
+
+
+## Fires flicker, lamps pulse, water drifts; darker floors reach less.
+func _sync_hazards() -> void:
+	for m in _fire_mats:
+		var base: Color = m.get_meta("base")
+		var ph: float = m.get_meta("phase")
+		var f := 0.75 + 0.25 * sin(_time * 2.2) if m.has_meta("slow") \
+				else 0.7 + 0.18 * sin(_time * 13.0 + ph) + 0.12 * sin(_time * 29.0 + ph * 2.0)
+		m.albedo_color = Color(base.r, base.g, base.b, base.a * f)
+	if _water_mat and not FloorMap.WATER.is_empty():
+		_water_mat.uv1_offset = Vector3(_time * 0.02, _time * 0.013, 0)
+	var reach := FloorMap.reach_mult()
+	_flash.spot_range = 16.0 * reach
+	_beam_length = 7.0 * reach
+
+
+var _beam_length := 7.0
+
+
+## A new stage in another building: swap the floor, walls and furniture.
+func rebuild_floor() -> void:
+	if _floor_root:
+		_floor_root.queue_free()
+		_floor_root = null
+	_build_floor()
 
 
 ## Rooms ahead light up as the stage's kills come in; a new stage is a
@@ -414,7 +632,7 @@ func _build_floor() -> void:
 func _sync_rooms(delta: float) -> void:
 	for i in _rooms.size():
 		var r := _rooms[i]
-		var on: bool = not _dark or battle.room_cleared(i)
+		var on: bool = not _dark or (battle.room_cleared(i) and (FloorMap.HAZARD != "blackout" or i == FloorMap.START))
 		var want: float = r["lit"] if on else 0.0
 		r["level"] = move_toward(r["level"], want, delta * (0.8 if on else 2.0))
 		var flicker := 1.0
@@ -1010,7 +1228,7 @@ func to_floor(v: Vector3) -> Vector2:
 func _update_beam(origin: Vector3, yaw: float) -> void:
 	_beam_im.clear_surfaces()
 	_beam_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	var length := 7.0
+	var length := _beam_length
 	var half := deg_to_rad(21.0)
 	var steps := 18
 	var o2 := to_floor(Vector3(origin.x, 0, origin.z))
@@ -1359,4 +1577,5 @@ func _process(delta: float) -> void:
 	_sync_zombies(delta)
 	_sync_defenses(delta)
 	_sync_rooms(delta)
+	_sync_hazards()
 	_sync_blood(delta)
