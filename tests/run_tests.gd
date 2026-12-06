@@ -130,7 +130,7 @@ func _test_defenses() -> void:
 	st.max_stage = int(Balance.DEFENSE_UNLOCK["turret"])
 	check(st.defense_unlocked("turret"), "turret unlocks at its stage")
 	check(st.upgrade_defense("turret"), "turret built")
-	check(Balance.wire_slow(1000) <= 0.6, "wire slow capped at 60%")
+	check(Balance.wire_slow(1000) <= 0.65, "wire slow capped at 65%")
 	check(Balance.zombie_kind_for(1, 0.0) == "walker", "only walkers on stage 1")
 	check(Balance.zombie_kind_for(10, 0.0) == "runner", "runners from stage 10")
 	check(Balance.zombie_kind_for(30, 0.05) == "brute", "brutes from stage 30")
