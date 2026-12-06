@@ -148,11 +148,16 @@ func _ready() -> void:
 	GameState.weapon_unlocked.connect(func(key: String) -> void:
 		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "새 무기 획득: " + str(Balance.WEAPONS[key]["name"]) + ("" if GameState.weapon == key else " (가방에서 장착)"), Color("ff5a60"), true))
 	_pack_gear()
+	# Debug: "-- stage N" starts on that stage (map size checks).
+	var dargs := OS.get_cmdline_user_args()
+	if "stage" in dargs:
+		GameState.stage = int(dargs[dargs.find("stage") + 1])
+		GameState.max_stage = maxi(GameState.max_stage, GameState.stage)
 	_new_floor()
 	# Debug: "-- tour" walks the survivor through every room (screenshots).
 	if "tour" in OS.get_cmdline_user_args():
 		for i in range(2, FloorMap.ROOMS.size()) + [0]:
-			_tour.append_array(FloorMap.path(_tour.back() if not _tour.is_empty() else FloorMap.START_SPOT, FloorMap.random_spot(i, _rng)))
+			_tour.append(FloorMap.random_spot(i, _rng))
 		manual = true
 		manual_locked = true
 	if use_3d:
@@ -196,19 +201,26 @@ func _new_floor() -> void:
 		z.retreat()
 	for m in _mines():
 		m.queue_free()
-	# Each new stage is searched in a random building (see FloorMap
-	# layouts); searching the same stage again keeps the building.
-	var layout := FloorMap.current
-	if layout < 0 or GameState.stage != _map_stage:
-		layout = FloorMap.random_layout(_rng)
-	_map_stage = GameState.stage
-	if "layout" in OS.get_cmdline_user_args():
-		var args := OS.get_cmdline_user_args()
-		layout = int(args[args.find("layout") + 1])
-	var new_map := layout != FloorMap.current
-	FloorMap.use_layout(layout)
+	# Each new stage is searched in a random building (never the one just
+	# searched); searching the same stage again keeps it. Past stage 50
+	# the run goes down basement floors: one building per chapter, a new
+	# layout on every floor.
+	var theme := FloorMap.current
+	var stage := GameState.stage
+	if theme < 0 or stage != _map_stage:
+		var same_building := FloorMap.basement(stage) > 1 and _map_stage > 0 \
+				and Balance.chapter(stage) == Balance.chapter(_map_stage) and FloorMap.basement(_map_stage) > 0
+		if not same_building:
+			theme = FloorMap.random_layout(_rng)
+	_map_stage = stage
+	var args := OS.get_cmdline_user_args()
+	if "layout" in args:
+		theme = int(args[args.find("layout") + 1])
+	var new_map := FloorMap.use_map(theme, stage)
 	if new_map and view:
 		view.rebuild_floor()
+	if new_map:
+		_tour.clear()  # debug tour spots belong to the old building
 	visited = {FloorMap.START: true}
 	hero.position = FloorMap.START_SPOT
 	if _world2d:
@@ -875,7 +887,13 @@ func _room_has_zombies(room: int) -> bool:
 func _process_manual(delta: float) -> void:
 	_running = false
 	if not _tour.is_empty():
-		var d := _tour[0] - hero.position
+		# Walk to the next room's spot along a fresh path (fights can push
+		# the survivor off a precomputed one).
+		var d := Vector2.ZERO
+		for w in FloorMap.path(hero.position, _tour[0]):
+			d = w - hero.position
+			if d.length() >= 8.0:
+				break
 		if d.length() < 8.0:
 			_tour.remove_at(0)
 		stick = d.normalized() if d.length() >= 8.0 else Vector2.ZERO

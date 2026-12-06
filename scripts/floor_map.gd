@@ -18,7 +18,7 @@ const START := 0
 const HALL := 1
 ## Pathfinding grid cell (px) and how far bodies keep from furniture.
 const CELL := 20.0
-const FURNITURE_PAD := 14.0
+const FURNITURE_PAD := 16.0
 const DOOR_WIDTH := 90.0
 
 # --- Current layout (set by use_layout) --------------------------------------
@@ -256,7 +256,30 @@ static func layout_name(i: int) -> String:
 	return str(_all[i]["name"])
 
 
-## A building picked at random for a new stage, never the one just
+## Stages 1-10 use the hand-made floors; from 11 the building is
+## generated and grows until stage 50; after that the run goes down
+## basement floors of the same building (one per stage, new layout each).
+const HANDMADE_UNTIL := 10
+const GROW_UNTIL := 50
+## Largest floor, in portrait screens (720 x 1280).
+const MAX_SCREENS := 9.0
+
+## Key of the map in use (theme and stage), so a re-search keeps it.
+static var key := ""
+## Room the boss waits in.
+static var BOSS_ROOM := -1
+
+
+static func growth(stage: int) -> float:
+	return clampf(float(stage - HANDMADE_UNTIL - 1) / float(GROW_UNTIL - HANDMADE_UNTIL - 1), 0.0, 1.0)
+
+
+## Basement level for a stage (0 = above ground).
+static func basement(stage: int) -> int:
+	return maxi(stage - GROW_UNTIL, 0)
+
+
+## A building theme picked at random for a new stage, never the one just
 ## searched (so the same map doesn't come twice in a row).
 static func random_layout(rng: RandomNumberGenerator) -> int:
 	var n := layout_count()
@@ -266,14 +289,46 @@ static func random_layout(rng: RandomNumberGenerator) -> int:
 	return pick + 1 if pick >= current else pick
 
 
-## Switch to a layout (no-op if it is already the current one).
-static func use_layout(i: int) -> void:
+## Switch to the building of `theme` for `stage`. Returns true if the map
+## changed.
+static func use_map(theme: int, stage: int) -> bool:
 	layout_count()
-	i = clampi(i, 0, _all.size() - 1)
-	if i == current:
-		return
-	current = i
-	var l: Dictionary = _all[i]
+	theme = clampi(theme, 0, _all.size() - 1)
+	var k := "%d:%d" % [theme, stage if stage > HANDMADE_UNTIL else 0]
+	if k == key:
+		return false
+	if stage <= HANDMADE_UNTIL:
+		_apply(_all[theme], theme)
+	else:
+		# Keep the floor within about nine screens.
+		var g := growth(stage)
+		var seed_value := stage * 7919 + theme * 131
+		var l := MapGen.generate(theme, g, seed_value)
+		for tries in 12:
+			var sz: Vector2 = l["size"]
+			if sz.x * sz.y <= MAX_SCREENS * 720.0 * 1280.0:
+				break
+			if tries % 3 == 2:
+				g *= 0.85
+			seed_value += 1
+			l = MapGen.generate(theme, g, seed_value)
+		_apply(l, theme)
+		_settle_generated(l)
+		var b := basement(stage)
+		if b > 0:
+			NAME = "%s 지하 %d층" % [NAME, b]
+			ROOM_NAMES[START] = "계단"
+	key = k
+	return true
+
+
+## Switch to a hand-made layout.
+static func use_layout(i: int) -> void:
+	use_map(i, 1)
+
+
+static func _apply(l: Dictionary, theme: int) -> void:
+	current = theme
 	NAME = l["name"]
 	SIZE = l["size"]
 	ROOMS.clear()
@@ -292,11 +347,58 @@ static func use_layout(i: int) -> void:
 		ROOM_WEIGHTS.append(int(w))
 	FURNITURE = l["furniture"]
 	BOSS_SPAWN = l["boss"]
+	BOSS_ROOM = int(l.get("boss_room", room_of(BOSS_SPAWN)))
 	var d := DOORS[START]
 	START_SPOT = d + Vector2(0, -75)
 	_wall_cache = _build_walls()
 	_build_grid()
 	_path_cache.clear()
+
+
+## Generated floors: furniture that cuts a room off is taken out, and the
+## boss is put on a reachable spot of its room.
+static func _settle_generated(l: Dictionary) -> void:
+	for pass_i in 4:
+		var cut: Array[int] = []
+		for i in ROOMS.size():
+			if not _room_reachable(i):
+				cut.append(i)
+		if cut.is_empty():
+			break
+		var keep: Array = []
+		for f in FURNITURE:
+			var drop := false
+			for i in cut:
+				# The room and the rooms on the way to it; in the hall only
+				# what stands near the doors on the way.
+				var k := i
+				while k > HALL:
+					if int(f[0]) == k:
+						drop = true
+					if int(f[0]) == HALL and PARENTS[k] == HALL and (f[1] as Rect2).grow(200.0).has_point(DOORS[k]):
+						drop = true
+					k = PARENTS[k]
+			if not drop:
+				keep.append(f)
+		if pass_i == 3:
+			keep = []
+		FURNITURE = keep
+		l["furniture"] = keep
+		_build_grid()
+	if not is_free(BOSS_SPAWN) or room_of(BOSS_SPAWN) != BOSS_ROOM:
+		var r := ROOMS[BOSS_ROOM]
+		BOSS_SPAWN = _nearest_free(r.get_center())
+
+
+static func _room_reachable(i: int) -> bool:
+	var r := ROOMS[i].grow(-20.0)
+	var c0 := _cell(r.position)
+	var c1 := _cell(r.end)
+	for y in range(c0.y, c1.y + 1):
+		for x in range(c0.x, c1.x + 1):
+			if _cell_free(Vector2i(x, y)) and room_of((Vector2(x, y) + Vector2(0.5, 0.5)) * CELL) == i:
+				return true
+	return false
 
 
 static func _ensure() -> void:
@@ -498,6 +600,13 @@ static func walkable(p: Vector2) -> bool:
 	return _open(p) and not _in_furniture(p, 10.0)
 
 
+## Not inside a wall or a piece of furniture (looser than walkable: what
+## the tests hold paths to).
+static func passable(p: Vector2) -> bool:
+	_ensure()
+	return _open(p) and not _in_furniture(p, 4.0)
+
+
 ## Walkable with room to spare around furniture, and reachable from the
 ## start (pockets boxed in by furniture don't count).
 static func is_free(p: Vector2) -> bool:
@@ -525,16 +634,47 @@ static func _build_grid() -> void:
 	_grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_grid.update()
+	# Rasterize instead of testing every point: a lattice of cell corners
+	# (step CELL) and of cell centres. A cell is free when it lies inside
+	# rooms/doorways (centre and four corners) and doesn't touch any
+	# furniture's margin.
+	var cw := _cols + 1
+	var corners := PackedByteArray()
+	corners.resize(cw * (_rows + 1))
+	var centres := PackedByteArray()
+	centres.resize(_cols * _rows)
+	var open_rects: Array[Rect2] = []
+	for r in ROOMS:
+		open_rects.append(r.grow(-16.0))
+	for i in DOORS.size():
+		if i == HALL:
+			continue
+		var d := DOORS[i]
+		var half := Vector2(24, DOOR_WIDTH / 2.0 - 12.0) if door_vertical(i) else Vector2(DOOR_WIDTH / 2.0 - 12.0, 24)
+		open_rects.append(Rect2(d - half, half * 2.0))
+	for r in open_rects:
+		_raster(corners, cw, _rows + 1, r, 0.0, 1)
+		_raster(centres, _cols, _rows, r, 0.5, 1)
+	for f in FURNITURE:
+		if float(f[2]) < 0.05:
+			continue
+		# Any cell touching the furniture's 10 px margin is blocked, so a
+		# walk through free cells never brushes against it.
+		var fr := (f[1] as Rect2).grow(10.0)
+		var x0 := maxi(floori(fr.position.x / CELL), 0)
+		var x1 := mini(ceili(fr.end.x / CELL) - 1, _cols - 1)
+		var y0 := maxi(floori(fr.position.y / CELL), 0)
+		var y1 := mini(ceili(fr.end.y / CELL) - 1, _rows - 1)
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				centres[y * _cols + x] = 0
 	_free = PackedByteArray()
 	_free.resize(_cols * _rows)
 	for y in _rows:
 		for x in _cols:
-			# A cell is free only if all of it can be stood on.
-			var c := Vector2((x + 0.5) * CELL, (y + 0.5) * CELL)
-			var h := CELL / 2.0
-			var ok := _roomy(c) and walkable(c + Vector2(-h, -h)) and walkable(c + Vector2(h, -h)) \
-					and walkable(c + Vector2(-h, h)) and walkable(c + Vector2(h, h))
-			_free[y * _cols + x] = 1 if ok else 0
+			if centres[y * _cols + x] == 1 and corners[y * cw + x] == 1 and corners[y * cw + x + 1] == 1 \
+					and corners[(y + 1) * cw + x] == 1 and corners[(y + 1) * cw + x + 1] == 1:
+				_free[y * _cols + x] = 1
 	# Keep only what can be reached from the start.
 	var seen := PackedByteArray()
 	seen.resize(_cols * _rows)
@@ -557,6 +697,19 @@ static func _build_grid() -> void:
 			_grid.set_point_solid(Vector2i(i % _cols, i / _cols), true)
 
 
+## Set every lattice point (i + off) * CELL inside r (Rect2.has_point
+## rules) to v.
+static func _raster(buf: PackedByteArray, w: int, h: int, r: Rect2, off: float, v: int) -> void:
+	var x0 := maxi(ceili(r.position.x / CELL - off), 0)
+	var x1 := mini(ceili(r.end.x / CELL - off) - 1, w - 1)
+	var y0 := maxi(ceili(r.position.y / CELL - off), 0)
+	var y1 := mini(ceili(r.end.y / CELL - off) - 1, h - 1)
+	for y in range(y0, y1 + 1):
+		var row := y * w
+		for x in range(x0, x1 + 1):
+			buf[row + x] = v
+
+
 static func _cell(p: Vector2) -> Vector2i:
 	return Vector2i(clampi(int(p.x / CELL), 0, _cols - 1), clampi(int(p.y / CELL), 0, _rows - 1))
 
@@ -565,11 +718,41 @@ static func _cell_free(c: Vector2i) -> bool:
 	return c.x >= 0 and c.y >= 0 and c.x < _cols and c.y < _rows and _free[c.y * _cols + c.x] == 1
 
 
-## Straight walk from a to b stays on free cells.
+## Straight walk from a to b stays on free cells: every cell the line
+## passes through (grid traversal, both neighbours at exact corners).
 static func _grid_clear(a: Vector2, b: Vector2) -> bool:
-	var n := int(a.distance_to(b) / (CELL * 0.4)) + 1
-	for i in n + 1:
-		if not _cell_free(_cell(a.lerp(b, float(i) / n))):
+	var p := a / CELL
+	var q := b / CELL
+	var c := Vector2i(floori(p.x), floori(p.y))
+	var end := Vector2i(floori(q.x), floori(q.y))
+	if not _cell_free(c):
+		return false
+	var d := q - p
+	var sx := 1 if d.x > 0 else -1
+	var sy := 1 if d.y > 0 else -1
+	var tdx := absf(1.0 / d.x) if d.x != 0.0 else INF
+	var tdy := absf(1.0 / d.y) if d.y != 0.0 else INF
+	var tx := ((floorf(p.x) + 1.0 - p.x) if d.x > 0 else (p.x - floorf(p.x))) * tdx if d.x != 0.0 else INF
+	var ty := ((floorf(p.y) + 1.0 - p.y) if d.y > 0 else (p.y - floorf(p.y))) * tdy if d.y != 0.0 else INF
+	var guard := 0
+	while c != end and guard < 4000:
+		guard += 1
+		if absf(tx - ty) < 1e-9:
+			if not _cell_free(c + Vector2i(sx, 0)) or not _cell_free(c + Vector2i(0, sy)):
+				return false
+			c += Vector2i(sx, sy)
+			tx += tdx
+			ty += tdy
+		elif tx < ty:
+			c.x += sx
+			tx += tdx
+		else:
+			c.y += sy
+			ty += tdy
+		if tx > 1.0 + 1e-9 and ty > 1.0 + 1e-9 and c != end:
+			# Floating error: finish on the end cell.
+			return _cell_free(end)
+		if not _cell_free(c):
 			return false
 	return true
 
@@ -605,7 +788,11 @@ static func path(from: Vector2, to: Vector2) -> Array[Vector2]:
 	if _path_cache.has(key):
 		pts = _path_cache[key]
 	else:
-		pts = _smooth(_grid.get_point_path(a, b, true))
+		# Cell centres (get_point_path's offset handling varies by version).
+		var raw := PackedVector2Array()
+		for id in _grid.get_id_path(a, b, true):
+			raw.append((Vector2(id) + Vector2(0.5, 0.5)) * CELL)
+		pts = _smooth(raw)
 		if _path_cache.size() > 3000:
 			_path_cache.clear()
 		_path_cache[key] = pts

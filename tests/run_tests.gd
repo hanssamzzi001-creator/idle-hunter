@@ -194,10 +194,21 @@ func _test_layouts() -> void:
 	check(not repeat and seen.size() == FloorMap.layout_count(), "random next map, never the same twice in a row")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
+	var maps: Array[Vector2i] = []
 	for li in FloorMap.layout_count():
-		FloorMap.use_layout(li)
-		var n := FloorMap.NAME
+		maps.append(Vector2i(li, 1))
+	for st in [11, 23, 37, 50, 61, 90]:
+		for li in FloorMap.layout_count():
+			maps.append(Vector2i(li, st))
+	var biggest := 0.0
+	for m in maps:
+		var t0 := Time.get_ticks_msec()
+		FloorMap.use_map(m.x, m.y)
+		var ms := Time.get_ticks_msec() - t0
+		var n := "%s(st %d)" % [FloorMap.NAME, m.y]
 		var rooms := FloorMap.ROOMS
+		var screens := FloorMap.SIZE.x * FloorMap.SIZE.y / (720.0 * 1280.0)
+		biggest = maxf(biggest, screens)
 		var ok := true
 		for i in rooms.size():
 			for j in range(i + 1, rooms.size()):
@@ -224,7 +235,7 @@ func _test_layouts() -> void:
 				ok = false
 		check(FloorMap.room_of(FloorMap.START_SPOT) == FloorMap.HALL and FloorMap.walkable(FloorMap.START_SPOT), "%s: start spot in the hall" % n)
 		check(FloorMap.is_free(FloorMap.BOSS_SPAWN), "%s: boss spawn is free" % n)
-		print("  %s: %d rooms, %d cells boxed in by furniture" % [n, rooms.size(), FloorMap.pocket_cells])
+		print("  %s: %d rooms, %.1f screens, %d furniture, %d walls, %d ms, %d boxed-in cells" % [n, rooms.size(), screens, FloorMap.FURNITURE.size(), FloorMap.walls().size(), ms, FloorMap.pocket_cells])
 		check(FloorMap.START_SPOT.y > FloorMap.SIZE.y * 0.5 or FloorMap.SIZE.y < 1300.0, "%s: start near the bottom" % n)
 		var targets: Array[Vector2] = [FloorMap.BOSS_SPAWN]
 		for i in rooms.size():
@@ -236,7 +247,7 @@ func _test_layouts() -> void:
 			for w in way:
 				var steps := int(at.distance_to(w) / 6.0) + 1
 				for k in steps + 1:
-					if not FloorMap.walkable(at.lerp(w, float(k) / steps)):
+					if not FloorMap.passable(at.lerp(w, float(k) / steps)):
 						walked = false
 				at = w
 			if not walked or at.distance_to(t) > 1.0:
@@ -244,6 +255,7 @@ func _test_layouts() -> void:
 				ok = false
 				break
 		check(ok, "%s layout is consistent" % n)
+	check(biggest <= 10.0, "largest map stays within ~9 screens (%.1f)" % biggest)
 	FloorMap.use_layout(0)
 
 

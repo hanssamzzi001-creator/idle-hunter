@@ -353,21 +353,34 @@ func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) ->
 
 
 ## A wall along the floor between two field points: black block with a
-## grey rim, like a floor plan.
-func _wall(a: Vector2, b: Vector2, parent: Node3D = null) -> void:
+## grey rim, like a floor plan. Boxes are collected and merged into a few
+## meshes (big generated floors have well over a hundred walls).
+func _wall(a: Vector2, b: Vector2, boxes: Dictionary) -> void:
 	var p := ground(a)
 	var q := ground(b)
 	var len := p.distance_to(q)
-	var node := Node3D.new()
-	(parent if parent else world).add_child(node)
-	node.position = (p + q) / 2.0
-	node.rotation.y = _heading(p, q)
-	_box(Vector3(0.2, 0.5, len + 0.2), Vector3(0, 0.25, 0), _wall_rim, node)
-	_box(Vector3(0.12, 0.5, len + 0.12), Vector3(0, 0.255, 0), _wall_top, node)
+	var t := Transform3D(Basis(Vector3.UP, _heading(p, q)), (p + q) / 2.0)
+	boxes["rim"].append([Vector3(0.2, 0.5, len + 0.2), t * Transform3D(Basis(), Vector3(0, 0.25, 0))])
+	boxes["top"].append([Vector3(0.12, 0.5, len + 0.12), t * Transform3D(Basis(), Vector3(0, 0.255, 0))])
 	# Unseen, tall shadow caster so the flashlight stops at walls.
-	var sc := _box(Vector3(0.14, 3.0, len), Vector3(0, 1.5, 0), _wall_top, node)
-	if sc:
-		sc.set_meta("shadow_only", true)
+	boxes["shadow"].append([Vector3(0.14, 3.0, len), t * Transform3D(Basis(), Vector3(0, 1.5, 0))])
+
+
+## One mesh from many boxes ([size, transform]).
+func _merged(boxes: Array, mat: Material, parent: Node3D) -> MeshInstance3D:
+	if boxes.is_empty():
+		return null
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for bx in boxes:
+		var bm := BoxMesh.new()
+		bm.size = bx[0]
+		st.append_from(bm, 0, bx[1])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
 
 
 var _wall_rim: StandardMaterial3D
@@ -394,20 +407,32 @@ func _build_floor() -> void:
 		var m := _room_mat(textures[kind])
 		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
+	var wall_boxes := {"rim": [], "top": [], "shadow": []}
 	for seg in FloorMap.walls():
-		_wall(seg[0], seg[1], _floor_root)
-	# Furniture, grey, part of its room's light.
+		_wall(seg[0], seg[1], wall_boxes)
+	_merged(wall_boxes["rim"], _wall_rim, _floor_root)
+	_merged(wall_boxes["top"], _wall_top, _floor_root)
+	var sc := _merged(wall_boxes["shadow"], _wall_top, _floor_root)
+	if sc:
+		sc.set_meta("shadow_only", true)
+	# Furniture, grey, part of its room's light: one mesh per room and look.
 	var grey := _floor_texture("concrete")
 	var rug := _floor_texture("check")
+	var per_room := {}
 	for f in FloorMap.FURNITURE:
-		var room: Dictionary = _rooms[f[0]]
 		var rr: Rect2 = f[1]
 		var h: float = f[2]
 		var p := ground(rr.position)
 		var q := ground(rr.end)
-		var m := _room_mat(rug if h < 0.05 else grey, Color(0.5, 0.5, 0.54) if h < 0.05 else Color(0.8, 0.8, 0.82))
-		room["mats"].append(m)
-		_box(Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0), m, _floor_root)
+		var k := Vector2i(int(f[0]), 1 if h < 0.05 else 0)
+		if not per_room.has(k):
+			per_room[k] = []
+		per_room[k].append([Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Transform3D(Basis(), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0))])
+	for k in per_room:
+		var is_rug: bool = k.y == 1
+		var m := _room_mat(rug if is_rug else grey, Color(0.5, 0.5, 0.54) if is_rug else Color(0.8, 0.8, 0.82))
+		_rooms[k.x]["mats"].append(m)
+		_merged(per_room[k], m, _floor_root)
 	for n in _floor_root.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 				if n.has_meta("shadow_only") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
