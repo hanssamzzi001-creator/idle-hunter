@@ -1,8 +1,8 @@
 class_name SkillButton
 extends Button
-## A defense as a round skill button (bottom left): icon + level, a dark
-## pie while it cools down, a red ring while it is out, a lock (with the
-## stage it opens at) before it is built.
+## An agent skill as a round button (bottom left): icon + name, a dark
+## pie while it cools down, a red ring while it is active, a lock (with
+## the stage it opens at) before it is unlocked.
 
 var key := ""
 var battle: Battle
@@ -33,10 +33,7 @@ func _on_pressed() -> void:
 
 
 func _process(_delta: float) -> void:
-	var lv := battle.skill_level(key)
-	var st := "%d/%.2f/%s" % [lv, battle.skill_cooldown_ratio(key), battle.skill_active(key)]
-	if key == "wall":
-		st += "/%s" % battle.wall.broken
+	var st := "%s/%.2f/%s" % [battle.skill_unlocked(key), battle.skill_cooldown_ratio(key), battle.skill_active(key)]
 	if st != _state:
 		_state = st
 		queue_redraw()
@@ -45,12 +42,12 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	var c := size / 2.0
 	var r := diameter / 2.0
-	var lv := battle.skill_level(key)
-	var built := lv > 0
+	var built := battle.skill_unlocked(key)
+	var info: Dictionary = Balance.AGENT_SKILLS[key]
 	var cd := battle.skill_cooldown_ratio(key)
 	var active := battle.skill_active(key)
 	draw_circle(c, r, Color(0.04, 0.04, 0.05, 0.72))
-	var ring := UiKit.ACCENT if active or (key == "wall" and built and battle.wall.broken and cd <= 0.0) else UiKit.WHITE
+	var ring := UiKit.ACCENT if active else UiKit.WHITE
 	if not built:
 		ring = Color(1, 1, 1, 0.3)
 	draw_arc(c, r - 2.0, 0.0, TAU, 56, ring, 4.0 if active else 3.0, true)
@@ -66,10 +63,10 @@ func _draw() -> void:
 			pts.append(c + Vector2(cos(a), sin(a)) * (r - 4.0))
 		if pts.size() >= 3:
 			draw_colored_polygon(pts, Color(0, 0, 0, 0.72))
-		var secs := ceili(cd * Balance.SKILL_COOLDOWN[key])
+		var secs := ceili(cd * float(info["cd"]))
 		_text(str(secs), c + Vector2(0, -6), 32, UiKit.WHITE)
-	var caption := "Lv.%d" % lv if built else Balance.stage_label(Balance.DEFENSE_UNLOCK[key])
-	_text(caption, c + Vector2(0, r * 0.62), 17, UiKit.WHITE if built else Color(1, 1, 1, 0.5))
+	var caption := str(info["name"]) if built else Balance.stage_label(int(info["unlock"]))
+	_text(caption, c + Vector2(0, r * 0.62), 15, UiKit.WHITE if built else Color(1, 1, 1, 0.5))
 
 
 func _text(s: String, center: Vector2, px: int, col: Color) -> void:
