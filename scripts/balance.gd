@@ -6,7 +6,7 @@ extends RefCounted
 const KILLS_PER_STAGE := 10
 ## Floor zombies hit harder and take more to bring down than the base
 ## curve (bosses keep their own numbers).
-const ZOMBIE_HP_MULT := 1.6
+const ZOMBIE_HP_MULT := 2.6
 const ZOMBIE_DMG_MULT := 2.2
 ## Share of a floor's zombies that hide in corners and ambush.
 const LURK_SHARE := 0.7
@@ -94,10 +94,10 @@ const TRAIT_PER_GRADE := 0.25
 ## Gun parts and armor: every 10 levels the next step also needs cores.
 const PART_CORES_PER_TIER := 3
 ## Body armor: the vest cuts damage taken, the helmet cuts ambush hits.
-const VEST_REDUCTION_PER_LEVEL := 0.003
-const VEST_REDUCTION_CAP := 0.3
-const HELMET_AMBUSH_PER_LEVEL := 0.01
-const HELMET_AMBUSH_CAP := 0.5
+const VEST_REDUCTION_PER_LEVEL := 0.01
+const VEST_REDUCTION_CAP := 0.35
+const HELMET_AMBUSH_PER_LEVEL := 0.02
+const HELMET_AMBUSH_CAP := 0.6
 ## Armor set: all three pieces past the same 10-level step add health.
 const ARMOR_SET_HP_PER_TIER := 0.05
 
@@ -119,9 +119,12 @@ static func boss_cores(stage: int) -> int:
 ## is quiet, heavy armor is tough but loud and slow.
 const SUIT_ORDER: Array[String] = ["assault", "scout", "heavy"]
 const SUITS := {
-	"assault": {"name": "전투복", "hp": 1.0, "noise": 1.0, "speed": 1.0, "unlock": 1, "desc": "균형형"},
-	"scout": {"name": "정찰복", "hp": 0.9, "noise": 0.65, "speed": 1.12, "unlock": 4, "desc": "발소리 35%↓ 이동 12%↑ 체력 10%↓"},
-	"heavy": {"name": "중장갑복", "hp": 1.3, "noise": 1.35, "speed": 0.85, "unlock": 11, "desc": "체력 30%↑ 발소리 35%↑ 이동 15%↓"},
+	"assault": {"name": "전투복", "hp": 1.0, "noise": 1.0, "speed": 1.0, "unlock": 1, "guard": 0.0, "aim": 1.0, "rate": 1.1, "crit": 0.0,
+		"desc": "균형형 · 연사 10%↑"},
+	"scout": {"name": "정찰복", "hp": 0.85, "noise": 0.65, "speed": 1.12, "unlock": 4, "guard": 0.0, "aim": 1.35, "rate": 1.0, "crit": 0.05,
+		"desc": "조준 35%↑ 헤드샷 +5% 발소리 35%↓ · 체력 15%↓"},
+	"heavy": {"name": "중장갑복", "hp": 1.35, "noise": 1.35, "speed": 0.85, "unlock": 11, "guard": 0.15, "aim": 0.8, "rate": 0.9, "crit": 0.0,
+		"desc": "체력 35%↑ 받는 피해 15%↓ · 조준 20%↓ 연사 10%↓"},
 }
 ## Part side effects per level, on top of the +15% stat each level gives.
 const MAG_RATE_PER_LEVEL := 0.01
@@ -168,7 +171,12 @@ static func kill_gold(stage: int) -> float:
 
 
 static func monster_hp(stage: int) -> float:
-	return 25.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0)
+	return 25.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage)
+
+
+## The first three floors are softer (hp and bite) while the player learns.
+static func early_ramp(stage: int) -> float:
+	return minf(0.55 + 0.15 * (stage - 1), 1.0)
 
 
 static func boss_hp(stage: int) -> float:
@@ -316,7 +324,7 @@ static func boss_type(stage: int) -> Dictionary:
 
 
 static func zombie_damage(stage: int) -> float:
-	return 4.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0)
+	return 4.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage)
 
 
 ## Wall durability as a share of the survivor's max health.

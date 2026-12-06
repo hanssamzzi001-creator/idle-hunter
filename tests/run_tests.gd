@@ -49,8 +49,9 @@ func _test_format() -> void:
 func _test_curves() -> void:
 	check(is_equal_approx(Balance.exp_to_next(1), 100.0), "exp L1")
 	check(Balance.exp_to_next(50) > Balance.exp_to_next(49), "exp grows")
-	check(is_equal_approx(Balance.monster_hp(1), 25.0), "monster hp s1")
-	check(is_equal_approx(Balance.boss_hp(1), 250.0), "boss hp s1")
+	check(is_equal_approx(Balance.monster_hp(1), 25.0 * 0.55), "monster hp s1 (early ramp)")
+	check(is_equal_approx(Balance.early_ramp(4), 1.0), "early ramp ends at stage 4")
+	check(is_equal_approx(Balance.boss_hp(1), 250.0 * 0.55), "boss hp s1")
 	# A hero who has spent their points and gold (as the auto-play
 	# simulation does) should beat the early stage bosses in time.
 	for s in [1, 5, 10]:

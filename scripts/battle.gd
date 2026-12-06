@@ -1028,7 +1028,7 @@ func _swing_aim(z: Zombie, delta: float) -> bool:
 		aim_subject = z
 	var v := z.position - hero.position
 	var want := v.angle()
-	hero.aim_angle = rotate_toward(hero.aim_angle, want, float(Balance.AIM_TURN[GameState.weapon]) * delta)
+	hero.aim_angle = rotate_toward(hero.aim_angle, want, float(Balance.AIM_TURN[GameState.weapon]) * float(GameState.suit_info()["aim"]) * delta)
 	hero.face_towards(Vector2.from_angle(hero.aim_angle))
 	var half := Balance.AIM_LOCK_PX * z.scale.x * (1.6 if z.is_boss else 1.0)
 	var tol := maxf(atan2(half, maxf(v.length(), 1.0)), 0.03)
