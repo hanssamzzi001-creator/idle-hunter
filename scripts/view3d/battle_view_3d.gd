@@ -114,7 +114,9 @@ func _ready() -> void:
 			hp = ground(battle.turret.position)
 		if "zombies" in OS.get_cmdline_user_args():
 			hp = ground(Vector2(360, 330))
-		if "front" in OS.get_cmdline_user_args():
+		if "mid" in OS.get_cmdline_user_args():
+			close.look_at_from_position(hp + Vector3(1.2, 2.6, 2.8), hp + Vector3(0, 0.45, 0))
+		elif "front" in OS.get_cmdline_user_args():
 			close.look_at_from_position(hp + Vector3(0.8, 2.0, -1.6), hp + Vector3(0, 0.35, -0.3))
 		else:
 			close.look_at_from_position(hp + Vector3(1.6, 2.4, 2.2), hp + Vector3(0, 0.4, -0.8))
@@ -606,16 +608,26 @@ func _attach_gun() -> void:
 	_gun_home = gun.position
 	_gun_k = k
 	_build_gun_mesh()
-	# Both arms reach forward to hold it.
+	# Both hands hold it at all times (grip points set per gun).
 	_arm_aim = ArmAim.new()
-	_arm_aim.grip_offset = Vector3(0, -0.1, 0.42) * k
-	_arm_aim.influence = 0.0
+	_arm_aim.influence = 1.0
+	_arm_aim.right_grip = _right_grip
+	_arm_aim.left_grip = _left_grip
 	skel.add_child(_arm_aim)
 	_build_armor()
 	GameState.changed.connect(_on_gear_changed)
 
 
 var _gun_kind := ""
+## Where the hands hold the current gun (children of _gun).
+var _right_grip: Node3D
+var _left_grip: Node3D
+const GRIPS := {
+	"pistol": [Vector3(0.0, -0.08, -0.29), Vector3(0.0, -0.09, -0.31)],
+	"smg": [Vector3(0.0, -0.06, -0.1), Vector3(0.0, -0.02, -0.36)],
+	"shotgun": [Vector3(0.0, -0.04, 0.06), Vector3(0.0, -0.06, -0.46)],
+	"rifle": [Vector3(0.0, -0.07, -0.04), Vector3(0.0, -0.03, -0.4)],
+}
 var _helmet_tier := -1
 var _vest_tier := -1
 var _armor_nodes: Array[Node3D] = []
@@ -695,6 +707,16 @@ func _build_gun_mesh() -> void:
 	_gun_tip = Node3D.new()
 	_gun_tip.position = Vector3(0, 0.03, tip)
 	_gun.add_child(_gun_tip)
+	var grips: Array = GRIPS.get(GameState.weapon, GRIPS["rifle"])
+	_right_grip = Node3D.new()
+	_right_grip.position = grips[0]
+	_gun.add_child(_right_grip)
+	_left_grip = Node3D.new()
+	_left_grip.position = grips[1]
+	_gun.add_child(_left_grip)
+	if _arm_aim:
+		_arm_aim.right_grip = _right_grip
+		_arm_aim.left_grip = _left_grip
 	_muzzle_fx = _make_muzzle_flash()
 	_gun_tip.add_child(_muzzle_fx)
 
@@ -999,8 +1021,6 @@ func _sync_hero(delta: float) -> void:
 		hero3d.play("cwalk", 0.25, clampf(walk_speed / 0.32, 0.5, 2.5))
 	else:
 		hero3d.play("crouch" if any_target else "idle", 0.3)
-	if _arm_aim:
-		_arm_aim.influence = move_toward(_arm_aim.influence, 1.0 if any_target or battle.hero_moving() else 0.0, delta * 4.0)
 	# Recoil: the rifle kicks back along its own axis on each shot.
 	if _gun:
 		if _gun_rest == Vector3.ZERO:

@@ -107,6 +107,8 @@ func _ready() -> void:
 	_world2d.add_child(wire)
 	_range_ring = Node2D.new()
 	_range_ring.draw.connect(_draw_range)
+	# The range circle is no longer shown (이드: keep the field clean).
+	_range_ring.visible = false
 	_world2d.add_child(_range_ring)
 	_entities = Node2D.new()
 	_entities.y_sort_enabled = true
