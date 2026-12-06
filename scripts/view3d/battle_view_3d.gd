@@ -147,6 +147,25 @@ func _ground_ray(cam: Camera3D, p: Vector2) -> Vector3:
 	return origin + dir * (-origin.y / dir.y)
 
 
+## The crouch and walk clips twist the chest, so the gun (carried on the
+## chest) is turned every frame in world space to point at the target's
+## body, or straight ahead (slightly down) when there is none.
+func _point_gun(yaw: float) -> void:
+	if _gun == null or not _gun.is_inside_tree():
+		return
+	var dir := Vector3(sin(yaw), -0.12, cos(yaw))
+	var tg: Zombie = battle._target
+	if tg != null and is_instance_valid(tg) and tg.alive:
+		var c: Character3D = _zombies.get(tg.get_instance_id())
+		if c:
+			var want := c.global_position + Vector3(0, c.height * 0.6, 0) - _gun.global_position
+			if want.length() > 0.3:
+				dir = want
+	var sc := _gun.global_basis.get_scale()
+	# The gun's barrel runs along its -Z.
+	_gun.global_basis = Basis.looking_at(dir.normalized(), Vector3.UP).scaled(sc)
+
+
 ## World pixel -> screen pixel, for 2D things drawn over the view.
 func to_screen(p: Vector2) -> Vector2:
 	return p - battle.scroll
@@ -1007,6 +1026,7 @@ func _sync_hero(delta: float) -> void:
 	_flash.look_at(hero3d.position + fwd * 6.0, Vector3.UP)
 	_update_beam(hero3d.position + fwd * 0.1, yaw)
 	_sync_shot_fx(delta)
+	_point_gun(yaw)
 	if h.hp_ratio < _last_hp - 0.001:
 		_hurt_flash = 1.0
 	_last_hp = h.hp_ratio
