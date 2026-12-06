@@ -20,6 +20,7 @@ func _initialize() -> void:
 	_test_gun_grades()
 	_test_zone_specials()
 	_test_agent_skills()
+	_test_one_hand_layout()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -358,3 +359,29 @@ func _test_gun_grades() -> void:
 	cap.equip["armor"] = Balance.EQUIP_MAX_LEVEL
 	check(not cap.upgrade_equip("armor"), "SSS 10 is the top")
 	cap.free()
+
+
+## One-hand HUD: the fixed stick sits bottom right, and the skill fan
+## around it stays on screen, clear of the stick's grab circle and of
+## each other.
+func _test_one_hand_layout() -> void:
+	var c := UiKit.STICK_CENTER
+	var r := UiKit.SKILL_D / 2.0
+	check(c.x > 360.0 and c.y > 1000.0, "stick is in the bottom right")
+	check(c.x + UiKit.STICK_BASE <= 720.0 and c.y + UiKit.STICK_BASE <= 1280.0, "stick fits on screen")
+	var ok := true
+	for n in [4, 5]:
+		ok = ok and _fan_ok(UiKit.skill_fan(n), c, r)
+	check(ok, "skill fan (4 or 5) clears the stick and stays on screen")
+
+
+func _fan_ok(spots: Array, c: Vector2, r: float) -> bool:
+	var ok := true
+	for i in spots.size():
+		var p: Vector2 = spots[i]
+		if p.distance_to(c) - r < UiKit.STICK_GRAB or p.x < r or p.y + r > 1280.0:
+			ok = false
+		for j in i:
+			if p.distance_to(spots[j]) < UiKit.SKILL_D:
+				ok = false
+	return ok

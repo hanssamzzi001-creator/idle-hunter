@@ -1,7 +1,8 @@
 extends Control
 ## Main screen, portrait and built for one thumb:
 ## status bar on top, the battle filling the rest of the screen, and a
-## light HUD over it (stick bottom right, round menu buttons bottom left).
+## light HUD over it (fixed stick bottom right, skills fanned above it,
+## small round menu buttons bottom left).
 
 const BG := Color("0b0b0d")
 const PANEL_BG := Color("141417")
@@ -248,26 +249,28 @@ func _build_hud() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 
-	# One row of menu buttons along the bottom edge.
+	# One-hand layout (option G): the stick is fixed at the bottom right
+	# (drawn by the battle); the four skills fan out above-left of it,
+	# inside the right thumb's reach; the menus, used between fights, sit
+	# small at the bottom left; the mode switch tops the fan.
 	var y := 1222.0
-	_char_button = _hud_button("person", "캐릭터", Vector2(90, y), 92)
-	_bag_button = _hud_button("bag", "가방", Vector2(270, y), 92)
-	_defense_button = _hud_button("shield", "방어", Vector2(450, y), 92)
+	_char_button = _hud_button("person", "캐릭터", Vector2(56, y), 78)
+	_bag_button = _hud_button("bag", "가방", Vector2(148, y), 78)
+	_defense_button = _hud_button("shield", "방어", Vector2(240, y), 78)
 	_points_badge = UiKit.badge(_char_button)
 	_mode_button = Button.new()
-	UiKit.place(_mode_button, Vector2(630 - 46, y - 46), Vector2(92, 92))
+	UiKit.place(_mode_button, Vector2(648 - 40, 938 - 40), Vector2(80, 80))
 	_mode_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mode_button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-	_mode_button.add_theme_font_size_override("font_size", 18)
+	_mode_button.add_theme_font_size_override("font_size", 15)
 	_mode_button.pressed.connect(battle.toggle_manual_lock)
 	add_child(_mode_button)
 
-	# The agent's four skills, bottom left above the row (defenses are
-	# set up by themselves and upgraded in the 방어 menu).
-	var spots := {"grenade": Vector2(70, 1098), "aid": Vector2(172, 1098), "decoy": Vector2(70, 996), "focus": Vector2(172, 996)}
-	for k in spots:
-		var sb := SkillButton.new(k, battle, 92)
-		sb.position = spots[k] - Vector2(46, 46)
+	var order := ["focus", "grenade", "aid", "decoy"]
+	var fan := UiKit.skill_fan(order.size())
+	for i in order.size():
+		var sb := SkillButton.new(order[i], battle, UiKit.SKILL_D)
+		sb.position = fan[i] - Vector2(UiKit.SKILL_D, UiKit.SKILL_D) / 2.0
 		add_child(sb)
 		_skill_buttons.append(sb)
 
@@ -346,9 +349,17 @@ func _process(_delta: float) -> void:
 	if t != _mode_text:
 		_mode_text = t
 		_mode_button.text = t
-		_mode_button.icon = UiKit.icon("hand" if battle.manual else "auto", 32, Color.WHITE, 2.4)
+		_mode_button.icon = UiKit.icon("hand" if battle.manual else "auto", 24, Color.WHITE, 2.4)
 		var col := UiKit.ACCENT if not battle.manual else Color(0.04, 0.04, 0.05, 0.6)
-		UiKit.style_button(_mode_button, col, 44, 3, UiKit.WHITE if battle.manual else UiKit.ACCENT)
+		UiKit.style_button(_mode_button, col, 40, 3, UiKit.WHITE if battle.manual else UiKit.ACCENT)
+		for st in ["normal", "hover", "pressed", "focus"]:
+			var sb := _mode_button.get_theme_stylebox(st) as StyleBoxFlat
+			if sb:
+				sb.content_margin_top = 10
+				sb.content_margin_bottom = 2
+				sb.content_margin_left = 2
+				sb.content_margin_right = 2
+		_mode_button.size = Vector2(80, 80)
 
 
 func _refresh() -> void:

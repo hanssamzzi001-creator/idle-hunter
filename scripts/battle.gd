@@ -22,10 +22,11 @@ static var use_3d := false
 
 const AREA_TOP := 110.0
 const AREA_BOTTOM := 1280.0  # the battle runs to the bottom edge; the HUD floats over it
-## The movement stick appears wherever the thumb lands in this band
-## (below the top bars, above the bottom button row).
-const STICK_TOP := AREA_TOP + 40.0
-const STICK_BOTTOM := 1160.0
+## One-hand play: the movement stick is fixed at the bottom right, under
+## the right thumb. A touch within STICK_GRAB of its centre takes it.
+const STICK_CENTER := UiKit.STICK_CENTER
+const STICK_GRAB := UiKit.STICK_GRAB
+const STICK_BASE := UiKit.STICK_BASE
 ## A lurking zombie springs when the survivor comes this close.
 const AMBUSH_RANGE := 150.0
 ## Sneaking speed (px/s) and how far that is heard; gunshots carry further.
@@ -1081,11 +1082,13 @@ func _explode(m: Mine, dmg: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
-		if mb.pressed and _stick_draw.visible and mb.position.y > STICK_TOP and mb.position.y < STICK_BOTTOM:
-			# The stick is born under the thumb, wherever it lands.
+		if mb.pressed and _stick_draw.visible and mb.position.distance_to(STICK_CENTER) < STICK_GRAB:
+			# The fixed stick: a press off-centre already steers that way.
 			_touching = true
-			_stick_origin = mb.position
-			stick = Vector2.ZERO
+			_stick_origin = STICK_CENTER
+			stick = ((mb.position - STICK_CENTER) / STICK_RADIUS).limit_length(1.0)
+			if stick.length() < 0.15:
+				stick = Vector2.ZERO
 			set_manual(true)
 			get_viewport().set_input_as_handled()
 		elif not mb.pressed and _touching:
@@ -1136,14 +1139,20 @@ func _draw_range() -> void:
 
 
 func _draw_stick() -> void:
-	if not _touching:
-		return
-	var o := _stick_origin
-	_stick_draw.draw_circle(o, STICK_RADIUS + 18.0, Color(1, 1, 1, 0.05))
-	_stick_draw.draw_arc(o, STICK_RADIUS, 0.0, TAU, 48, Color(1, 1, 1, 0.35), 3.0)
+	var o := STICK_CENTER
+	var a := 1.0 if _touching else 0.7
+	_stick_draw.draw_circle(o, STICK_BASE, Color(0.04, 0.04, 0.05, 0.45))
+	_stick_draw.draw_arc(o, STICK_BASE, 0.0, TAU, 64, Color(1, 1, 1, 0.75 * a), 4.0, true)
 	_stick_draw.draw_arc(o, STICK_RADIUS * STICK_RUN_FROM, 0.0, TAU, 40, Color(1, 1, 1, 0.12), 2.0)
+	# Four small arrows on the rim.
+	for k in 4:
+		var d := Vector2.RIGHT.rotated(k * PI / 2.0)
+		var tip := o + d * (STICK_BASE - 14.0)
+		var side := d.orthogonal() * 10.0
+		_stick_draw.draw_colored_polygon(PackedVector2Array([tip, tip - d * 12.0 + side, tip - d * 12.0 - side]), Color(1, 1, 1, 0.6 * a))
 	var run := stick.length() >= STICK_RUN_FROM
-	_stick_draw.draw_circle(o + stick * STICK_RADIUS, 26.0, Color(0.88, 0.13, 0.16, 0.8) if run else Color(1, 1, 1, 0.55))
+	var knob := Color(0.88, 0.13, 0.16, 0.85) if run else Color(0.95, 0.95, 0.96, 0.85 * a)
+	_stick_draw.draw_circle(o + stick * STICK_RADIUS, 36.0, knob)
 
 
 ## Steer by the stick, sliding along walls. Returns true while moving.

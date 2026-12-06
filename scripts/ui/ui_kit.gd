@@ -208,3 +208,25 @@ static func defense_effect(key: String, lv: int) -> String:
 		"wire":
 			return "좀비가 들어오는 문·통로에 설치 · 속도 -%d%% · 가시 피해 %.1f%%" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
 	return ""
+
+
+# --- One-hand battle HUD (option G) --------------------------------------
+
+## The movement stick is fixed at the bottom right under the right thumb;
+## a touch within STICK_GRAB of its centre takes it.
+const STICK_CENTER := Vector2(578, 1130)
+const STICK_GRAB := 150.0
+const STICK_BASE := 96.0
+const SKILL_D := 92.0
+
+
+## Centres of the n skill buttons (up to 5), fanned above-left of the
+## stick. A fifth skill tightens the fan so it still fits on screen.
+static func skill_fan(n: int) -> Array:
+	var step := 30.0 if n <= 4 else 27.0
+	var radius := 205.0 if n <= 4 else 212.0
+	var out: Array = []
+	for i in n:
+		var ang := deg_to_rad(100.0 + step * i)
+		out.append(STICK_CENTER + Vector2(cos(ang), -sin(ang)) * radius)
+	return out
