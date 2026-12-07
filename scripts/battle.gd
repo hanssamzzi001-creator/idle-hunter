@@ -265,6 +265,7 @@ func _new_floor() -> void:
 		var z := _spawn_zombie(false, FloorMap.hiding_spot(room, _rng) if lurk else FloorMap.random_spot(room, _rng))
 		z.home_room = room
 		z.lurking = lurk or z.kind == "shadow"
+	_find_hide_spots()
 	_kind_tip()
 	queue_redraw()
 
@@ -344,6 +345,7 @@ func _process(delta: float) -> void:
 	_process_turret(delta)
 	_process_mines(delta)
 	_process_skills(delta)
+	_update_hide_marker()
 	_process_hero(delta)
 
 
@@ -783,7 +785,14 @@ func skill_active(key: String) -> bool:
 
 
 func can_cast(key: String) -> bool:
-	return skill_unlocked(key) and skill_cd[key] <= 0.0
+	return skill_unlocked(key) and skill_cd[key] <= 0.0 and skill_blocked(key) == ""
+
+
+## Why a ready skill can't be used here ("" when it can).
+func skill_blocked(key: String) -> String:
+	if key == "hide" and _hide_left <= 0.0 and _hide_spot_near() == Vector2.INF:
+		return "구석 없음"
+	return ""
 
 
 ## Tapped on its button, or used by the survivor in idle mode.
@@ -959,20 +968,92 @@ func _decoy_ring() -> void:
 ## Hiding: flashlight off, crouched, no shots. Lasts longer with quieter
 ## boots and suit; moving, or a zombie stumbling right onto the survivor,
 ## ends it.
+## Room corners and the sides of big furniture: where a survivor can
+## press into the dark.
+var _hide_spots: Array[Vector2] = []
+var _hide_marker: Node2D
+
+
+func _find_hide_spots() -> void:
+	_hide_spots.clear()
+	var k := Balance.HIDE_SPOT_INSET
+	for i in FloorMap.ROOMS.size():
+		if i == FloorMap.START:
+			continue
+		var r: Rect2 = FloorMap.ROOMS[i]
+		for c in [r.position + Vector2(k, k), Vector2(r.end.x - k, r.position.y + k), Vector2(r.position.x + k, r.end.y - k), r.end - Vector2(k, k)]:
+			_add_hide_spot(c)
+	for f in FloorMap.FURNITURE:
+		if float(f[2]) < 0.05 or int(f[0]) == FloorMap.START:
+			continue
+		var fr: Rect2 = f[1]
+		var big: Rect2 = fr.grow(k)
+		for c in [big.position, Vector2(big.end.x, big.position.y), Vector2(big.position.x, big.end.y), big.end]:
+			_add_hide_spot(c)
+
+
+func _add_hide_spot(p: Vector2) -> void:
+	if not _clear_spot(p, 10.0):
+		return
+	for q in _hide_spots:
+		if q.distance_to(p) < 40.0:
+			return
+	_hide_spots.append(p)
+
+
+## A spot is usable while its room is dark (not yet cleared or lit).
+func _spot_dark(p: Vector2) -> bool:
+	var room := FloorMap.room_of(p)
+	return room >= 0 and (not room_cleared(room) or FloorMap.HAZARD == "blackout") and room != FloorMap.START
+
+
+## The hiding spot the survivor stands at (INF when none).
+func _hide_spot_near() -> Vector2:
+	for p in _hide_spots:
+		if p.distance_to(hero.position) <= Balance.HIDE_SPOT_RANGE and _spot_dark(p):
+			return p
+	return Vector2.INF
+
+
+## Shows the nearest usable spot while steering by hand: a dim bracket
+## that brightens once the survivor is in it.
+func _update_hide_marker() -> void:
+	if _hide_marker == null:
+		_hide_marker = Node2D.new()
+		_hide_marker.set_script(preload("res://scripts/hide_marker.gd"))
+		_fx_layer.add_child(_hide_marker)
+	var best := Vector2.INF
+	if manual and skill_unlocked("hide") and _hide_left <= 0.0:
+		var bd := 260.0
+		for p in _hide_spots:
+			var d := p.distance_to(hero.position)
+			if d < bd and _spot_dark(p):
+				bd = d
+				best = p
+	_hide_marker.visible = best != Vector2.INF
+	if _hide_marker.visible:
+		_hide_marker.position = best
+		_hide_marker.set("in_spot", best.distance_to(hero.position) <= Balance.HIDE_SPOT_RANGE)
+
+
 func _start_hide() -> void:
+	var spot := _hide_spot_near()
+	if spot != Vector2.INF:
+		var t := hero.create_tween()
+		t.tween_property(hero, "position", spot, 0.25).set_trans(Tween.TRANS_SINE)
 	# Manual control from here (no auto fighting), but the outpost stays up.
 	manual = true
 	_manual_idle = 0.0
 	_route.clear()
 	var quiet := clampf(STEP_NOISE / step_noise(), 1.0, Balance.HIDE_TIME_MAX / Balance.HIDE_TIME)
 	_hide_left = Balance.HIDE_TIME * quiet
-	_hide_reveal = Balance.HIDE_REVEAL_COVER if _near_cover(hero.position) else Balance.HIDE_REVEAL_OPEN
+	_hide_reveal = Balance.HIDE_REVEAL_COVER
 	_target = null
 	aim_locked = false
 	hero.running = false
 	for z in _zombies():
 		z.remove_meta("search_t")
-	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "숨는 중..." if _hide_reveal < Balance.HIDE_REVEAL_OPEN else "숨는 중... (트인 곳)", Color("b8c0d0"), true)
+	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "숨는 중...", Color("b8c0d0"), true)
 
 
 func hiding() -> bool:

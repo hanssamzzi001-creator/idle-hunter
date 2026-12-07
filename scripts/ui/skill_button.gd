@@ -33,7 +33,7 @@ func _on_pressed() -> void:
 
 
 func _process(_delta: float) -> void:
-	var st := "%s/%.2f/%s" % [battle.skill_unlocked(key), battle.skill_cooldown_ratio(key), battle.skill_active(key)]
+	var st := "%s/%.2f/%s/%s" % [battle.skill_unlocked(key), battle.skill_cooldown_ratio(key), battle.skill_active(key), battle.skill_blocked(key)]
 	if st != _state:
 		_state = st
 		queue_redraw()
@@ -52,7 +52,8 @@ func _draw() -> void:
 		ring = Color(1, 1, 1, 0.3)
 	draw_arc(c, r - 2.0, 0.0, TAU, 56, ring, 4.0 if active else 3.0, true)
 	var ic := UiKit.icon("lock" if not built else key, int(diameter * 0.42), UiKit.WHITE if built else Color(1, 1, 1, 0.45), 2.2)
-	var dim := 0.25 if built and cd > 0.0 else 1.0
+	var blocked := battle.skill_blocked(key) if built and cd <= 0.0 else ""
+	var dim := 0.25 if built and (cd > 0.0 or blocked != "") else 1.0
 	draw_texture(ic, c - ic.get_size() / 2.0 - Vector2(0, diameter * 0.08), Color(1, 1, 1, dim))
 	if built and cd > 0.0:
 		# Cooldown: a dark pie that unwinds clockwise from the top.
@@ -65,8 +66,8 @@ func _draw() -> void:
 			draw_colored_polygon(pts, Color(0, 0, 0, 0.72))
 		var secs := ceili(cd * float(info["cd"]))
 		_text(str(secs), c + Vector2(0, -6), 32, UiKit.WHITE)
-	var caption := str(info["name"]) if built else Balance.stage_label(int(info["unlock"]))
-	_text(caption, c + Vector2(0, r * 0.62), 15, UiKit.WHITE if built else Color(1, 1, 1, 0.5))
+	var caption := (blocked if blocked != "" else str(info["name"])) if built else Balance.stage_label(int(info["unlock"]))
+	_text(caption, c + Vector2(0, r * 0.62), 15, UiKit.WHITE if built and blocked == "" else Color(1, 1, 1, 0.5))
 
 
 func _text(s: String, center: Vector2, px: int, col: Color) -> void:
