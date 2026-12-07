@@ -49,6 +49,14 @@ static var ROOM_WEIGHTS: Array[int] = []
 ## Furniture: [room, rect, height in meters]. Kept low so it never hides
 ## the floor behind it from the steep camera.
 static var FURNITURE: Array = []
+## Map look (MapDecor): solid wall blocks inside rooms (L-shaped rooms,
+## pillars, half walls), wall breaches between neighbouring rooms
+## ([centre, vertical, width]), floor marks ([room, rect, kind, angle])
+## and loose debris ([room, pos, size px, height m, angle]) for the view.
+static var SOLIDS: Array[Rect2] = []
+static var BREACHES: Array = []
+static var DECALS: Array = []
+static var RUBBLE: Array = []
 
 static var _wall_cache: Array[PackedVector2Array] = []
 static var _grid: AStarGrid2D
@@ -492,8 +500,11 @@ static func _apply(l: Dictionary, theme: int) -> void:
 			if not (f[1] as Rect2).intersects(lane):
 				kept.append(f)
 		FURNITURE = kept
-	_wall_cache = _build_walls()
+	SOLIDS.clear()
+	BREACHES.clear()
 	_build_grid()
+	MapDecor.decorate(theme, hash([NAME, ROOMS.size(), SIZE, BOSS_SPAWN, ROOMS.back()]))
+	_wall_cache = _build_walls()
 	_path_cache.clear()
 
 
@@ -674,6 +685,9 @@ static func _build_walls() -> Array[PackedVector2Array]:
 				gaps.append(Vector2(DOORS[i].x - DOOR_WIDTH / 2.0, DOORS[i].x + DOOR_WIDTH / 2.0))
 		if ENTRANCE != Vector2.INF and is_equal_approx(ENTRANCE.y, y):
 			gaps.append(Vector2(ENTRANCE.x - DOOR_WIDTH / 2.0, ENTRANCE.x + DOOR_WIDTH / 2.0))
+		for b in BREACHES:
+			if not b[1] and is_equal_approx(b[0].y, y):
+				gaps.append(Vector2(b[0].x - b[2] / 2.0, b[0].x + b[2] / 2.0))
 		for s in _cut(_union(hor[y]), gaps):
 			out.append(PackedVector2Array([Vector2(s.x, y), Vector2(s.y, y)]))
 	for x in ver:
@@ -681,9 +695,23 @@ static func _build_walls() -> Array[PackedVector2Array]:
 		for i in DOORS.size():
 			if i != HALL and is_equal_approx(DOORS[i].x, x) and door_vertical(i):
 				gaps.append(Vector2(DOORS[i].y - DOOR_WIDTH / 2.0, DOORS[i].y + DOOR_WIDTH / 2.0))
+		for b in BREACHES:
+			if b[1] and is_equal_approx(b[0].x, x):
+				gaps.append(Vector2(b[0].y - b[2] / 2.0, b[0].y + b[2] / 2.0))
 		for s in _cut(_union(ver[x]), gaps):
 			out.append(PackedVector2Array([Vector2(x, s.x), Vector2(x, s.y)]))
+	# Solid blocks inside rooms stop shots and sight on all four sides.
+	for r in SOLIDS:
+		var c := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+		for k in 4:
+			out.append(PackedVector2Array([c[k], c[(k + 1) % 4]]))
 	return out
+
+
+## Walkable gap of a breach (like a doorway).
+static func _breach_rect(b: Array) -> Rect2:
+	var half := Vector2(24, b[2] / 2.0 - 12.0) if b[1] else Vector2(b[2] / 2.0 - 12.0, 24)
+	return Rect2(b[0] - half, half * 2.0)
 
 
 ## Merge overlapping 1D intervals (Vector2(start, end)).
@@ -724,6 +752,12 @@ static func _entrance_rect() -> Rect2:
 
 
 static func _open(p: Vector2) -> bool:
+	for r in SOLIDS:
+		if r.grow(16.0).has_point(p):
+			return false
+	for b in BREACHES:
+		if _breach_rect(b).has_point(p):
+			return true
 	if YARD.has_area() and (YARD.grow(-16.0).has_point(p) or _entrance_rect().has_point(p)):
 		return true
 	for r in ROOMS:
@@ -808,9 +842,14 @@ static func _build_grid() -> void:
 		var d := DOORS[i]
 		var half := Vector2(24, DOOR_WIDTH / 2.0 - 12.0) if door_vertical(i) else Vector2(DOOR_WIDTH / 2.0 - 12.0, 24)
 		open_rects.append(Rect2(d - half, half * 2.0))
+	for b in BREACHES:
+		open_rects.append(_breach_rect(b))
 	for r in open_rects:
 		_raster(corners, cw, _rows + 1, r, 0.0, 1)
 		_raster(centres, _cols, _rows, r, 0.5, 1)
+	for r in SOLIDS:
+		_raster(corners, cw, _rows + 1, r.grow(16.0), 0.0, 0)
+		_raster(centres, _cols, _rows, r.grow(16.0), 0.5, 0)
 	for f in FURNITURE:
 		if float(f[2]) < 0.05:
 			continue

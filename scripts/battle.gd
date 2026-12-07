@@ -151,6 +151,10 @@ func _ready() -> void:
 	_pack_gear()
 	# Debug: "-- stage N" starts on that stage (map size checks).
 	var dargs := OS.get_cmdline_user_args()
+	# Debug: "-- mapstyle A|B|C|AB|ABC|none" picks which map-look parts run.
+	if "mapstyle" in dargs:
+		var ms: String = dargs[dargs.find("mapstyle") + 1]
+		MapDecor.style = "" if ms == "none" else ms
 	if "stage" in dargs:
 		GameState.stage = int(dargs[dargs.find("stage") + 1])
 		GameState.max_stage = maxi(GameState.max_stage, GameState.stage)
