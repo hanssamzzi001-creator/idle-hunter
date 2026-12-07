@@ -152,6 +152,8 @@ func _ready() -> void:
 	# Debug: "-- stage N" starts on that stage (map size checks).
 	var dargs := OS.get_cmdline_user_args()
 	# Debug: "-- mapstyle A|B|C|AB|ABC|none" picks which map-look parts run.
+	if "plan" in dargs:
+		MapPlans.force = int(dargs[dargs.find("plan") + 1])
 	if "mapstyle" in dargs:
 		var ms: String = dargs[dargs.find("mapstyle") + 1]
 		MapDecor.style = "" if ms == "none" else ms

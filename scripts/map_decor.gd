@@ -16,6 +16,8 @@ extends RefCounted
 
 static var style := "ABC"
 static var _before: Array[int] = []
+## Openings that belong to the floor plan (kept when decor is undone).
+static var _links := 0
 static var _boss_before := true
 
 const DOOR_CLEAR := 95.0
@@ -23,7 +25,7 @@ const DOOR_CLEAR := 95.0
 
 static func decorate(theme: int, seed_value: int) -> void:
 	FloorMap.SOLIDS.clear()
-	FloorMap.BREACHES.clear()
+	_links = FloorMap.BREACHES.size()
 	FloorMap.DECALS.clear()
 	FloorMap.RUBBLE.clear()
 	# Hand-made layouts share their furniture list with the layout table.
@@ -431,7 +433,7 @@ static func _settle() -> void:
 			_strip_tagged(func(_f: Array) -> bool: return true)
 		elif pass_i == 2:
 			FloorMap.SOLIDS.clear()
-			FloorMap.BREACHES.clear()
+			FloorMap.BREACHES = FloorMap.BREACHES.slice(0, _links)
 		else:
 			var keep_solids: Array[Rect2] = []
 			for s in FloorMap.SOLIDS:

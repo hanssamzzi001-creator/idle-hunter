@@ -282,6 +282,8 @@ const MAX_SCREENS := 9.0
 
 ## Key of the map in use (theme and stage), so a re-search keeps it.
 static var key := ""
+## Floor plan skeleton of the current map (MapPlans).
+static var PLAN := 0
 ## Room the boss waits in.
 static var BOSS_ROOM := -1
 
@@ -313,14 +315,15 @@ static func use_map(theme: int, stage: int) -> bool:
 	var k := "%d:%d" % [theme, stage if stage > HANDMADE_UNTIL else 0]
 	if k == key:
 		return false
-	if stage <= HANDMADE_UNTIL:
+	var plan := MapPlans.plan_for(theme, stage)
+	if stage <= HANDMADE_UNTIL and plan == 0:
 		_apply(_all[theme], theme)
 		_clear_hazard()
 	else:
 		# Keep the floor within about nine screens.
 		var g := growth(stage)
 		var seed_value := stage * 7919 + theme * 131
-		var l := MapGen.generate(theme, g, seed_value)
+		var l := MapPlans.generate(theme, g, seed_value, plan)
 		for tries in 12:
 			var sz: Vector2 = l["size"]
 			if sz.x * sz.y <= MAX_SCREENS * 720.0 * 1280.0:
@@ -328,14 +331,18 @@ static func use_map(theme: int, stage: int) -> bool:
 			if tries % 3 == 2:
 				g *= 0.85
 			seed_value += 1
-			l = MapGen.generate(theme, g, seed_value)
+			l = MapPlans.generate(theme, g, seed_value, plan)
 		_apply(l, theme)
 		_settle_generated(l)
-		_place_hazard(stage)
+		if stage <= HANDMADE_UNTIL:
+			_clear_hazard()
+		else:
+			_place_hazard(stage)
 		var b := basement(stage)
 		if b > 0:
 			NAME = "%s 지하 %d층" % [NAME, b]
 			ROOM_NAMES[START] = "계단"
+	PLAN = plan
 	key = k
 	return true
 
@@ -424,8 +431,9 @@ static func _place_hazard(stage: int, forced := "") -> void:
 		var h := ROOMS[HALL]
 		var y := rng.randf_range(h.position.y + 60.0, maxf(h.position.y + 60.0, START_SPOT.y - 700.0))
 		var hh := minf(rng.randf_range(260, 480), START_SPOT.y - 250.0 - y)
-		if hh >= 150.0:
-			WATER.append(Rect2(h.position.x, y, h.size.x, hh))
+		var band := Rect2(h.position.x, y, h.size.x, hh).intersection(h)
+		if hh >= 150.0 and band.size.y >= 150.0:
+			WATER.append(band)
 	elif HAZARD == "fire":
 		var want := 4 + int(6.0 * growth(stage))
 		for attempt in want * 8:
@@ -501,7 +509,8 @@ static func _apply(l: Dictionary, theme: int) -> void:
 				kept.append(f)
 		FURNITURE = kept
 	SOLIDS.clear()
-	BREACHES.clear()
+	# Wide openings between corridor pieces of a generated plan.
+	BREACHES = (l.get("links", []) as Array).duplicate(true)
 	_build_grid()
 	MapDecor.decorate(theme, hash([NAME, ROOMS.size(), SIZE, BOSS_SPAWN, ROOMS.back()]))
 	_wall_cache = _build_walls()
