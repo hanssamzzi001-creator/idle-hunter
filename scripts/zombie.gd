@@ -73,11 +73,11 @@ func setup(hp_value: float, boss: bool, shirt_index: int, kind_name := "") -> vo
 	if boss and kind_name == Balance.BOSS_TANK["name"]:
 		_size = 2.0
 		_shirt = Color("6b7a5a")
-		speed = 26.0
+		speed = 44.0  # 이드: bosses faster (was 26)
 	elif boss:
 		_size = 1.6
 		_shirt = Color("c0392b")
-		speed = 58.0
+		speed = 92.0  # was 58
 	if not boss and Balance.ZOMBIE_KINDS.has(kind_name):
 		kind = kind_name
 		var k: Dictionary = Balance.ZOMBIE_KINDS[kind]
