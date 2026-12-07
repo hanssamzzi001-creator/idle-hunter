@@ -171,6 +171,28 @@ const SUITS := {
 		"desc": "체력 35%↑ 받는 피해 15%↓ · 조준 20%↓ 연사 10%↓"},
 }
 ## Part side effects per level, on top of the +15% stat each level gives.
+## Magazine and reload per gun: [rounds, reload seconds]. The 확장 탄창
+## part adds MAG_SIZE_PER_LEVEL of the base magazine per level. Damage is
+## raised by mag_comp so a base magazine keeps the old sustained DPS.
+const MAGAZINE := {"pistol": [12, 1.4], "smg": [30, 2.0], "rifle": [24, 2.2], "shotgun": [8, 2.4]}
+const MAG_SIZE_PER_LEVEL := 0.01
+## Out of a fight this long with a part-empty magazine: reload anyway.
+const TACTICAL_RELOAD_AFTER := 1.2
+
+
+static func mag_size(gun: String, part_level: int) -> int:
+	return roundi(float(MAGAZINE[gun][0]) * (1.0 + MAG_SIZE_PER_LEVEL * part_level))
+
+
+static func reload_time(gun: String) -> float:
+	return float(MAGAZINE[gun][1])
+
+
+static func mag_comp(gun: String) -> float:
+	var fire := float(MAGAZINE[gun][0]) * float(WEAPONS[gun]["interval"])
+	return (fire + reload_time(gun)) / fire
+
+
 const MAG_RATE_PER_LEVEL := 0.01
 const MAG_RATE_CAP := 0.25
 const SCOPE_CRIT_PER_LEVEL := 0.005

@@ -220,7 +220,7 @@ func refresh() -> void:
 		for b in 3:
 			_bars[b][0].text = names[b]
 			_bars[b][1].value = clampf(mults[b], 0.05, 1.0)
-		_card_desc.text = "%s · %s\n사거리 %d · 초당 피해 x%.2f" % [info["desc"], info["trait"], int(info["range"]), gs.weapon_rating(key)]
+		_card_desc.text = "%s · %s\n사거리 %d · 탄창 %d발 · 재장전 %.1f초 · 초당 피해 x%.2f" % [info["desc"], info["trait"], int(info["range"]), Balance.mag_size(key, int(gs.equip["gloves"])), Balance.reload_time(key), gs.weapon_rating(key)]
 	else:
 		var tr := TextureRect.new()
 		tr.texture = UiKit.icon("suit_" + key, 160, UiKit.WHITE if owned else Color(1, 1, 1, 0.35), 1.2)

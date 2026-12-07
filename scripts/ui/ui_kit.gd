@@ -182,7 +182,7 @@ static func part_effect(slot: String, lv: int) -> String:
 		"weapon":
 			return "화력 +%d%%" % b
 		"gloves":
-			return "화력 +%d%% · 연사 +%d%%" % [b, roundi(minf(lv * Balance.MAG_RATE_PER_LEVEL, Balance.MAG_RATE_CAP) * 100.0)]
+			return "화력 +%d%% · 연사 +%d%% · 탄창 +%d%%" % [b, roundi(minf(lv * Balance.MAG_RATE_PER_LEVEL, Balance.MAG_RATE_CAP) * 100.0), roundi(lv * Balance.MAG_SIZE_PER_LEVEL * 100.0)]
 		"ring":
 			return "화력 +%d%% · 헤드샷 +%.1f%%" % [b, lv * Balance.SCOPE_CRIT_PER_LEVEL * 100.0]
 		"silencer":

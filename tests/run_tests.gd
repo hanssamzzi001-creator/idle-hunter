@@ -20,6 +20,7 @@ func _initialize() -> void:
 	_test_gun_grades()
 	_test_zone_specials()
 	_test_agent_skills()
+	_test_magazine()
 	_test_one_hand_layout()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -325,6 +326,14 @@ func _test_agent_skills() -> void:
 	check(int(Balance.AGENT_SKILLS["grenade"]["unlock"]) == 1, "grenade ready from the start")
 	check(Balance.FOCUS_RATE > 1.0 and Balance.AID_HEAL > 0.0 and Balance.DECOY_TIME > 0.0, "skill effects positive")
 	check(Balance.MINE_SPOTS >= 1 and Balance.MINE_REARM > 0.0, "mines re-arm on their spots")
+
+
+func _test_magazine() -> void:
+	for g in Balance.WEAPONS:
+		check(Balance.MAGAZINE.has(g), "%s has a magazine" % g)
+		check(Balance.mag_size(g, 0) >= 6 and Balance.reload_time(g) > 0.5, "%s: real magazine and reload" % g)
+		check(Balance.mag_size(g, 90) > Balance.mag_size(g, 0), "%s: extended magazine part holds more" % g)
+		check(Balance.mag_comp(g) > 1.0 and Balance.mag_comp(g) < 1.35, "%s: reload downtime made up in damage" % g)
 
 
 func _test_gun_grades() -> void:

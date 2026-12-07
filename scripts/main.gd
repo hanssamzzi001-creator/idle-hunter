@@ -33,8 +33,8 @@ var _points_badge: Label
 var _char_screen: CharScreen
 var _bag_screen: BagScreen
 var _defense_screen: DefenseScreen
-var _weapon_hud: VBoxContainer
-var _weapon_hud_key := ""
+var _mini_map: MiniMap
+const MINI_MAP_SIZE := Vector2(150, 170)
 var _perf: Control
 
 
@@ -54,12 +54,13 @@ func _ready() -> void:
 
 	_build_top_bar()
 	_build_battle_overlay()
-	_build_weapon_hud()
+	_build_mini_map()
 	_build_hud()
-	if battle.view:
+	# Quality / FPS panel only for measuring on phones: -- perf
+	if battle.view and "perf" in OS.get_cmdline_user_args():
 		var perf := PerfPanel.new(battle.view)
 		_perf = perf
-		perf.position = Vector2(550, Battle.AREA_TOP + 136)  # below the gun / boss bars
+		perf.position = Vector2(550, Battle.AREA_TOP + 300)
 		add_child(perf)
 
 	GameState.changed.connect(_refresh)
@@ -300,31 +301,13 @@ func _hud_button(icon_name: String, text: String, center: Vector2, d: float) -> 
 	return b
 
 
-## The gun in hand, as a white silhouette at the top right.
-func _build_weapon_hud() -> void:
-	_weapon_hud = VBoxContainer.new()
-	_weapon_hud.alignment = BoxContainer.ALIGNMENT_END
-	UiKit.place(_weapon_hud, Vector2(470, Battle.AREA_TOP + 14), Vector2(230, 110))
-	_weapon_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_weapon_hud)
-
-
-func _refresh_weapon_hud() -> void:
-	if _weapon_hud_key == GameState.weapon + str(GameState.equip["weapon"]):
-		return
-	_weapon_hud_key = GameState.weapon + str(GameState.equip["weapon"])
-	for c in _weapon_hud.get_children():
-		c.queue_free()
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_END
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(UiKit.gun_shape(GameState.weapon, 200, true))
-	_weapon_hud.add_child(row)
-	var l := UiKit.label("%s  총열 +%d" % [GameState.weapon_info()["name"], GameState.equip["weapon"]], 22)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 6)
-	_weapon_hud.add_child(l)
+## Small floor plan at the top right (below the boss bars in a boss
+## fight).
+func _build_mini_map() -> void:
+	_mini_map = MiniMap.new(battle)
+	_mini_map.size = MINI_MAP_SIZE
+	_mini_map.position = Vector2(720 - 14 - MINI_MAP_SIZE.x, Battle.AREA_TOP + 14)
+	add_child(_mini_map)
 
 
 func _open_screen(sc: Variant) -> void:
@@ -380,8 +363,7 @@ func _refresh() -> void:
 
 	_points_badge.text = str(gs.stat_points)
 	_points_badge.visible = gs.stat_points > 0
-	_weapon_hud.visible = not in_boss
-	_refresh_weapon_hud()
+	_mini_map.position.y = Battle.AREA_TOP + (124.0 if in_boss else 14.0)
 	for sc in [_char_screen, _bag_screen, _defense_screen]:
 		if sc.visible:
 			sc.refresh()
