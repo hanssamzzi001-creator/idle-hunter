@@ -338,7 +338,7 @@ func _room_mat(tex: Texture2D, color := Color.WHITE) -> StandardMaterial3D:
 
 ## Ground quad under a rectangle of the battle field; UVs follow world
 ## meters so tiles keep one size.
-func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) -> void:
+func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) -> MeshInstance3D:
 	var pts: Array[Vector3] = [ground(r.position), ground(Vector2(r.end.x, r.position.y)), ground(r.end), ground(Vector2(r.position.x, r.end.y))]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -351,6 +351,7 @@ func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) ->
 	mi.mesh = st.commit()
 	mi.material_override = mat
 	(parent if parent else world).add_child(mi)
+	return mi
 
 
 ## A wall along the floor between two field points: black block with a
@@ -406,13 +407,13 @@ func _build_floor() -> void:
 		if not textures.has(kind):
 			textures[kind] = _floor_texture(kind)
 		var m := _room_mat(textures[kind])
-		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root)
+		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root).layers = room_layer(i)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
 	if FloorMap.YARD.has_area():
 		# The street outside: dark asphalt in a dim street light.
 		var street := _room_mat(_floor_texture("concrete"), Color("6a6a70"))
 		street.emission_energy_multiplier = 0.12
-		_floor_quad(FloorMap.YARD, street, 1.6, _floor_root)
+		_floor_quad(FloorMap.YARD, street, 1.6, _floor_root).layers = room_layer(FloorMap.START)
 	var wall_boxes := {"rim": [], "top": [], "shadow": []}
 	for seg in FloorMap.walls():
 		_wall(seg[0], seg[1], wall_boxes)
@@ -457,7 +458,7 @@ func _build_floor() -> void:
 		var is_rug: bool = k.y == 1
 		var m := _room_mat(rug if is_rug else grey, Color(0.5, 0.5, 0.54) if is_rug else Color(0.8, 0.8, 0.82))
 		_rooms[k.x]["mats"].append(m)
-		_merged(per_room[k], m, _floor_root)
+		_merged(per_room[k], m, _floor_root).layers = room_layer(k.x)
 	for n in _floor_root.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 				if n.has_meta("shadow_only") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -763,6 +764,7 @@ func _sync_defenses(delta: float) -> void:
 		_turret_head.rotation.y = _heading(_turret_root.position, target) + PI
 		_turret_head.get_child(0).position.z = tu.recoil * 12.0
 	_turret_light.light_energy = tu.flash * 3.0
+	_turret_light.light_cull_mask = _room_mask(_turret_root.global_position)
 	if _turret_head:
 		_turret_light.position = Vector3(0, 0.5, 0) + Vector3(0, 0, -0.8).rotated(Vector3.UP, _turret_head.rotation.y)
 
@@ -796,8 +798,22 @@ func _place(root: Node3D, n: Node2D, on: bool, delta: float) -> void:
 	root.visible = k > 0.01
 
 
+## Render layer of a room's floor and furniture. Lights without shadows
+## (muzzle flash, halo, turret, blasts) light only their own room's layer
+## plus layer 1 (characters, walls), so they never shine through a wall.
+static func room_layer(room: int) -> int:
+	if room < 0:
+		room = FloorMap.START
+	return 1 << (1 + room % 19)
+
+
+func _room_mask(p: Vector3) -> int:
+	return 1 | room_layer(FloorMap.room_of(to_floor(p)))
+
+
 func _flash_at(pos: Vector3, color: Color, energy: float, radius: float, time: float) -> void:
 	var l := OmniLight3D.new()
+	l.light_cull_mask = _room_mask(pos)
 	l.light_color = color
 	l.light_energy = energy
 	l.omni_range = radius
@@ -1215,16 +1231,22 @@ func _make_muzzle_flash() -> MeshInstance3D:
 
 
 ## Floor point (world px) under a 3D point.
-## base + offset on the floor, pulled back to stay 12 px short of the
-## first wall between them.
+## Lights stay this far (px) from a wall in front: closer, the wall's
+## shadow caster no longer catches the light and it leaks through.
+const WALL_GAP := 34.0
+
+
+## base + offset on the floor, pulled back (behind base if need be) to
+## stay WALL_GAP short of the first wall ahead.
 func _short_of_wall(base: Vector3, offset: Vector3) -> Vector3:
 	var a := to_floor(base)
 	var b := to_floor(base + offset)
-	var hit := FloorMap.clip(a, b)
-	if hit == b:
+	var probe := b + (b - a).normalized() * WALL_GAP
+	var hit := FloorMap.clip(a, probe)
+	if hit == probe:
 		return base + offset
 	var want := a.distance_to(b)
-	var room := maxf(a.distance_to(hit) - 12.0, -10.0)
+	var room := a.distance_to(hit) - WALL_GAP
 	return base + offset * (room / maxf(want, 0.001))
 
 
@@ -1343,6 +1365,8 @@ func _sync_hero(delta: float) -> void:
 	_hero_light.light_energy = move_toward(_hero_light.light_energy, 0.0, delta * 14.0)
 	_hero_light.position = _short_of_wall(hero3d.position, Vector3(0, 0, 0.6).rotated(Vector3.UP, hero3d.rotation.y)) + Vector3(0, 0.8, 0)
 	_halo.position = hero3d.position + Vector3(0, HERO_HEIGHT * 1.8, 0.3)
+	_halo.light_cull_mask = _room_mask(hero3d.position)
+	_hero_light.light_cull_mask = _halo.light_cull_mask
 	var yaw := hero3d.rotation.y
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	# The lamp sits a little ahead of the survivor, but never past a wall
