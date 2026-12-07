@@ -9,6 +9,9 @@ const CARD_Y := 196.0
 const ARMOR_CARD_Y := 304.0
 const GUN_ART_H := 136.0
 const OPT_ROW_H := 31.0
+## Armor picture on the card's right, above the option rows.
+const ARMOR_ART := 124.0
+const ARMOR_OPTS_Y := 56.0 + ARMOR_ART + 6.0
 ## The bag fills down to just above the big button.
 const GRID_BOTTOM := 1136.0
 
@@ -189,6 +192,8 @@ func _card_height(it: Dictionary) -> float:
 		return 100.0
 	var rows: int = it["opts"].size() + (1 if it["opts"].size() < Balance.OPT_LINES[-1] and int(it["grade"]) < Balance.GRADE_LETTERS.size() - 1 else 0)
 	var top := 88.0 + (GUN_ART_H + 6.0 + 34.0 if it["kind"] == "gun" else 38.0) + 26.0
+	if it["kind"] != "gun":
+		top = maxf(top, ARMOR_OPTS_Y)
 	return maxf(top + rows * OPT_ROW_H + 16.0, 0.0 if it["kind"] == "gun" else 200.0)
 
 
@@ -253,10 +258,8 @@ func _build_card(it: Dictionary) -> void:
 		y += 34.0
 	else:
 		var lv := int(it["level"])
-		var tr := TextureRect.new()
-		tr.texture = UiKit.icon({"helmet": "helmet", "armor": "vest", "boots": "boot"}[it["kind"]], 84, Color(1, 1, 1, 0.9), 1.6)
-		tr.position = Vector2(672 - 24 - 84, 84)
-		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var tr := UiKit.art_rect(UiKit.armor_art(str(it["kind"]), int(it["grade"])), ARMOR_ART)
+		tr.position = Vector2(672 - 20 - ARMOR_ART, 56)
 		_body.add_child(tr)
 		var base_txt := ""
 		match str(it["kind"]):
@@ -275,6 +278,8 @@ func _build_card(it: Dictionary) -> void:
 	head.position = Vector2(24, y)
 	_body.add_child(head)
 	y += 26.0
+	if it["kind"] != "gun":
+		y = maxf(y, ARMOR_OPTS_Y)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 2)
 	col.position = Vector2(24, y)
@@ -335,6 +340,8 @@ func _build_row(y: float) -> void:
 			var it := gs.worn_item(s)
 			var t: String = slots[n][2] + ("\n%s · Lv.%d" % [Balance.GRADE_LETTERS[int(it["grade"])], int(it["level"])] if not it.is_empty() else "\n없음")
 			var b := _row_tile(slots[n][1], t, s == _armor_slot)
+			if not it.is_empty():
+				b.icon = UiKit.armor_icon(s, int(it["grade"]), 44)
 			if not it.is_empty():
 				b.add_theme_color_override("font_color", Balance.grade_color(int(it["grade"])))
 			UiKit.place(b, at(24 + n * 172, CARD_Y), Vector2(156, 96))
