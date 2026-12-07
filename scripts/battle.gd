@@ -35,10 +35,8 @@ const STEP_NOISE := 95.0
 const SHOT_NOISE := 230.0
 ## Through a wall, sound carries only this share of the distance.
 const WALL_DAMPING := 0.5
-const SIGHT_RANGE := 320.0
 ## Direct control: a full push on the stick runs, which is fast but loud.
 const RUN_SPEED := 190.0
-const RUN_NOISE_MULT := 2.5
 const STICK_RADIUS := 70.0
 const STICK_RUN_FROM := 0.6
 ## After letting go, idle mode takes over again after this long.
@@ -491,8 +489,16 @@ func step_noise() -> float:
 	return STEP_NOISE / (1.0 + 0.03 * int(GameState.equip["boots"])) * float(GameState.suit_info()["noise"]) * GameState.step_noise_mult()
 
 
+var _hero_last := Vector2.INF
+var hero_speed := 0.0
+
+
 func _process_zombies(delta: float) -> void:
-	var moving := hero.running
+	if _hero_last != Vector2.INF and delta > 0.0:
+		hero_speed = lerpf(hero_speed, hero.position.distance_to(_hero_last) / delta, minf(delta * 8.0, 1.0))
+	_hero_last = hero.position
+	var moving := hero_speed > 8.0
+	var sight := Balance.SIGHT_RUNNING if hero_speed > (SNEAK_SPEED + RUN_SPEED) / 2.0 else Balance.SIGHT
 	for z in _zombies():
 		z.target_hint = hero.position
 		if _hide_left > 0.0 and not z.is_boss:
@@ -513,6 +519,9 @@ func _process_zombies(delta: float) -> void:
 					and (FloorMap.room_of(z.position) == FloorMap.room_of(hero.position) or z.position.distance_to(hero.position) < 80.0):
 				_alert(z)
 			elif moving and _heard(hero.position, z.position, _footstep_noise()):
+				_alert(z)
+			elif not z.lurking and z.position.distance_to(hero.position) <= sight \
+					and FloorMap.line_clear(z.position, hero.position):
 				_alert(z)
 			else:
 				continue
@@ -559,11 +568,18 @@ func _separate_zombies(delta: float) -> void:
 				b.position = pb
 
 
-func _alert(z: Zombie) -> void:
+func _alert(z: Zombie, spread := true) -> void:
 	if z.is_alert():
 		return
 	var ambush := z.lurking
 	z.alert()
+	# It calls the ones near it (they don't call further: no chain across
+	# the whole floor).
+	if spread:
+		for o in _zombies():
+			if o != z and not o.is_alert() and not o.lurking and o.position.distance_to(z.position) <= Balance.ALERT_SPREAD \
+					and FloorMap.line_clear(o.position, z.position):
+				_alert(o, false)
 	if ambush:
 		DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -60), "크아악!", Color("ff3a40"), true)
 		if z.position.distance_to(hero.position) < 400.0:
@@ -1427,7 +1443,7 @@ var _running := false
 
 ## How far the survivor's steps carry right now.
 func _footstep_noise() -> float:
-	return step_noise() * (RUN_NOISE_MULT if manual and _running else 1.0)
+	return step_noise() * pow(maxf(hero_speed, 1.0) / SNEAK_SPEED, Balance.STEP_NOISE_POWER)
 
 
 # --- Survivor --------------------------------------------------------------
@@ -1661,7 +1677,7 @@ func _fire_at(z: Zombie) -> void:
 			to += Vector2(randf_range(-10, 10), randf_range(-8, 8))
 		Bullet.fire(_fx_layer, from, to, _on_bullet_hit.bind(t, dmg, crit, true))
 	_shake = maxf(_shake, 2.0 if pellets == 1 else 5.0)
-	_noise(hero.position, SHOT_NOISE * GameState.shot_noise_mult())
+	_noise(hero.position, float(Balance.GUN_NOISE[GameState.weapon]) * GameState.shot_noise_mult())
 
 
 ## The equipped gun's trait against this zombie.

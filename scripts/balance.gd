@@ -251,6 +251,19 @@ const SUITS := {
 const MAGAZINE := {"pistol": [12, 1.4], "smg": [30, 2.0], "rifle": [24, 2.2], "shotgun": [8, 2.4]}
 const MAG_SIZE_PER_LEVEL := 0.01
 
+## Detection (이드): zombies see the survivor in plain sight within
+## SIGHT (farther while he runs), hear footsteps that carry farther the
+## faster he moves, and hear every shot (each gun its own loudness, cut by
+## the silencer part and quiet-shot options). Once alerted they run
+## (CHASE_MULT) and call the zombies near them (ALERT_SPREAD).
+const SIGHT := 360.0
+const SIGHT_RUNNING := 460.0
+const CHASE_MULT := 1.35
+const ALERT_SPREAD := 170.0
+const GUN_NOISE := {"pistol": 280.0, "smg": 260.0, "rifle": 340.0, "shotgun": 380.0}
+## Footstep reach grows as (speed / sneak speed) ^ STEP_NOISE_POWER.
+const STEP_NOISE_POWER := 1.3
+
 
 static func mag_size(gun: String, part_level: int) -> int:
 	return roundi(float(MAGAZINE[gun][0]) * (1.0 + MAG_SIZE_PER_LEVEL * part_level))

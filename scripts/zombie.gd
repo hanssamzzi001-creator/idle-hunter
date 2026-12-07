@@ -131,7 +131,7 @@ func current_speed() -> float:
 		return 0.0
 	if state == State.WANDER:
 		return 0.0 if _pause > 0.0 or lurking else wander_speed
-	return speed * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0)
+	return speed * Balance.CHASE_MULT * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0)
 
 
 func _process(delta: float) -> void:
