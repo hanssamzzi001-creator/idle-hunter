@@ -408,6 +408,11 @@ func _build_floor() -> void:
 		var m := _room_mat(textures[kind])
 		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
+	if FloorMap.YARD.has_area():
+		# The street outside: dark asphalt in a dim street light.
+		var street := _room_mat(_floor_texture("concrete"), Color("6a6a70"))
+		street.emission_energy_multiplier = 0.12
+		_floor_quad(FloorMap.YARD, street, 1.6, _floor_root)
 	var wall_boxes := {"rim": [], "top": [], "shadow": []}
 	for seg in FloorMap.walls():
 		_wall(seg[0], seg[1], wall_boxes)

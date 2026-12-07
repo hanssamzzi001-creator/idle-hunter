@@ -30,14 +30,14 @@ const STICK_BASE := UiKit.STICK_BASE
 ## A lurking zombie springs when the survivor comes this close.
 const AMBUSH_RANGE := 150.0
 ## Sneaking speed (px/s) and how far that is heard; gunshots carry further.
-const SNEAK_SPEED := 55.0
+const SNEAK_SPEED := 80.0
 const STEP_NOISE := 95.0
 const SHOT_NOISE := 230.0
 ## Through a wall, sound carries only this share of the distance.
 const WALL_DAMPING := 0.5
 const SIGHT_RANGE := 320.0
 ## Direct control: a full push on the stick runs, which is fast but loud.
-const RUN_SPEED := 130.0
+const RUN_SPEED := 190.0
 const RUN_NOISE_MULT := 2.5
 const STICK_RADIUS := 70.0
 const STICK_RUN_FROM := 0.6
@@ -327,7 +327,8 @@ func _scr(p: Vector2) -> Vector2:
 func _follow(delta: float, snap := false) -> void:
 	var want := hero.position - Vector2(360, 640)
 	want.x = clampf(want.x, -20.0, FloorMap.SIZE.x - 700.0)
-	want.y = clampf(want.y, -AREA_TOP - 20.0, FloorMap.SIZE.y - AREA_BOTTOM + 20.0)
+	# Extra room past the bottom edge so the yard clears the bottom buttons.
+	want.y = clampf(want.y, -AREA_TOP - 20.0, FloorMap.SIZE.y - AREA_BOTTOM + 260.0)
 	scroll = want if snap else scroll.lerp(want, minf(delta * 4.0, 1.0))
 	_world2d.position = -scroll
 
@@ -729,6 +730,9 @@ func _along(way: Array, dist: float) -> Vector2:
 ## Wire across the doorway the main route goes through (if one is close),
 ## else across the way in, a little ahead of the barricade.
 func _wire_spot(routes: Array, main: Vector2) -> Array:
+	# The camp's wire goes across the building's front door.
+	if FloorMap.ENTRANCE != Vector2.INF and _origin.distance_to(FloorMap.ENTRANCE) < 200.0:
+		return [FloorMap.ENTRANCE + Vector2(0, 14), Vector2.UP]
 	if not routes.is_empty():
 		var way: Array = routes[0]["way"]
 		var prev := _origin
@@ -1382,9 +1386,9 @@ func _can_see(z: Zombie, reach := -1.0) -> bool:
 		return false
 	if not FloorMap.line_clear(hero.position, z.position):
 		return false
-	if z.is_alert():
-		return true
-	return FloorMap.room_of(z.position) == FloorMap.room_of(hero.position) or d < 120.0
+	# In range and in plain sight (no wall between): a target, whichever
+	# room it stands in (a zombie just past a door used to be ignored).
+	return true
 
 
 ## Nearest zombie the gun (or the turret, with its own reach) can hit.

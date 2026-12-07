@@ -26,6 +26,14 @@ const DOOR_WIDTH := 90.0
 static var current := -1
 static var NAME := ""
 static var SIZE := Vector2(1440, 1600)
+## The street in front of the entrance door: every floor starts out here
+## and the camp stands here, facing the door (empty when the entrance is
+## not on the bottom wall).
+static var YARD := Rect2()
+## The building's front door: in the bottom wall of the entrance room,
+## opening onto the yard (INF when there is no yard).
+static var ENTRANCE := Vector2.INF
+const YARD_SIZE := Vector2(460, 230)
 static var ROOMS: Array[Rect2] = []
 static var ROOM_NAMES: Array[String] = []
 ## Floor look per room (BattleView3D makes the textures).
@@ -463,6 +471,27 @@ static func _apply(l: Dictionary, theme: int) -> void:
 	BOSS_ROOM = int(l.get("boss_room", room_of(BOSS_SPAWN)))
 	var d := DOORS[START]
 	START_SPOT = d + Vector2(0, -75)
+	YARD = Rect2()
+	ENTRANCE = Vector2.INF
+	var r0 := ROOMS[START]
+	var front := Vector2(r0.get_center().x, r0.end.y)
+	# Only when nothing else of the building lies below the entrance room.
+	var below_clear := true
+	for i in ROOMS.size():
+		if i != START and ROOMS[i].intersects(Rect2(front.x - YARD_SIZE.x / 2.0, front.y + 1.0, YARD_SIZE.x, YARD_SIZE.y)):
+			below_clear = false
+	if below_clear:
+		ENTRANCE = front
+		YARD = Rect2(front.x - YARD_SIZE.x / 2.0, front.y, YARD_SIZE.x, YARD_SIZE.y)
+		SIZE.y = maxf(SIZE.y, YARD.end.y + 20.0)
+		START_SPOT = front + Vector2(0, 120)
+		# Keep the way in clear of furniture.
+		var lane := Rect2(front.x - 80.0, front.y - 110.0, 160.0, 110.0)
+		var kept: Array = []
+		for f in FURNITURE:
+			if not (f[1] as Rect2).intersects(lane):
+				kept.append(f)
+		FURNITURE = kept
 	_wall_cache = _build_walls()
 	_build_grid()
 	_path_cache.clear()
@@ -523,6 +552,8 @@ static func _ensure() -> void:
 
 static func room_of(p: Vector2) -> int:
 	_ensure()
+	if YARD.has_area() and YARD.has_point(p):
+		return START
 	for i in ROOMS.size():
 		if i != HALL and ROOMS[i].has_point(p):
 			return i
@@ -641,6 +672,8 @@ static func _build_walls() -> Array[PackedVector2Array]:
 		for i in DOORS.size():
 			if i != HALL and is_equal_approx(DOORS[i].y, y) and not door_vertical(i):
 				gaps.append(Vector2(DOORS[i].x - DOOR_WIDTH / 2.0, DOORS[i].x + DOOR_WIDTH / 2.0))
+		if ENTRANCE != Vector2.INF and is_equal_approx(ENTRANCE.y, y):
+			gaps.append(Vector2(ENTRANCE.x - DOOR_WIDTH / 2.0, ENTRANCE.x + DOOR_WIDTH / 2.0))
 		for s in _cut(_union(hor[y]), gaps):
 			out.append(PackedVector2Array([Vector2(s.x, y), Vector2(s.y, y)]))
 	for x in ver:
@@ -685,7 +718,14 @@ static func _cut(spans: Array, gaps: Array) -> Array:
 # --- Walking ---------------------------------------------------------------
 
 ## Inside a room or a doorway (furniture not counted).
+static func _entrance_rect() -> Rect2:
+	var half := Vector2(DOOR_WIDTH / 2.0 - 12.0, 24)
+	return Rect2(ENTRANCE - half, half * 2.0)
+
+
 static func _open(p: Vector2) -> bool:
+	if YARD.has_area() and (YARD.grow(-16.0).has_point(p) or _entrance_rect().has_point(p)):
+		return true
 	for r in ROOMS:
 		if r.grow(-16.0).has_point(p):
 			return true
@@ -759,6 +799,9 @@ static func _build_grid() -> void:
 	var open_rects: Array[Rect2] = []
 	for r in ROOMS:
 		open_rects.append(r.grow(-16.0))
+	if YARD.has_area():
+		open_rects.append(YARD.grow(-16.0))
+		open_rects.append(_entrance_rect())
 	for i in DOORS.size():
 		if i == HALL:
 			continue
