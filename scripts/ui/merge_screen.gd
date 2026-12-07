@@ -167,7 +167,7 @@ func refresh() -> void:
 		cell.pressed.connect(_toggle.bind(int(it["id"])))
 		_grid.add_child(cell)
 	if cands.is_empty():
-		var none := UiKit.label("같은 등급이 없어요. 좀비·상자·보스가 장비를 떨어뜨려요.", 20, UiKit.DIM)
+		var none := UiKit.label("같은 등급이 없어요. 보스·방 안 장비 상자에서 얻어요.", 20, UiKit.DIM)
 		_grid.add_child(none)
 
 	var ready := gs.can_merge(base_id, _mats)

@@ -221,7 +221,7 @@ func _build_card(it: Dictionary) -> void:
 	for c in _body.get_children():
 		c.queue_free()
 	if it.is_empty():
-		var none := UiKit.label("%s 없음 · 좀비·상자·보스가 떨어뜨려요" % Balance.ITEM_NAMES.get(_slot(), "장비"), 24, UiKit.DIM)
+		var none := UiKit.label("%s 없음 · 보스·방 안 장비 상자에서 얻어요" % Balance.ITEM_NAMES.get(_slot(), "장비"), 24, UiKit.DIM)
 		none.position = Vector2(24, 30)
 		_body.add_child(none)
 		_card.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 22, 0, 2, UiKit.LINE))
