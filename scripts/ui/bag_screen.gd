@@ -27,6 +27,14 @@ var _card: PanelContainer
 var _body: Control
 var _row: Control
 var _grid_title: Label
+## Bag filter (per tab: "all" or a gun type / armor kind) and sort order;
+## kept while the game runs so the bag reopens the way it was left.
+static var _filter := ["all", "all"]
+static var _sort := 0
+const SORTS := ["등급순", "레벨순", "최신순"]
+const CHIP_H := 42.0
+var _chips: Control
+var _empty: Label
 var _grid: GridContainer
 var _scroll: ScrollContainer
 var _note := ""
@@ -55,6 +63,9 @@ func _init() -> void:
 	_info = UiKit.label("", 20, UiKit.DIM)
 	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(_info)
+	_chips = Control.new()
+	_chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_chips)
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
@@ -181,7 +192,9 @@ func refresh() -> void:
 		y += 102.0
 	UiKit.place(_grid_title, at(28, y + 2), Vector2(420, 30))
 	UiKit.place(_info, at(376, y + 4), Vector2(320, 30))
-	UiKit.place(_scroll, at(24, y + 40), Vector2(676, GRID_BOTTOM - y - 40))
+	_build_chips(y + 40)
+	var gy := y + 40 + CHIP_H + 10
+	UiKit.place(_scroll, at(24, gy), Vector2(676, GRID_BOTTOM - gy))
 	_build_grid()
 	_build_action(it)
 
@@ -377,10 +390,21 @@ func _build_grid() -> void:
 		if (gs.item_group(it) == "gun") == (_tab == 0):
 			mine.append(it)
 			count[int(it["grade"])] = int(count.get(int(it["grade"]), 0)) + 1
+	var total := mine.size()
+	var f: String = _filter[_tab]
+	if f != "all":
+		mine = mine.filter(func(it: Dictionary) -> bool: return _kind_key(it) == f)
 	mine.sort_custom(_item_order)
+	if _empty != null:
+		_empty.queue_free()
+		_empty = null
+	if mine.is_empty() and total > 0:
+		_empty = UiKit.label("이 종류는 가방에 없어요", 20, UiKit.DIM)
+		_empty.position = Vector2(_scroll.position.x + 8, _scroll.position.y + 10)
+		add_child(_empty)
 	for c in _grid_title.get_children():
 		c.queue_free()
-	_grid_title.text = "가방 · %s %d개" % ["총" if _tab == 0 else "방어구", mine.size()]
+	_grid_title.text = "가방 · %s %d개" % ["총" if _tab == 0 else "방어구", total]
 	var hint := UiKit.label("● 3개 모이면 합성", 17, UiKit.GOLD)
 	hint.position = Vector2(_grid_title.get_theme_font("font").get_string_size(_grid_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x + 14, 5)
 	_grid_title.add_child(hint)
@@ -394,15 +418,77 @@ func _build_grid() -> void:
 		_grid.add_child(cell)
 
 
-## Worn first, then higher grade, then higher level.
+## Worn first; then by the chosen order (grade, level or newest), with
+## the others as tie-breaks.
 func _item_order(a: Dictionary, b: Dictionary) -> bool:
 	var wa := GameState.is_worn(int(a["id"]))
 	var wb := GameState.is_worn(int(b["id"]))
 	if wa != wb:
 		return wa
-	if int(a["grade"]) != int(b["grade"]):
-		return int(a["grade"]) > int(b["grade"])
-	return int(a["level"]) > int(b["level"])
+	var keys: Array = [["grade", "level", "id"], ["level", "grade", "id"], ["id", "grade", "level"]][_sort]
+	for k in keys:
+		if int(a[k]) != int(b[k]):
+			return int(a[k]) > int(b[k])
+	return false
+
+
+## Filter key of an item: the gun type, or the armor slot.
+static func _kind_key(it: Dictionary) -> String:
+	return str(it["type"]) if it["kind"] == "gun" else str(it["kind"])
+
+
+## Chips under the bag title: 전체 + each gun type (or armor slot) with
+## how many are in the bag; the sort button on the right cycles orders.
+func _build_chips(y: float) -> void:
+	for c in _chips.get_children():
+		c.queue_free()
+	var keys: Array = ["all"]
+	var names := {"all": "전체", "helmet": "헬멧", "armor": "조끼", "boots": "전투화"}
+	if _tab == 0:
+		for w in Balance.WEAPON_ORDER:
+			keys.append(w)
+			names[w] = Balance.WEAPONS[w]["name"]
+	else:
+		keys.append_array(["helmet", "armor", "boots"])
+	var n := {}
+	for it in GameState.items:
+		if (GameState.item_group(it) == "gun") == (_tab == 0):
+			var k := _kind_key(it)
+			n[k] = int(n.get(k, 0)) + 1
+			n["all"] = int(n.get("all", 0)) + 1
+	var font := get_theme_default_font()
+	var x := 24.0
+	for k in keys:
+		var on: bool = _filter[_tab] == k
+		var b := Button.new()
+		b.text = "%s %d" % [names[k], int(n.get(k, 0))] if k != "all" else names[k]
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 18)
+		UiKit.style_button(b, Color("2a1418") if on else UiKit.TILE, 21, 2, UiKit.ACCENT if on else UiKit.LINE)
+		b.add_theme_color_override("font_color", Color.WHITE if on else (UiKit.DIM if int(n.get(k, 0)) == 0 else Color("c8c8d0")))
+		var w := maxf(62.0, font.get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 26.0)
+		UiKit.place(b, at(x, y), Vector2(w, CHIP_H))
+		b.pressed.connect(_pick_filter.bind(k))
+		_chips.add_child(b)
+		x += w + 7.0
+	var sb := Button.new()
+	sb.text = "⇅ " + SORTS[_sort]
+	sb.focus_mode = Control.FOCUS_NONE
+	sb.add_theme_font_size_override("font_size", 18)
+	UiKit.style_button(sb, UiKit.TILE, 21, 2, UiKit.LINE)
+	UiKit.place(sb, at(696 - 108, y), Vector2(108, CHIP_H))
+	sb.pressed.connect(_next_sort)
+	_chips.add_child(sb)
+
+
+func _pick_filter(k: String) -> void:
+	_filter[_tab] = k
+	refresh()
+
+
+func _next_sort() -> void:
+	_sort = (_sort + 1) % SORTS.size()
+	refresh()
 
 
 func _build_action(it: Dictionary) -> void:

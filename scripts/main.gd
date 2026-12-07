@@ -136,6 +136,11 @@ func _debug_args() -> void:
 			if not GameState.is_worn(int(it["id"])) and (it["kind"] == "gun") == (_bag_screen._tab == 0):
 				_bag_screen._pick_item(int(it["id"]))
 				break
+	for a in args:
+		if a.begins_with("filt="):
+			_bag_screen._pick_filter(a.substr(5))
+		elif a == "sort":
+			_bag_screen._next_sort()
 	if "merge" in args:
 		_bag_screen.merger.open(int(GameState.worn["gun"]))
 		var mats := []
