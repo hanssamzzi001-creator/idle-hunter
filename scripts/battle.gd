@@ -266,6 +266,7 @@ func _new_floor() -> void:
 		z.home_room = room
 		z.lurking = lurk or z.kind == "shadow"
 	_find_hide_spots()
+	_build_camp()
 	_kind_tip()
 	queue_redraw()
 
@@ -345,6 +346,9 @@ func _process(delta: float) -> void:
 	_process_turret(delta)
 	_process_mines(delta)
 	_process_skills(delta)
+	if (wire.level > 0 and not wire.deployed) or (turret.level > 0 and not turret.deployed) \
+			or (int(GameState.defenses["mine"]) > 0 and _mine_spots.is_empty()):
+		_build_camp()
 	_process_hero(delta)
 
 
@@ -509,7 +513,7 @@ func _process_zombies(delta: float) -> void:
 		# otherwise straight at the survivor.
 		var dest := hero.position
 		z.reach = 34.0 * (1.4 if z.is_boss else 1.0)
-		if wall.blocks(z.position):
+		if at_camp() and wall.blocks(z.position):
 			dest = wall.front_point(z.position)
 			z.reach = 8.0
 		var way := FloorMap.path(z.position, dest)
@@ -570,7 +574,7 @@ func _on_zombie_attack(z: Zombie) -> void:
 	if wall.deployed and not wall.broken and z.position.distance_to(wall.front_point(z.position)) < 20.0:
 		wall.take_damage(dmg * z.wall_mult)
 		return
-	if wall.deployed and not wall.broken:
+	if wall.deployed and not wall.broken and at_camp():
 		# Fighting from behind standing cover.
 		dmg *= 1.0 - Balance.WALL_COVER_REDUCTION
 	dmg *= GameState.damage_taken_mult(z.lunge > 0.0)
@@ -596,6 +600,26 @@ func _on_wall_broke() -> void:
 # gold in the 방어 menu; everything built works all the time.
 
 var _mine_spots: Array[Vector2] = []
+## The floor's camp: the entrance spot every floor starts from. The
+## outpost stands there for the whole floor; the survivor falls back to
+## it (idle mode walks back on its own).
+var _camp := Vector2.ZERO
+## Where outpost placement measures from (the camp, or the survivor for
+## a thrown decoy).
+var _origin := Vector2.ZERO
+const CAMP_RADIUS := 70.0
+
+
+func at_camp() -> bool:
+	return hero.position.distance_to(_camp) <= CAMP_RADIUS
+
+
+## Builds the camp's outpost facing the way the zombies come in.
+func _build_camp() -> void:
+	_pack_gear()
+	_camp = FloorMap.START_SPOT
+	_origin = _camp
+	_deploy_gear(Vector2.UP)
 var _mine_rearm: Array[float] = []
 
 
@@ -607,7 +631,7 @@ func _deploy_gear(dir: Vector2) -> void:
 		main = routes[0]["dir"]
 	_threat_dir = main
 	var rot := Vector2.UP.angle_to(main)
-	wall.position = _fit(hero.position + main * 52.0, hero.position + main * 40.0)
+	wall.position = _fit(_origin + main * 52.0, _origin + main * 40.0)
 	wall.rotation = rot
 	wall.deployed = true
 	wall.visible = true
@@ -639,7 +663,7 @@ func _deploy_gear(dir: Vector2) -> void:
 					_mine_spots.append(spot)
 					break
 		if _mine_spots.is_empty():
-			_mine_spots.append(_fit(hero.position + main * 170.0, hero.position + main * 120.0))
+			_mine_spots.append(_fit(_origin + main * 170.0, _origin + main * 120.0))
 		for i in _mine_spots.size():
 			_mine_rearm.append(0.0)
 			_place_mine(i)
@@ -669,12 +693,12 @@ func _approach_routes() -> Array:
 		weight[r] = weight.get(r, 0) + 1
 	var by_dir := {}
 	for room in weight:
-		var c: Vector2 = FloorMap.ROOMS[room].get_center() if room >= 0 else hero.position + Vector2.UP * 300.0
-		var way := FloorMap.path(hero.position, c)
+		var c: Vector2 = FloorMap.ROOMS[room].get_center() if room >= 0 else _origin + Vector2.UP * 300.0
+		var way := FloorMap.path(_origin, c)
 		if way.is_empty():
 			continue
-		var first: Vector2 = way[0] if way[0].distance_to(hero.position) > 20.0 or way.size() == 1 else way[1]
-		var d := (first - hero.position).normalized()
+		var first: Vector2 = way[0] if way[0].distance_to(_origin) > 20.0 or way.size() == 1 else way[1]
+		var d := (first - _origin).normalized()
 		if d == Vector2.ZERO:
 			continue
 		# Routes leaving the same way share one entry.
@@ -691,7 +715,7 @@ func _approach_routes() -> Array:
 
 ## The point this far along a path from the survivor (on clear floor).
 func _along(way: Array, dist: float) -> Vector2:
-	var p := hero.position
+	var p := _origin
 	var left := dist
 	for q in way:
 		var seg: float = p.distance_to(q)
@@ -699,7 +723,7 @@ func _along(way: Array, dist: float) -> Vector2:
 			return _fit(p + (q - p).normalized() * left, p)
 		left -= seg
 		p = q
-	return _fit(p, hero.position)
+	return _fit(p, _origin)
 
 
 ## Wire across the doorway the main route goes through (if one is close),
@@ -707,29 +731,29 @@ func _along(way: Array, dist: float) -> Vector2:
 func _wire_spot(routes: Array, main: Vector2) -> Array:
 	if not routes.is_empty():
 		var way: Array = routes[0]["way"]
-		var prev := hero.position
+		var prev := _origin
 		for q in way:
 			for dpos in FloorMap.DOORS:
 				if dpos.x < 0.0:
 					continue
-				var d: float = hero.position.distance_to(dpos)
+				var d: float = _origin.distance_to(dpos)
 				if d < 110.0 or d > 340.0:
 					continue
 				# The door lies on this leg of the path.
 				if Geometry2D.get_closest_point_to_segment(dpos, prev, q).distance_to(dpos) < 30.0:
 					return [dpos, (q - prev).normalized()]
 			prev = q
-	var spot := _along(routes[0]["way"], 130.0) if not routes.is_empty() else _fit(hero.position + main * 130.0, hero.position + main * 90.0)
+	var spot := _along(routes[0]["way"], 130.0) if not routes.is_empty() else _fit(_origin + main * 130.0, _origin + main * 90.0)
 	return [spot, main]
 
 
 ## Beside the survivor, on the side with a wall closer, a step back.
 func _turret_spot(main: Vector2) -> Vector2:
-	var best := hero.position - main * 30.0
+	var best := _origin - main * 30.0
 	var best_d := INF
 	for side in [-1.0, 1.0]:
 		var side_dir: Vector2 = main.rotated(side * PI / 2.0)
-		var p := hero.position + side_dir * 58.0 - main * 14.0
+		var p := _origin + side_dir * 58.0 - main * 14.0
 		if not _clear_spot(p, 18.0):
 			continue
 		var reach := FloorMap.clip(p, p + side_dir * 400.0).distance_to(p)
@@ -905,6 +929,7 @@ func _blast(at: Vector2, radius: float, dmg: float, label: String) -> void:
 ## A beeping decoy up the main approach: zombies around it go for it
 ## instead of the survivor for a few seconds (bosses ignore it).
 func _throw_decoy() -> void:
+	_origin = hero.position
 	var routes := _approach_routes()
 	var at := hero.position
 	if not routes.is_empty():
@@ -1166,17 +1191,17 @@ func _flank_threat() -> Zombie:
 	var best: Zombie = null
 	var best_score := INF
 	for z in _zombies():
-		if not _can_see(z, Balance.TURRET_RANGE):
+		var d := z.position.distance_to(turret.position)
+		if d > Balance.TURRET_RANGE or z.lurking or not z.is_alert() or not FloorMap.line_clear(turret.position, z.position):
 			continue
-		var d := z.position.distance_to(hero.position)
-		var off := absf(_threat_dir.angle_to(z.position - hero.position))
+		var off := absf(_threat_dir.angle_to(z.position - turret.position))
 		var score := d * (0.4 if off > 0.9 else 1.0)
 		if z == _target:
 			score *= 1.5
 		if score < best_score:
 			best_score = score
 			best = z
-	if best == null and in_boss and boss != null and boss.alive and _can_see(boss, Balance.TURRET_RANGE):
+	if best == null and in_boss and boss != null and boss.alive and boss.position.distance_to(turret.position) <= Balance.TURRET_RANGE and FloorMap.line_clear(turret.position, boss.position):
 		best = boss
 	return best
 
@@ -1259,7 +1284,6 @@ func set_manual(on: bool) -> void:
 	_manual_idle = 0.0
 	_route.clear()
 	if on:
-		_pack_gear()
 		_fighting = false
 
 
@@ -1414,13 +1438,14 @@ func _process_hero(delta: float) -> void:
 	if manual:
 		_process_manual(delta)
 		return
+	if not in_boss and hero.position.distance_to(_camp) > 16.0:
+		_return_to_camp(delta)
+		return
 	if _target != null:
 		_calm = 0.0
 		# Idle: the gear is set up once, toward the first threat, and then
 		# stays where it stands until the survivor moves on.
-		if not _fighting:
-			_fighting = true
-			_deploy_gear((_target.position - hero.position).normalized())
+		_fighting = true
 		hero.running = false
 		hero.in_cover = true
 		var on := _swing_aim(_target, delta)
@@ -1437,11 +1462,26 @@ func _process_hero(delta: float) -> void:
 	var coming := _nearest_charger()
 	if coming != null:
 		# Out of reach still: face it, gear toward it, wait for range.
-		var cdir := (coming.position - hero.position).normalized()
 		_swing_aim(coming, delta)
-		if not _fighting:
-			_fighting = true
-			_deploy_gear(cdir)
+
+
+## Idle mode away from the camp: run back to it, firing on the way only
+## at what blocks the path.
+func _return_to_camp(delta: float) -> void:
+	var way := FloorMap.path(hero.position, _camp)
+	var next := _camp
+	for w in way:
+		if w.distance_to(hero.position) >= 6.0:
+			next = w
+			break
+	var d := next - hero.position
+	var step := minf(RUN_SPEED * delta, d.length())
+	if step > 0.0:
+		hero.position += d.normalized() * step
+	hero.running = true
+	hero.in_cover = false
+	hero.aim_angle = lerp_angle(hero.aim_angle, d.angle(), minf(delta * 10.0, 1.0))
+	_attack_timer = minf(_attack_timer + delta, _fire_interval())
 
 
 func _room_has_zombies(room: int) -> bool:
@@ -1469,9 +1509,6 @@ func _process_manual(delta: float) -> void:
 		_manual_idle = 0.0
 	var moving := _move_manual(delta)
 	if moving:
-		if _fighting:
-			_fighting = false
-			_pack_gear()
 		if _target == null:
 			hero.aim_angle = lerp_angle(hero.aim_angle, stick.angle(), minf(delta * 8.0, 1.0))
 	if not _touching and not manual_locked:
@@ -1480,16 +1517,10 @@ func _process_manual(delta: float) -> void:
 			set_manual(false)
 	if _target == null:
 		_calm += delta
-		if _fighting and _calm >= FIGHT_COOLDOWN:
-			_fighting = false
-			_pack_gear()
 		return
 	_calm = 0.0
 	var dir := (_target.position - hero.position).normalized()
-	if not moving and not _fighting:
-		_fighting = true
-		_deploy_gear(dir)
-	hero.in_cover = not moving
+	hero.in_cover = not moving and at_camp()
 	var on := _swing_aim(_target, delta)
 	_attack_timer += delta
 	if _attack_timer >= _fire_interval() and not hero.firing and on:
