@@ -40,7 +40,7 @@ const RUN_SPEED := 190.0
 const STICK_RADIUS := 70.0
 const STICK_RUN_FROM := 0.6
 ## After letting go, idle mode takes over again after this long.
-const MANUAL_TIMEOUT := 5.0
+const MANUAL_TIMEOUT := 10.0
 const FIGHT_COOLDOWN := 1.2
 
 
