@@ -253,7 +253,7 @@ func _build_hud() -> void:
 	# One-hand layout (option G): the stick is fixed at the bottom right
 	# (drawn by the battle); the four skills fan out above-left of it,
 	# inside the right thumb's reach; the menus, used between fights, sit
-	# small at the bottom left; the mode switch tops the fan.
+	# small at the bottom left; the reload button (rounds left) tops the fan.
 	var y := 1222.0
 	_char_button = _hud_button("person", "캐릭터", Vector2(56, y), 78)
 	_bag_button = _hud_button("bag", "가방", Vector2(148, y), 78)
@@ -264,7 +264,7 @@ func _build_hud() -> void:
 	_mode_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mode_button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 	_mode_button.add_theme_font_size_override("font_size", 15)
-	_mode_button.pressed.connect(battle.toggle_manual_lock)
+	_mode_button.pressed.connect(battle.reload_now)
 	add_child(_mode_button)
 
 	var order := ["focus", "grenade", "aid", "decoy", "hide"]
@@ -328,13 +328,15 @@ func _open_screen(sc: Variant) -> void:
 # --- Refresh ---------------------------------------------------------------
 
 func _process(_delta: float) -> void:
-	var t := "고정" if battle.manual_locked else "직접" if battle.manual else "자동"
+	# Reload button: rounds left, "장전" while reloading (red).
+	var busy := battle.reload_left > 0.0
+	var t := "장전" if busy else "%d/%d" % [battle.ammo, battle.mag_size()]
 	if t != _mode_text:
 		_mode_text = t
 		_mode_button.text = t
-		_mode_button.icon = UiKit.icon("hand" if battle.manual else "auto", 24, Color.WHITE, 2.4)
-		var col := UiKit.ACCENT if not battle.manual else Color(0.04, 0.04, 0.05, 0.6)
-		UiKit.style_button(_mode_button, col, 40, 3, UiKit.WHITE if battle.manual else UiKit.ACCENT)
+		_mode_button.icon = UiKit.icon("mag", 24, Color.WHITE, 2.4)
+		var col := UiKit.ACCENT if busy else Color(0.04, 0.04, 0.05, 0.6)
+		UiKit.style_button(_mode_button, col, 40, 3, UiKit.ACCENT if busy else UiKit.WHITE)
 		for st in ["normal", "hover", "pressed", "focus"]:
 			var sb := _mode_button.get_theme_stylebox(st) as StyleBoxFlat
 			if sb:

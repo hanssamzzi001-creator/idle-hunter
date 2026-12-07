@@ -872,6 +872,12 @@ func mag_size() -> int:
 	return Balance.mag_size(GameState.weapon, int(GameState.equip["gloves"]))
 
 
+## Reload button: top up a part-empty magazine (not while hiding).
+func reload_now() -> void:
+	if ammo < mag_size() and reload_left <= 0.0 and not hiding():
+		_start_reload()
+
+
 func _start_reload() -> void:
 	if reload_left > 0.0:
 		return
@@ -879,8 +885,8 @@ func _start_reload() -> void:
 	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87), true)
 
 
-## Empty magazine: reload. A part-empty one is topped up once the fight
-## has been quiet a moment. A new gun or a bigger magazine starts full.
+## Empty magazine: reload by itself. A part-empty one only on the
+## reload button (reload_now). A new gun or a bigger magazine starts full.
 func _process_reload(delta: float) -> void:
 	var key := GameState.weapon + str(GameState.equip["gloves"])
 	if key != _mag_key:
@@ -892,8 +898,6 @@ func _process_reload(delta: float) -> void:
 		if reload_left <= 0.0:
 			reload_left = 0.0
 			ammo = mag_size()
-	elif ammo < mag_size() and _target == null and _calm >= Balance.TACTICAL_RELOAD_AFTER and not hiding():
-		_start_reload()
 	var r := 1.0 - reload_left / Balance.reload_time(GameState.weapon) if reload_left > 0.0 else 0.0
 	var a := float(ammo) / float(maxi(mag_size(), 1))
 	if not is_equal_approx(r, hero.reload_ratio) or not is_equal_approx(a, hero.ammo_ratio):

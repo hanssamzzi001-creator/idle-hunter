@@ -176,8 +176,6 @@ const SUITS := {
 ## raised by mag_comp so a base magazine keeps the old sustained DPS.
 const MAGAZINE := {"pistol": [12, 1.4], "smg": [30, 2.0], "rifle": [24, 2.2], "shotgun": [8, 2.4]}
 const MAG_SIZE_PER_LEVEL := 0.01
-## Out of a fight this long with a part-empty magazine: reload anyway.
-const TACTICAL_RELOAD_AFTER := 1.2
 
 
 static func mag_size(gun: String, part_level: int) -> int:
