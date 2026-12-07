@@ -648,7 +648,14 @@ func _deploy_gear(dir: Vector2) -> void:
 		turret.visible = true
 	_mine_spots.clear()
 	_mine_rearm.clear()
-	if int(GameState.defenses["mine"]) > 0:
+	if int(GameState.defenses["mine"]) > 0 and _camp_at_door():
+		# Camp on the street: the mines go in the yard between the wire
+		# at the door and the barricade, never inside behind the wall.
+		for off in [Vector2(0, 40), Vector2(-50, 44), Vector2(50, 44)]:
+			var spot: Vector2 = FloorMap.ENTRANCE + off
+			if _mine_spots.size() < Balance.MINE_SPOTS and FloorMap.walkable(spot):
+				_mine_spots.append(spot)
+	if int(GameState.defenses["mine"]) > 0 and _mine_spots.is_empty():
 		for r in routes:
 			if _mine_spots.size() >= Balance.MINE_SPOTS:
 				break
@@ -665,9 +672,14 @@ func _deploy_gear(dir: Vector2) -> void:
 					break
 		if _mine_spots.is_empty():
 			_mine_spots.append(_fit(_origin + main * 170.0, _origin + main * 120.0))
-		for i in _mine_spots.size():
-			_mine_rearm.append(0.0)
-			_place_mine(i)
+	for i in _mine_spots.size():
+		_mine_rearm.append(0.0)
+		_place_mine(i)
+
+
+## True when the camp stands on the street right outside the front door.
+func _camp_at_door() -> bool:
+	return FloorMap.ENTRANCE != Vector2.INF and _origin.distance_to(FloorMap.ENTRANCE) < 200.0
 
 
 func _pack_gear() -> void:
@@ -731,7 +743,7 @@ func _along(way: Array, dist: float) -> Vector2:
 ## else across the way in, a little ahead of the barricade.
 func _wire_spot(routes: Array, main: Vector2) -> Array:
 	# The camp's wire goes across the building's front door.
-	if FloorMap.ENTRANCE != Vector2.INF and _origin.distance_to(FloorMap.ENTRANCE) < 200.0:
+	if _camp_at_door():
 		return [FloorMap.ENTRANCE + Vector2(0, 14), Vector2.UP]
 	if not routes.is_empty():
 		var way: Array = routes[0]["way"]
