@@ -180,6 +180,8 @@ const OPT_CAPS := {"guard": 0.5, "ambush": 0.7, "quiet": 0.6, "quiet_shot": 0.6,
 ## Gear (이드): zombies drop only scrap; bosses always drop an item; a
 ## floor now and then has one item lying in a room to pick up.
 const MAP_LOOT_CHANCE := 0.12
+## A new floor starts quiet for this long: no zombie notices or wakes.
+const START_GRACE := 6.0
 const LOOT_PICKUP := 36.0
 const SCRAP_DROP_CHANCE := 0.35
 const GUN_DROP_SHARE := 0.4

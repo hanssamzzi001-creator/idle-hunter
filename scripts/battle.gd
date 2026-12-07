@@ -243,6 +243,8 @@ func _new_floor() -> void:
 	_pack_gear()
 	_threat_dir = Vector2.UP
 	_wake_timer = 2.0
+	start_grace = 0.0 if in_boss else Balance.START_GRACE
+	_grace_shown = -1
 	if "tour" in OS.get_cmdline_user_args():
 		_wake_timer = 9999.0
 	_target = null
@@ -354,13 +356,32 @@ func _process(delta: float) -> void:
 	if (wire.level > 0 and not wire.deployed) or (turret.level > 0 and not turret.deployed) \
 			or (int(GameState.defenses["mine"]) > 0 and _mine_spots.is_empty()):
 		_build_camp()
+	_process_grace(delta)
 	_process_hero(delta)
 	_process_reload(delta)
 	_process_loot()
 
 
+## Quiet seconds left at the start of a floor (countdown on screen).
+var start_grace := 0.0
+var _grace_shown := -1
+
+
+func _process_grace(delta: float) -> void:
+	if start_grace <= 0.0:
+		return
+	start_grace = maxf(start_grace - delta, 0.0)
+	var n := ceili(start_grace)
+	if n != _grace_shown and n > 0 and n <= 3:
+		_grace_shown = n
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 560)), str(n), Color("e8e8e8"), true)
+	elif n == 0 and _grace_shown != 0:
+		_grace_shown = 0
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 560)), "좀비가 깨어난다", Color("ff3a40"), true)
+
+
 func _wake_zombies(delta: float) -> void:
-	if manual or in_boss or _hide_left > 0.0:
+	if manual or in_boss or _hide_left > 0.0 or start_grace > 0.0:
 		return
 	var sleeping: Array[Zombie] = []
 	var awake := 0
@@ -517,6 +538,8 @@ func _process_zombies(delta: float) -> void:
 				z.goal = lure[1]
 			continue
 		if not z.is_alert():
+			if start_grace > 0.0:
+				continue
 			if z.lurking and z.position.distance_to(hero.position) < AMBUSH_RANGE \
 					and (FloorMap.room_of(z.position) == FloorMap.room_of(hero.position) or z.position.distance_to(hero.position) < 80.0):
 				_alert(z)
@@ -1481,6 +1504,8 @@ func _footstep_noise() -> float:
 
 ## A loud sound: every zombie that hears it charges.
 func _noise(at: Vector2, loudness: float) -> void:
+	if start_grace > 0.0:
+		return
 	for z in _zombies():
 		if _heard(at, z.position, loudness):
 			_alert(z)
