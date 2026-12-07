@@ -345,7 +345,6 @@ func _process(delta: float) -> void:
 	_process_turret(delta)
 	_process_mines(delta)
 	_process_skills(delta)
-	_update_hide_marker()
 	_process_hero(delta)
 
 
@@ -790,8 +789,10 @@ func can_cast(key: String) -> bool:
 
 ## Why a ready skill can't be used here ("" when it can).
 func skill_blocked(key: String) -> String:
+	# No hint on screen: finding a dark corner is the player's job; the
+	# button simply does nothing anywhere else.
 	if key == "hide" and _hide_left <= 0.0 and _hide_spot_near() == Vector2.INF:
-		return "구석 없음"
+		return "no_spot"
 	return ""
 
 
@@ -971,7 +972,6 @@ func _decoy_ring() -> void:
 ## Room corners and the sides of big furniture: where a survivor can
 ## press into the dark.
 var _hide_spots: Array[Vector2] = []
-var _hide_marker: Node2D
 
 
 func _find_hide_spots() -> void:
@@ -1013,27 +1013,6 @@ func _hide_spot_near() -> Vector2:
 		if p.distance_to(hero.position) <= Balance.HIDE_SPOT_RANGE and _spot_dark(p):
 			return p
 	return Vector2.INF
-
-
-## Shows the nearest usable spot while steering by hand: a dim bracket
-## that brightens once the survivor is in it.
-func _update_hide_marker() -> void:
-	if _hide_marker == null:
-		_hide_marker = Node2D.new()
-		_hide_marker.set_script(preload("res://scripts/hide_marker.gd"))
-		_fx_layer.add_child(_hide_marker)
-	var best := Vector2.INF
-	if manual and skill_unlocked("hide") and _hide_left <= 0.0:
-		var bd := 260.0
-		for p in _hide_spots:
-			var d := p.distance_to(hero.position)
-			if d < bd and _spot_dark(p):
-				bd = d
-				best = p
-	_hide_marker.visible = best != Vector2.INF
-	if _hide_marker.visible:
-		_hide_marker.position = best
-		_hide_marker.set("in_spot", best.distance_to(hero.position) <= Balance.HIDE_SPOT_RANGE)
 
 
 func _start_hide() -> void:

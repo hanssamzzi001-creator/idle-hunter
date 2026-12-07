@@ -357,7 +357,7 @@ const AGENT_SKILLS := {
 	"aid": {"name": "응급처치", "cd": 30.0, "unlock": 2, "desc": "체력 35% 회복"},
 	"decoy": {"name": "소음 미끼", "cd": 20.0, "unlock": 4, "desc": "삑삑대는 미끼로 주변 좀비를 5초간 끌어모음"},
 	"focus": {"name": "집중 사격", "cd": 25.0, "unlock": 6, "desc": "6초 동안 연사 1.6배"},
-	"hide": {"name": "숨기", "cd": 40.0, "unlock": 3, "manual": true, "desc": "어두운 방의 벽 구석·큰 가구 뒤에서만: 손전등 끄고 웅크리면 좀비가 못 보고 지나침"},
+	"hide": {"name": "숨기", "cd": 40.0, "unlock": 3, "manual": true, "desc": "어두운 곳의 벽 구석이나 큰 가구 옆에서 웅크리면 좀비가 못 보고 지나침"},
 }
 const AGENT_SKILL_ORDER: Array[String] = ["grenade", "aid", "hide", "decoy", "focus"]
 ## Hiding: chasers walk to where they last saw the survivor, look around
