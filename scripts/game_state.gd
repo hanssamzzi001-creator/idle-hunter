@@ -114,6 +114,20 @@ func item_rating(it: Dictionary) -> float:
 	return Balance.weapon_dps_mult(str(it["type"])) * Balance.gun_mult(int(it["grade"]), int(it["level"]))
 
 
+## Relative firepower of a gun item with its own parts and damage
+## option (grade, level, gun type, attack parts, 공격력 option).
+func gun_item_power(it: Dictionary) -> float:
+	var parts := gun_parts(it)
+	var lv := 0
+	for s in Balance.ATTACK_SLOTS:
+		lv += int(parts.get(s, 0))
+	var dmg := 0.0
+	for o in it.get("opts", []):
+		if o[0] == "dmg":
+			dmg += float(o[2]) / 100.0
+	return item_rating(it) * (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * lv) * (1.0 + dmg)
+
+
 func _best_item_of(key: String) -> Dictionary:
 	var w := worn_item("gun")
 	if not w.is_empty() and str(w["type"]) == key:
