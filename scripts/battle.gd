@@ -61,6 +61,10 @@ var _entities: Node2D
 var _ground_fx: Node2D
 var _fx_layer: Node2D
 var _attack_timer := 0.0
+## Magazine: rounds left, reload time left, and the gun/part they are for.
+var ammo := 0
+var reload_left := 0.0
+var _mag_key := ""
 signal skill_cast(key: String)
 var _boss_delay := 0.0
 var _boss_time := 0.0
@@ -351,6 +355,7 @@ func _process(delta: float) -> void:
 			or (int(GameState.defenses["mine"]) > 0 and _mine_spots.is_empty()):
 		_build_camp()
 	_process_hero(delta)
+	_process_reload(delta)
 
 
 func _wake_zombies(delta: float) -> void:
@@ -863,6 +868,40 @@ func cast_skill(key: String) -> bool:
 
 
 ## Seconds between shots right now (focus fire doubles the rate).
+func mag_size() -> int:
+	return Balance.mag_size(GameState.weapon, int(GameState.equip["gloves"]))
+
+
+func _start_reload() -> void:
+	if reload_left > 0.0:
+		return
+	reload_left = Balance.reload_time(GameState.weapon)
+	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87), true)
+
+
+## Empty magazine: reload. A part-empty one is topped up once the fight
+## has been quiet a moment. A new gun or a bigger magazine starts full.
+func _process_reload(delta: float) -> void:
+	var key := GameState.weapon + str(GameState.equip["gloves"])
+	if key != _mag_key:
+		_mag_key = key
+		ammo = mag_size()
+		reload_left = 0.0
+	if reload_left > 0.0:
+		reload_left -= delta
+		if reload_left <= 0.0:
+			reload_left = 0.0
+			ammo = mag_size()
+	elif ammo < mag_size() and _target == null and _calm >= Balance.TACTICAL_RELOAD_AFTER and not hiding():
+		_start_reload()
+	var r := 1.0 - reload_left / Balance.reload_time(GameState.weapon) if reload_left > 0.0 else 0.0
+	var a := float(ammo) / float(maxi(mag_size(), 1))
+	if not is_equal_approx(r, hero.reload_ratio) or not is_equal_approx(a, hero.ammo_ratio):
+		hero.reload_ratio = r
+		hero.ammo_ratio = a
+		hero.queue_redraw()
+
+
 func _fire_interval() -> float:
 	return GameState.fire_interval() / (Balance.FOCUS_RATE if _focus_left > 0.0 else 1.0)
 
@@ -1454,9 +1493,7 @@ func _process_hero(delta: float) -> void:
 	if manual:
 		_process_manual(delta)
 		return
-	if not in_boss and hero.position.distance_to(_camp) > 16.0:
-		_return_to_camp(delta)
-		return
+	# Idle waits where it stands (it no longer runs back to the camp).
 	if _target != null:
 		_calm = 0.0
 		# Idle: the gear is set up once, toward the first threat, and then
@@ -1466,12 +1503,13 @@ func _process_hero(delta: float) -> void:
 		hero.in_cover = true
 		var on := _swing_aim(_target, delta)
 		_attack_timer += delta
-		if _attack_timer >= _fire_interval() and not hero.firing and on:
+		if _attack_timer >= _fire_interval() and not hero.firing and on and reload_left <= 0.0:
 			_attack_timer = 0.0
 			_fire_at(_target)
 		return
 	# Idle mode: hold this spot with the gear set out; the floor's zombies
 	# come out to it a few at a time (see _wake_zombies).
+	_calm += delta
 	hero.running = false
 	hero.in_cover = true
 	_attack_timer = minf(_attack_timer + delta, _fire_interval())
@@ -1479,25 +1517,6 @@ func _process_hero(delta: float) -> void:
 	if coming != null:
 		# Out of reach still: face it, gear toward it, wait for range.
 		_swing_aim(coming, delta)
-
-
-## Idle mode away from the camp: run back to it, firing on the way only
-## at what blocks the path.
-func _return_to_camp(delta: float) -> void:
-	var way := FloorMap.path(hero.position, _camp)
-	var next := _camp
-	for w in way:
-		if w.distance_to(hero.position) >= 6.0:
-			next = w
-			break
-	var d := next - hero.position
-	var step := minf(RUN_SPEED * delta, d.length())
-	if step > 0.0:
-		hero.position += d.normalized() * step
-	hero.running = true
-	hero.in_cover = false
-	hero.aim_angle = lerp_angle(hero.aim_angle, d.angle(), minf(delta * 10.0, 1.0))
-	_attack_timer = minf(_attack_timer + delta, _fire_interval())
 
 
 func _room_has_zombies(room: int) -> bool:
@@ -1539,7 +1558,7 @@ func _process_manual(delta: float) -> void:
 	hero.in_cover = not moving and at_camp()
 	var on := _swing_aim(_target, delta)
 	_attack_timer += delta
-	if _attack_timer >= _fire_interval() and not hero.firing and on:
+	if _attack_timer >= _fire_interval() and not hero.firing and on and reload_left <= 0.0:
 		_attack_timer = 0.0
 		_fire_at(_target)
 
@@ -1603,6 +1622,9 @@ func _aim_point(z: Zombie) -> Vector2:
 
 func _fire_at(z: Zombie) -> void:
 	hero.shoot()
+	ammo -= 1
+	if ammo <= 0:
+		_start_reload()
 	var w := GameState.weapon_info()
 	var from := view.hero_muzzle() if view else hero.muzzle_position()
 	var pellets := int(w["pellets"])
@@ -1616,7 +1638,7 @@ func _fire_at(z: Zombie) -> void:
 	for i in pellets:
 		var t: Zombie = targets[0] if i < 3 or targets.size() == 1 else targets[1 + i % (targets.size() - 1)]
 		var crit := randf() < GameState.crit_chance()
-		var dmg := GameState.attack_power() * float(w["dmg"]) * randf_range(0.9, 1.1) * (GameState.crit_mult() if crit else 1.0)
+		var dmg := GameState.attack_power() * float(w["dmg"]) * Balance.mag_comp(GameState.weapon) * randf_range(0.9, 1.1) * (GameState.crit_mult() if crit else 1.0)
 		dmg *= _trait_mult(t)
 		var to := _aim_point(t)
 		if pellets > 1:

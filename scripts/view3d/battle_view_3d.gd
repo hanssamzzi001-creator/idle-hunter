@@ -559,33 +559,6 @@ func _build_hazards() -> void:
 		soot.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		soot.albedo_texture = glow
 		_flat(FloorMap.FIRES.map(func(r: Rect2) -> Rect2: return r.grow(25.0)), 0.025, soot, 0.0)
-	if FloorMap.HAZARD == "blackout":
-		# Red emergency lamps over the doors, the only light left on.
-		_lamp_mat = StandardMaterial3D.new()
-		_lamp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_lamp_mat.albedo_color = RED
-		var boxes: Array = []
-		for i in FloorMap.DOORS.size():
-			var d := FloorMap.DOORS[i]
-			if i == FloorMap.HALL:
-				continue
-			boxes.append([Vector3(0.16, 0.06, 0.16), Transform3D(Basis(), ground(d) + Vector3(0, 0.56, 0))])
-		_merged(boxes, _lamp_mat, _floor_root)
-		var glow_mat := StandardMaterial3D.new()
-		glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		glow_mat.albedo_texture = _radial_texture()
-		glow_mat.albedo_color = Color(0.9, 0.05, 0.08, 0.35)
-		var rects: Array = []
-		for i in FloorMap.DOORS.size():
-			if i != FloorMap.HALL:
-				rects.append(Rect2(FloorMap.DOORS[i] - Vector2(70, 70), Vector2(140, 140)))
-		_flat(rects, 0.035, glow_mat, 0.0)
-		_fire_mats.append(glow_mat)
-		glow_mat.set_meta("base", glow_mat.albedo_color)
-		glow_mat.set_meta("phase", 0.0)
-		glow_mat.set_meta("slow", true)
 
 
 var _radial: ImageTexture
@@ -789,7 +762,7 @@ func _sync_defenses(delta: float) -> void:
 		n.scale = Vector3.ONE * 0.008 * m.scale.x
 		var led := n.find_child("led", true, false) as Node3D
 		if led:
-			led.visible = m.armed and fmod(_time + float(id % 7) * 0.1, 0.8) < 0.4
+			led.visible = false  # 이드: no red dots on the floor
 	for id in _mines.keys():
 		if not seen.has(id):
 			(_mines[id] as Node3D).queue_free()
