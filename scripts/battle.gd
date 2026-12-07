@@ -150,6 +150,7 @@ func _ready() -> void:
 	_sync_defenses()
 	wall.refill()
 	GameState.changed.connect(_sync_defenses)
+	GameState.item_dropped.connect(_on_item_dropped)
 	GameState.weapon_unlocked.connect(func(key: String) -> void:
 		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "새 무기 획득: " + str(Balance.WEAPONS[key]["name"]) + ("" if GameState.weapon == key else " (가방에서 장착)"), Color("ff5a60"), true))
 	_pack_gear()
@@ -487,7 +488,7 @@ func _heard(from: Vector2, to: Vector2, loudness: float) -> bool:
 
 ## Quieter with better boots (전투화).
 func step_noise() -> float:
-	return STEP_NOISE / (1.0 + 0.03 * int(GameState.equip["boots"])) * float(GameState.suit_info()["noise"])
+	return STEP_NOISE / (1.0 + 0.03 * int(GameState.equip["boots"])) * float(GameState.suit_info()["noise"]) * GameState.step_noise_mult()
 
 
 func _process_zombies(delta: float) -> void:
@@ -881,7 +882,7 @@ func reload_now() -> void:
 func _start_reload() -> void:
 	if reload_left > 0.0:
 		return
-	reload_left = Balance.reload_time(GameState.weapon)
+	reload_left = Balance.reload_time(GameState.weapon) * GameState.reload_mult()
 	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87), true)
 
 
@@ -898,7 +899,7 @@ func _process_reload(delta: float) -> void:
 		if reload_left <= 0.0:
 			reload_left = 0.0
 			ammo = mag_size()
-	var r := 1.0 - reload_left / Balance.reload_time(GameState.weapon) if reload_left > 0.0 else 0.0
+	var r := 1.0 - reload_left / (Balance.reload_time(GameState.weapon) * GameState.reload_mult()) if reload_left > 0.0 else 0.0
 	var a := float(ammo) / float(maxi(mag_size(), 1))
 	if not is_equal_approx(r, hero.reload_ratio) or not is_equal_approx(a, hero.ammo_ratio):
 		hero.reload_ratio = r
@@ -1388,6 +1389,15 @@ func _draw_stick() -> void:
 	_stick_draw.draw_circle(o + stick * STICK_RADIUS, 36.0, knob)
 
 
+## A gun or armor piece dropped: name it in its grade colour.
+func _on_item_dropped(it: Dictionary, kept: bool) -> void:
+	var g := int(it["grade"])
+	var t := "%s등급 %s 획득" % [Balance.GRADE_LETTERS[g], GameState.item_name(it)]
+	if not kept:
+		t += " (가방 가득: 고철로)"
+	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), t, Balance.grade_color(g), true)
+
+
 ## Steer by the stick, sliding along walls. Returns true while moving.
 func _move_manual(delta: float) -> bool:
 	var amount := stick.length()
@@ -1396,7 +1406,7 @@ func _move_manual(delta: float) -> bool:
 		return false
 	var run := amount >= STICK_RUN_FROM or not _tour.is_empty()
 	var speed := RUN_SPEED if run else SNEAK_SPEED * clampf(amount / STICK_RUN_FROM, 0.4, 1.0)
-	speed *= float(GameState.suit_info()["speed"]) * FloorMap.speed_at(hero.position)
+	speed *= float(GameState.suit_info()["speed"]) * FloorMap.speed_at(hero.position) * GameState.move_speed_mult()
 	var step := stick.normalized() * speed * delta
 	var p := hero.position
 	if FloorMap.walkable(p + step):
@@ -1481,7 +1491,7 @@ func _process_hero(delta: float) -> void:
 	aim_subject = null
 	if _nearest_charger() == null and not in_boss:
 		wall.repair(delta)
-	_hero_hp = minf(_hero_hp + _hero_hp_max * Balance.HERO_REGEN_PER_SEC * delta, _hero_hp_max)
+	_hero_hp = minf(_hero_hp + _hero_hp_max * (Balance.HERO_REGEN_PER_SEC + GameState.opt("regen")) * delta, _hero_hp_max)
 	hero.hp_ratio = _hero_hp / _hero_hp_max
 	visited[FloorMap.room_of(hero.position)] = true
 	if _target == null or not is_instance_valid(_target) or not _target.alive or not _can_see(_target):
@@ -1644,6 +1654,8 @@ func _fire_at(z: Zombie) -> void:
 		var crit := randf() < GameState.crit_chance()
 		var dmg := GameState.attack_power() * float(w["dmg"]) * Balance.mag_comp(GameState.weapon) * randf_range(0.9, 1.1) * (GameState.crit_mult() if crit else 1.0)
 		dmg *= _trait_mult(t)
+		if t.is_boss:
+			dmg *= GameState.boss_damage_mult()
 		var to := _aim_point(t)
 		if pellets > 1:
 			to += Vector2(randf_range(-10, 10), randf_range(-8, 8))
@@ -1711,10 +1723,13 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		_target = null
 	if was_boss:
 		_end_boss(true)
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "층 클리어!  코어 +%d" % Balance.boss_cores(stage), Color("e8e8e8"), true)
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "층 클리어!", Color("e8e8e8"), true)
 		_reset_delay = 1.6
 	else:
 		GameState.register_kill()
+		var got := GameState.zombie_drop(stage)
+		if got > 0:
+			DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -44), "고철 +%d" % got, Color("b8bcc4"))
 		_reinforce()
 
 

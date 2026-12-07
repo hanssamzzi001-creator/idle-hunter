@@ -914,8 +914,8 @@ func _gun_signature() -> String:
 func _on_gear_changed() -> void:
 	if _gun_signature() != _gun_kind:
 		_build_gun_mesh()
-	if Balance.equip_grade(GameState.equip["helmet"]) != _helmet_tier or Balance.equip_grade(GameState.equip["armor"]) != _vest_tier \
-			or Balance.equip_grade(GameState.equip["boots"]) != _boots_grade or GameState.suit != _suit:
+	if GameState.armor_grade("helmet") != _helmet_tier or GameState.armor_grade("armor") != _vest_tier \
+			or GameState.armor_grade("boots") != _boots_grade or GameState.suit != _suit:
 		_build_armor()
 
 
@@ -1006,9 +1006,9 @@ func _build_armor() -> void:
 	for n in _armor_nodes:
 		n.queue_free()
 	_armor_nodes.clear()
-	_helmet_tier = Balance.equip_grade(GameState.equip["helmet"])
-	_vest_tier = Balance.equip_grade(GameState.equip["armor"])
-	_boots_grade = Balance.equip_grade(GameState.equip["boots"])
+	_helmet_tier = GameState.armor_grade("helmet")
+	_vest_tier = GameState.armor_grade("armor")
+	_boots_grade = GameState.armor_grade("boots")
 	_suit = GameState.suit
 	var k := (HERO_HEIGHT / 1.85) / hero3d.model_scale
 	# The suit sets the outline seen from above: a dark slim scout, the

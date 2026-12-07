@@ -74,6 +74,27 @@ func _ready() -> void:
 	_debug_args()
 
 
+## A bag for screenshots: a worn rifle and armor of this grade, plus
+## a spread of drops (seeded, so shots repeat).
+func _debug_bag(grade: int, lv: int) -> void:
+	seed(7)
+	var gs := GameState
+	gs.items = []
+	gs._next_id = 1
+	var rifle := gs.new_item("gun", "rifle", grade, lv)
+	gs.items.append(rifle)
+	gs.worn["gun"] = int(rifle["id"])
+	for slot in Balance.ARMOR_PARTS:
+		var it := gs.new_item(slot, "", maxi(grade - 1, 0), lv - 6)
+		gs.items.append(it)
+		gs.worn[slot] = int(it["id"])
+	for k in [["gun", "smg", grade], ["gun", "pistol", 0], ["gun", "rifle", grade], ["helmet", "", 0], ["gun", "pistol", 1],
+			["armor", "", grade], ["boots", "", 0], ["gun", "smg", 0], ["armor", "", maxi(grade - 1, 0)], ["helmet", "", maxi(grade - 1, 0)]]:
+		gs.items.append(gs.new_item(k[0], k[1], k[2], 1 + randi() % 8))
+	gs._sync_equip()
+	randomize()
+
+
 ## Screenshot switches: -- rich / late (mid-game saves, not stored) and
 ## ui=char|bag|defense to open a menu.
 func _debug_args() -> void:
@@ -82,11 +103,12 @@ func _debug_args() -> void:
 		GameState.level = 20
 		GameState.stage = 18
 		GameState.gold = 52000.0
+		GameState.scrap = 140
 		GameState.stat_points = 3
 		GameState.stats = {"atk": 14, "hp": 10, "crit": 7}
 		GameState.max_stage = 18
-		GameState.weapon = "rifle"
-		GameState.equip = {"weapon": 14, "gloves": 9, "ring": 8, "silencer": 5, "helmet": 11, "armor": 10, "boots": 7}
+		GameState.equip = {"weapon": 14, "gloves": 9, "ring": 8, "silencer": 5, "helmet": 0, "armor": 0, "boots": 0}
+		_debug_bag(1, 18)
 		GameState.defenses = {"wall": 4, "turret": 0, "mine": 0, "wire": 0}
 		GameState.changed.emit()
 	if "late" in args:
@@ -95,11 +117,10 @@ func _debug_args() -> void:
 		GameState.stage = 35
 		GameState.max_stage = 35
 		GameState.gold = 2.0e5
-		GameState.cores = 12
+		GameState.scrap = 400
 		GameState.stats = {"atk": 40, "hp": 30, "crit": 17}
-		GameState.weapon = "rifle"
-		GameState.guns["rifle"] = [1, 4]
-		GameState.equip = {"weapon": 24, "gloves": 22, "ring": 22, "silencer": 20, "helmet": 21, "armor": 21, "boots": 20}
+		GameState.equip = {"weapon": 24, "gloves": 22, "ring": 22, "silencer": 20, "helmet": 0, "armor": 0, "boots": 0}
+		_debug_bag(2, 24)
 		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
 		GameState.changed.emit()
 	for a in args:
@@ -109,8 +130,20 @@ func _debug_args() -> void:
 				_open_screen(sc)
 	if "tab2" in args:
 		_bag_screen._pick_tab(1)
-	if "next" in args:
-		_bag_screen._step(1)
+	if "pick" in args:
+		# Look at the first bag item that is not worn.
+		for it in GameState.items:
+			if not GameState.is_worn(int(it["id"])) and (it["kind"] == "gun") == (_bag_screen._tab == 0):
+				_bag_screen._pick_item(int(it["id"]))
+				break
+	if "merge" in args:
+		_bag_screen.merger.open(int(GameState.worn["gun"]))
+		var mats := []
+		for it in GameState.items:
+			if not GameState.is_worn(int(it["id"])) and it["kind"] == "gun" and int(it["grade"]) == int(GameState.worn_item("gun")["grade"]) and mats.size() < 1:
+				mats.append(int(it["id"]))
+		for m in mats:
+			_bag_screen.merger._toggle(m)
 	if "detail" in args:
 		_bag_screen.detail.open(GameState.weapon)
 

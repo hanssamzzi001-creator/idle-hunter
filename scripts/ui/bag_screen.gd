@@ -1,315 +1,426 @@
 class_name BagScreen
 extends MenuScreen
-## 가방: swipe through gun (or suit) cards, equip from the card, and
-## upgrade the parts below with the big action button.
+## 가방: the worn gun (or armor piece) on a card with its random options,
+## the bag of dropped items below. Tap a bag item to look at it and wear
+## it; 합성 merges three of the same grade into the next grade. Gun parts
+## (총열·탄창·조준경·소음기) sit between the card and the bag.
 
-const CARD_X := 110.0
-const CARD_W := 500.0
-const CARD_Y := 190.0
-const CARD_H := 540.0
+const CARD_Y := 196.0
+const ARMOR_CARD_Y := 304.0
+const GUN_ART_H := 136.0
+const OPT_ROW_H := 31.0
+## The bag fills down to just above the big button.
+const GRID_BOTTOM := 1136.0
 
 var _tab := 0
-var _index := {0: 0, 1: 0}
-var _part := {0: "ring", 1: "armor"}
+## Item on the card (-1 = the worn one) and the armor slot shown.
+var _view := -1
+var _armor_slot := "armor"
+## A selected gun part ("" = the card's item).
+var _part := ""
 var _tabs: Array[Button]
+var _info: Label
 var _card: PanelContainer
-var _card_status: Label
-var _card_name: Label
-var _card_art: CenterContainer
-var _bars: Array = []
-var _card_desc: Label
-var _card_button: Button
-var _peek_l: PanelContainer
-var _peek_r: PanelContainer
-var _dots: HBoxContainer
-var _parts_title: Label
-var _tiles := {}
-var _part_info: Label
-var _drag_from := -1.0
-## Grade of the gun on the card; S and above make its frame shine.
-var _glow_grade := -1
-var _glow_t := 0.0
+var _body: Control
+var _row: Control
+var _grid_title: Label
+var _grid: GridContainer
+var _scroll: ScrollContainer
+var _note := ""
+var _note_t := 0.0
 var detail := WeaponDetail.new()
+var merger := MergeScreen.new()
 
 
 func _init() -> void:
 	super()
 	_tabs = make_tabs(["총", "방어구"], 128, _pick_tab)
 
-	_peek_l = _make_peek(Vector2(-126, CARD_Y + 30))
-	_peek_r = _make_peek(Vector2(626, CARD_Y + 30))
-	_peek_l.gui_input.connect(_peek_input.bind(-1))
-	_peek_r.gui_input.connect(_peek_input.bind(1))
-
 	_card = PanelContainer.new()
-	UiKit.place(_card, at(CARD_X, CARD_Y), Vector2(CARD_W, CARD_H))
-	_card.gui_input.connect(_card_input)
+	_card.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 22, 0, 2, UiKit.LINE))
 	add_child(_card)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 3)
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_card.add_child(col)
-	_card_status = UiKit.label("", 22, UiKit.ACCENT)
-	col.add_child(_card_status)
-	_card_name = UiKit.label("", 40)
-	col.add_child(_card_name)
-	_card_art = CenterContainer.new()
-	_card_art.custom_minimum_size = Vector2(0, 140)
-	_card_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(_card_art)
-	for i in 3:
-		var row := HBoxContainer.new()
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var l := UiKit.label("", 22, UiKit.DIM)
-		l.custom_minimum_size = Vector2(90, 0)
-		row.add_child(l)
-		var bar := ProgressBar.new()
-		bar.show_percentage = false
-		bar.max_value = 1.0
-		bar.step = 0.0
-		bar.custom_minimum_size = Vector2(0, 14)
-		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		bar.add_theme_stylebox_override("background", UiKit.box(Color("2a2a30"), 7, 0))
-		bar.add_theme_stylebox_override("fill", UiKit.box(Color("e0e0e4"), 7, 0))
-		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(bar)
-		col.add_child(row)
-		_bars.append([l, bar])
-	_card_desc = UiKit.label("", 20, UiKit.DIM)
-	_card_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_card_desc.custom_minimum_size = Vector2(0, 54)
-	col.add_child(_card_desc)
-	_card_button = Button.new()
-	_card_button.custom_minimum_size = Vector2(0, 56)
-	_card_button.add_theme_font_size_override("font_size", 24)
-	_card_button.pressed.connect(_card_pressed)
-	col.add_child(_card_button)
+	_body = Control.new()
+	_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card.add_child(_body)
+	_row = Control.new()
+	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiKit.place(_row, Vector2.ZERO, Vector2(720, 10))
+	add_child(_row)
 
-	_dots = HBoxContainer.new()
-	_dots.add_theme_constant_override("separation", 10)
-	_dots.alignment = BoxContainer.ALIGNMENT_CENTER
-	UiKit.place(_dots, at(0, CARD_Y + CARD_H + 18), Vector2(720, 12))
-	_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_dots)
+	_grid_title = UiKit.label("", 22)
+	add_child(_grid_title)
+	_info = UiKit.label("", 20, UiKit.DIM)
+	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	add_child(_info)
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(_scroll)
+	_grid = GridContainer.new()
+	_grid.columns = 6
+	_grid.add_theme_constant_override("h_separation", 9)
+	_grid.add_theme_constant_override("v_separation", 10)
+	_scroll.add_child(_grid)
 
-	_parts_title = UiKit.label("", 24, UiKit.DIM)
-	_parts_title.position = at(40, 776)
-	add_child(_parts_title)
-	for slot in Balance.GUN_PARTS + Balance.ARMOR_PARTS:
-		var icon_name: String = {"weapon": "barrel", "gloves": "mag", "ring": "scope", "silencer": "sil", "helmet": "helmet", "armor": "vest", "boots": "boot"}[slot]
-		var t := make_tile(icon_name, Vector2(150, 170))
-		t["button"].pressed.connect(_pick_part.bind(slot))
-		add_child(t["button"])
-		_tiles[slot] = t["button"]
-	_part_info = UiKit.label("", 22, Color("b8b8c0"))
-	_part_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UiKit.place(_part_info, at(40, 1012), Vector2(640, 60))
-	add_child(_part_info)
-	action.pressed.connect(func() -> void: GameState.upgrade_equip(_part[_tab]))
-	# The big gun window sits over this screen (same frame as the screen).
+	action.pressed.connect(_act)
 	detail.position = Vector2.ZERO
 	add_child(detail)
+	add_child(merger)
+	merger.merged.connect(func(id: int) -> void:
+		var it := GameState.item_by_id(id)
+		_view = id
+		_note = "%s등급 %s 합성 완료!" % [Balance.GRADE_LETTERS[int(it["grade"])], GameState.item_name(it)]
+		_note_t = 2.5
+		refresh())
 
 
-func _make_peek(p: Vector2) -> PanelContainer:
-	var pc := PanelContainer.new()
-	pc.add_theme_stylebox_override("panel", UiKit.box(Color("15151a"), 22, 8, 2, UiKit.LINE))
-	UiKit.place(pc, at(p.x, p.y), Vector2(220, CARD_H - 60))
-	var col := VBoxContainer.new()
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pc.add_child(col)
-	col.add_child(UiKit.label("", 20, UiKit.DIM))
-	col.add_child(UiKit.label("", 22, Color(1, 1, 1, 0.5)))
-	add_child(pc)
-	return pc
-
-
-func _keys() -> Array:
-	return Balance.WEAPON_ORDER if _tab == 0 else Balance.SUIT_ORDER
+func open() -> void:
+	_view = -1
+	_part = ""
+	merger.visible = false
+	refresh()
 
 
 func _pick_tab(i: int) -> void:
 	_tab = i
+	_view = -1
+	_part = ""
+	refresh()
+
+
+func _slot() -> String:
+	return "gun" if _tab == 0 else _armor_slot
+
+
+## The item on the card: the one tapped in the bag, else the worn one.
+func _shown() -> Dictionary:
+	var gs := GameState
+	var it := gs.item_by_id(_view)
+	if it.is_empty() or str(it["kind"]) != _slot():
+		_view = -1
+		it = gs.worn_item(_slot())
+	return it
+
+
+func _pick_item(id: int) -> void:
+	var it := GameState.item_by_id(id)
+	if it.is_empty():
+		return
+	if _tab == 1:
+		_armor_slot = str(it["kind"])
+	_view = -1 if GameState.is_worn(id) else id
+	_part = ""
 	refresh()
 
 
 func _pick_part(slot: String) -> void:
-	_part[_tab] = slot
+	_part = "" if _part == slot else slot
 	refresh()
 
 
-func _step(d: int) -> void:
-	_index[_tab] = clampi(_index[_tab] + d, 0, _keys().size() - 1)
+func _pick_armor(slot: String) -> void:
+	_armor_slot = slot
+	_view = -1
 	refresh()
 
 
-func _peek_input(e: InputEvent, d: int) -> void:
-	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		_step(d)
+func _next_suit() -> void:
+	var gs := GameState
+	var i := Balance.SUIT_ORDER.find(gs.suit)
+	for n in range(1, Balance.SUIT_ORDER.size() + 1):
+		var k: String = Balance.SUIT_ORDER[(i + n) % Balance.SUIT_ORDER.size()]
+		if gs.suit_owned(k):
+			gs.equip_suit(k)
+			break
+	refresh()
 
 
-## Swipe the card left or right to see the next one.
-func _card_input(e: InputEvent) -> void:
-	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
-		if e.pressed:
-			_drag_from = e.position.x
-		elif _drag_from >= 0.0:
-			var dx: float = e.position.x - _drag_from
-			_drag_from = -1.0
-			if absf(dx) > 60.0:
-				_step(-1 if dx > 0 else 1)
-			elif absf(dx) < 16.0 and _tab == 0 and _card_art.get_rect().has_point(e.position - _card_art.get_parent().position):
-				detail.open(_keys()[_index[0]])
-
-
-## Equip the card's gun or suit; on the worn gun, upgrade or promote it.
-func _card_pressed() -> void:
-	var key: String = _keys()[_index[_tab]]
-	if _tab == 0:
-		if GameState.weapon == key:
-			GameState.upgrade_gun(key)
-		else:
-			GameState.equip_weapon(key)
+## The big button: level the worn item or the picked part, or wear the
+## bag item on the card.
+func _act() -> void:
+	var gs := GameState
+	if _part != "":
+		gs.upgrade_equip(_part)
 	else:
-		GameState.equip_suit(key)
-
-
-func open() -> void:
-	# Start on what is worn now.
-	_index[0] = Balance.WEAPON_ORDER.find(GameState.weapon)
-	_index[1] = Balance.SUIT_ORDER.find(GameState.suit)
+		var it := _shown()
+		if it.is_empty():
+			return
+		if gs.is_worn(int(it["id"])):
+			gs.level_item(int(it["id"]))
+		else:
+			gs.equip_item(int(it["id"]))
+			_view = -1
 	refresh()
+
+
+func _process(delta: float) -> void:
+	if _note_t > 0.0:
+		_note_t -= delta
+		if _note_t <= 0.0 and visible:
+			refresh()
 
 
 func refresh() -> void:
 	var gs := GameState
-	_glow_grade = -1
-	_card.self_modulate = Color.WHITE
 	style_tabs(_tabs, _tab)
-	var keys := _keys()
-	var i: int = _index[_tab]
-	var key: String = keys[i]
-	var info: Dictionary = Balance.WEAPONS[key] if _tab == 0 else Balance.SUITS[key]
-	var owned: bool = gs.weapon_owned(key) if _tab == 0 else gs.suit_owned(key)
-	var worn: bool = (gs.weapon == key) if _tab == 0 else (gs.suit == key)
-	var unlock := Balance.stage_label(int(info["unlock"]))
+	if merger.visible:
+		merger.refresh()
+	_info.text = _note if _note_t > 0.0 else "고철 %d  ·  가방 %d / %d" % [gs.scrap, gs.items.size(), Balance.BAG_MAX]
+	_info.add_theme_color_override("font_color", UiKit.GOLD if _note_t > 0.0 else UiKit.DIM)
+	var it := _shown()
+	var cy := CARD_Y if _tab == 0 else ARMOR_CARD_Y
+	var ch := _card_height(it)
+	UiKit.place(_card, at(24, cy), Vector2(672, ch))
+	_build_card(it)
+	# Gun parts under the gun card; then the bag down to the button.
+	var y := cy + ch + 12.0
+	_build_row(y)
+	if _tab == 0:
+		y += 102.0
+	UiKit.place(_grid_title, at(28, y + 2), Vector2(420, 30))
+	UiKit.place(_info, at(376, y + 4), Vector2(320, 30))
+	UiKit.place(_scroll, at(24, y + 40), Vector2(676, GRID_BOTTOM - y - 40))
+	_build_grid()
+	_build_action(it)
 
-	_card.add_theme_stylebox_override("panel", UiKit.box(Color("1f1f24") if owned else Color("16161a"), 26, 26, 3 if worn else 2, UiKit.ACCENT if worn else UiKit.LINE))
-	_card_status.text = "장착 중" if worn else "보유" if owned else "%s 도달 시 획득" % unlock
-	_card_status.add_theme_color_override("font_color", UiKit.ACCENT if worn else UiKit.DIM)
-	if _tab == 0 and owned:
-		var g := gs.gun_grade(key)
-		_card_status.text += "  ·  %s등급 %d/%d단계" % [Balance.GRADE_LETTERS[g], gs.gun_level(key), Balance.GUN_LEVELS_PER_GRADE]
-		var gc := Balance.grade_color(g)
-		_card.add_theme_stylebox_override("panel", UiKit.box(Color("1f1f24"), 26, 26, 4 if g >= Balance.GRADE_GLOW_FROM else 3, gc))
-		_glow_grade = g
-		_card_status.add_theme_color_override("font_color", Color(Balance.GUN_GRADE_COLORS[g]))
-	_card_name.text = str(info["name"])
-	for c in _card_art.get_children():
+
+## Tall enough for the art, the stat line and every option row.
+func _card_height(it: Dictionary) -> float:
+	if it.is_empty():
+		return 100.0
+	var rows: int = it["opts"].size() + (1 if it["opts"].size() < Balance.OPT_LINES[-1] and int(it["grade"]) < Balance.GRADE_LETTERS.size() - 1 else 0)
+	var top := 88.0 + (GUN_ART_H + 6.0 + 34.0 if it["kind"] == "gun" else 38.0) + 26.0
+	return maxf(top + rows * OPT_ROW_H + 16.0, 0.0 if it["kind"] == "gun" else 200.0)
+
+
+func _build_card(it: Dictionary) -> void:
+	var gs := GameState
+	for c in _body.get_children():
+		c.queue_free()
+	if it.is_empty():
+		var none := UiKit.label("%s 없음 · 좀비·상자·보스가 떨어뜨려요" % Balance.ITEM_NAMES.get(_slot(), "장비"), 24, UiKit.DIM)
+		none.position = Vector2(24, 30)
+		_body.add_child(none)
+		_card.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 22, 0, 2, UiKit.LINE))
+		return
+	var g := int(it["grade"])
+	var gc := Balance.grade_color(g)
+	var worn := gs.is_worn(int(it["id"]))
+	_card.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 22, 0, 3 if worn else 2, gc if worn else UiKit.LINE))
+	var badge := UiKit.label(Balance.GRADE_LETTERS[g], 30 if g < 7 else 22, Color("111114"))
+	badge.add_theme_stylebox_override("normal", UiKit.box(gc, 12, 0))
+	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	UiKit.place(badge, Vector2(20, 18), Vector2(58, 58))
+	_body.add_child(badge)
+	var title := UiKit.label(gs.item_name(it), 32)
+	title.position = Vector2(92, 12)
+	_body.add_child(title)
+	var sub := UiKit.label("%s등급 · Lv.%d / %d · %s" % [Balance.GRADE_LETTERS[g], int(it["level"]), gs.item_cap(it), "장착 중" if worn else "가방"], 20, UiKit.ACCENT if worn else UiKit.DIM)
+	sub.position = Vector2(92, 54)
+	_body.add_child(sub)
+	# Merge (and scrap for bag items) on the card's top right.
+	var bx := 672.0 - 24.0
+	if not worn:
+		var sal := _small_button("분해", Color("2a2a30"))
+		bx -= 96.0
+		sal.position = Vector2(bx, 20)
+		sal.pressed.connect(_salvage.bind(int(it["id"])))
+		_body.add_child(sal)
+		bx -= 10.0
+	var mg := _small_button("합성", Color("2a2a30"), gc)
+	bx -= 96.0
+	mg.position = Vector2(bx, 20)
+	mg.disabled = g >= Balance.GRADE_LETTERS.size() - 1
+	mg.pressed.connect(func() -> void: merger.open(int(it["id"])))
+	_body.add_child(mg)
+
+	var y := 88.0
+	if it["kind"] == "gun":
+		var gv := GunView.new()
+		gv.custom_minimum_size = Vector2(620, GUN_ART_H)
+		gv.size = Vector2(620, GUN_ART_H)
+		gv.position = Vector2(26, y)
+		gv.add_hint()
+		gv.show_gun(str(it["type"]), gs.equip)
+		gv.mouse_filter = Control.MOUSE_FILTER_STOP
+		gv.gui_input.connect(_gun_input.bind(str(it["type"])))
+		_body.add_child(gv)
+		y += GUN_ART_H + 6.0
+		var info: Dictionary = Balance.WEAPONS[it["type"]]
+		var stat := UiKit.label("초당 피해 x%.2f · 사거리 %d · 탄창 %d · 재장전 %.1f초" % [gs.item_rating(it), int(info["range"]), Balance.mag_size(str(it["type"]), int(gs.equip["gloves"])), Balance.reload_time(str(it["type"]))], 20, Color("c8c8d0"))
+		stat.position = Vector2(24, y)
+		_body.add_child(stat)
+		y += 34.0
+	else:
+		var lv := int(it["level"])
+		var tr := TextureRect.new()
+		tr.texture = UiKit.icon({"helmet": "helmet", "armor": "vest", "boots": "boot"}[it["kind"]], 84, Color(1, 1, 1, 0.9), 1.6)
+		tr.position = Vector2(672 - 24 - 84, 84)
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_body.add_child(tr)
+		var base_txt := ""
+		match str(it["kind"]):
+			"armor":
+				base_txt = "받는 피해 -%d%%" % roundi(Balance.vest_reduction(lv) * 100.0)
+			"helmet":
+				base_txt = "기습 피해 -%d%%" % roundi(Balance.helmet_ambush(lv) * 100.0)
+			"boots":
+				base_txt = "발소리 -%d%%" % roundi((1.0 - 1.0 / (1.0 + 0.03 * lv)) * 100.0)
+		var stat := UiKit.label("기본: 체력 +%d%% · %s" % [roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0), base_txt], 20, Color("c8c8d0"))
+		stat.position = Vector2(24, y)
+		_body.add_child(stat)
+		y += 38.0
+
+	var head := UiKit.label("랜덤 옵션 %d / %d줄" % [it["opts"].size(), Balance.OPT_LINES[g]], 18, UiKit.DIM)
+	head.position = Vector2(24, y)
+	_body.add_child(head)
+	y += 26.0
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 2)
+	col.position = Vector2(24, y)
+	col.size = Vector2(624, 0)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_body.add_child(col)
+	for o in it["opts"]:
+		col.add_child(MergeScreen._opt_row(str(it["kind"]), o, ""))
+	# The next grade that opens one more line.
+	for ng in range(g + 1, Balance.OPT_LINES.size()):
+		if Balance.OPT_LINES[ng] > it["opts"].size():
+			col.add_child(UiKit.label("□  %s등급이 되면 %d번째 옵션이 열려요" % [Balance.GRADE_LETTERS[ng], it["opts"].size() + 1], 19, Color(1, 1, 1, 0.38)))
+			break
+
+
+func _gun_input(e: InputEvent, key: String) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+		detail.open(key)
+
+
+func _salvage(id: int) -> void:
+	var gs := GameState
+	var s0 := gs.scrap
+	if gs.salvage(id):
+		_note = "분해 · 고철 +%d" % (gs.scrap - s0)
+		_note_t = 2.0
+		_view = -1
+		refresh()
+
+
+func _small_button(text: String, bg: Color, border := Color("4a4a52")) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.size = Vector2(96, 48)
+	b.add_theme_font_size_override("font_size", 21)
+	UiKit.style_button(b, bg, 24, 2, border)
+	b.focus_mode = Control.FOCUS_NONE
+	return b
+
+
+## Gun tab: the four gun parts; armor tab: the three worn slots + suit.
+func _build_row(y: float) -> void:
+	var gs := GameState
+	for c in _row.get_children():
 		c.queue_free()
 	if _tab == 0:
-		var gv := GunView.new()
-		gv.custom_minimum_size = Vector2(440, 140)
-		gv.add_hint()
-		gv.show_gun(key, gs.equip)
-		gv.modulate = Color.WHITE if owned else Color(0.45, 0.45, 0.5, 0.7)
-		_card_art.add_child(gv)
-		var mults: Array = [Balance.weapon_dps_mult(key) / 1.5, (1.0 / float(info["interval"])) / 3.2, float(info["range"]) / 400.0]
-		var names := ["초당 피해", "연사", "사거리"]
-		for b in 3:
-			_bars[b][0].text = names[b]
-			_bars[b][1].value = clampf(mults[b], 0.05, 1.0)
-		_card_desc.text = "%s · %s\n사거리 %d · 탄창 %d발 · 재장전 %.1f초 · 초당 피해 x%.2f" % [info["desc"], info["trait"], int(info["range"]), Balance.mag_size(key, int(gs.equip["gloves"])), Balance.reload_time(key), gs.weapon_rating(key)]
+		var names := {"weapon": ["barrel", "총열"], "gloves": ["mag", "탄창"], "ring": ["scope", "조준경"], "silencer": ["sil", "소음기"]}
+		for n in Balance.GUN_PARTS.size():
+			var slot: String = Balance.GUN_PARTS[n]
+			var b := _row_tile(names[slot][0], "%s\nLv.%d" % [names[slot][1], int(gs.equip[slot])], slot == _part)
+			UiKit.place(b, at(24 + n * 172, y), Vector2(156, 90))
+			b.pressed.connect(_pick_part.bind(slot))
+			_row.add_child(b)
 	else:
-		var tr := TextureRect.new()
-		tr.texture = UiKit.icon("suit_" + key, 160, UiKit.WHITE if owned else Color(1, 1, 1, 0.35), 1.2)
-		_card_art.add_child(tr)
-		var vals: Array = [float(info["hp"]) / 1.3, 0.65 / float(info["noise"]), float(info["speed"]) / 1.12]
-		var names := ["체력", "조용함", "이동"]
-		for b in 3:
-			_bars[b][0].text = names[b]
-			_bars[b][1].value = clampf(vals[b], 0.05, 1.0)
-		_card_desc.text = str(info["desc"])
-	_card_button.text = "장착 중" if worn else "장착하기" if owned else "%s 도달 시 획득" % unlock
-	_card_button.disabled = worn or not owned
-	if _tab == 0 and worn:
-		if gs.gun_maxed(key):
-			_card_button.text = "최고 등급"
-		elif gs.gun_promoting(key):
-			var g := gs.gun_grade(key)
-			_card_button.text = "%s등급 승급 · %s G · 코어 %d" % [Balance.GRADE_LETTERS[g + 1], Balance.format_num(gs.gun_cost(key)), gs.gun_core_cost(key)]
-		else:
-			_card_button.text = "총 강화 · %s G" % Balance.format_num(gs.gun_cost(key))
-		_card_button.disabled = gs.gun_maxed(key) or gs.gold < gs.gun_cost(key) or gs.cores < gs.gun_core_cost(key)
-	UiKit.style_button(_card_button, UiKit.ACCENT, 32)
+		var slots := [["helmet", "helmet", "헬멧"], ["armor", "vest", "조끼"], ["boots", "boot", "전투화"]]
+		for n in 3:
+			var s: String = slots[n][0]
+			var it := gs.worn_item(s)
+			var t: String = slots[n][2] + ("\n%s · Lv.%d" % [Balance.GRADE_LETTERS[int(it["grade"])], int(it["level"])] if not it.is_empty() else "\n없음")
+			var b := _row_tile(slots[n][1], t, s == _armor_slot)
+			if not it.is_empty():
+				b.add_theme_color_override("font_color", Balance.grade_color(int(it["grade"])))
+			UiKit.place(b, at(24 + n * 172, CARD_Y), Vector2(156, 96))
+			b.pressed.connect(_pick_armor.bind(s))
+			_row.add_child(b)
+		var sb := _row_tile("suit_" + gs.suit, "%s\n눌러서 변경" % Balance.SUITS[gs.suit]["name"], false)
+		UiKit.place(sb, at(24 + 3 * 172, CARD_Y), Vector2(156, 96))
+		sb.pressed.connect(_next_suit)
+		_row.add_child(sb)
 
-	for p in [[_peek_l, i - 1], [_peek_r, i + 1]]:
-		var pc: PanelContainer = p[0]
-		var j: int = p[1]
-		pc.visible = j >= 0 and j < keys.size()
-		if pc.visible:
-			var pk: String = keys[j]
-			var pinfo: Dictionary = Balance.WEAPONS[pk] if _tab == 0 else Balance.SUITS[pk]
-			var have: bool = gs.weapon_owned(pk) if _tab == 0 else gs.suit_owned(pk)
-			var col := pc.get_child(0)
-			col.get_child(0).text = "보유" if have else Balance.stage_label(int(pinfo["unlock"]))
-			col.get_child(1).text = str(pinfo["name"])
-			# Show the name on the visible edge of the peek card.
-			col.get_child(0).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if j < i else HORIZONTAL_ALIGNMENT_LEFT
-			col.get_child(1).horizontal_alignment = col.get_child(0).horizontal_alignment
 
-	for c in _dots.get_children():
+func _row_tile(icon_name: String, text: String, selected: bool) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.icon = UiKit.icon(icon_name, 34)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_font_size_override("font_size", 19)
+	b.add_theme_constant_override("line_spacing", -4)
+	b.focus_mode = Control.FOCUS_NONE
+	for st in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(st, UiKit.box(UiKit.TILE, 16, 10, 3 if selected else 2, UiKit.ACCENT if selected else UiKit.LINE))
+	b.add_theme_color_override("font_color", UiKit.WHITE)
+	return b
+
+
+func _build_grid() -> void:
+	var gs := GameState
+	for c in _grid.get_children():
 		c.queue_free()
-	for d in keys.size():
-		var dot := Panel.new()
-		dot.custom_minimum_size = Vector2(28 if d == i else 12, 12)
-		dot.add_theme_stylebox_override("panel", UiKit.box(UiKit.ACCENT if d == i else Color("44444c"), 6, 0))
-		_dots.add_child(dot)
+	var mine := []
+	var count := {}
+	for it in gs.items:
+		if (gs.item_group(it) == "gun") == (_tab == 0):
+			mine.append(it)
+			count[int(it["grade"])] = int(count.get(int(it["grade"]), 0)) + 1
+	mine.sort_custom(_item_order)
+	for c in _grid_title.get_children():
+		c.queue_free()
+	_grid_title.text = "가방 · %s %d개" % ["총" if _tab == 0 else "방어구", mine.size()]
+	var hint := UiKit.label("● 3개 모이면 합성", 17, UiKit.GOLD)
+	hint.position = Vector2(_grid_title.get_theme_font("font").get_string_size(_grid_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x + 14, 5)
+	_grid_title.add_child(hint)
+	var shown := _shown()
+	for it in mine:
+		var id := int(it["id"])
+		var sel := not shown.is_empty() and id == int(shown["id"]) and _part == ""
+		var can := int(count[int(it["grade"])]) >= Balance.MERGE_COUNT and int(it["grade"]) < Balance.GRADE_LETTERS.size() - 1
+		var cell := ItemCell.new(it, sel, gs.is_worn(id), can)
+		cell.pressed.connect(_pick_item.bind(id))
+		_grid.add_child(cell)
 
-	var parts: Array = Balance.GUN_PARTS if _tab == 0 else Balance.ARMOR_PARTS
-	_parts_title.text = ("부품 · 모든 총에 함께 적용" if _tab == 0 else "방어구 · 세트 보너스 체력 +%d%%" % roundi(Balance.ARMOR_SET_HP_PER_TIER * gs.armor_set_tier() * 100.0)) + "  ·  코어 %d" % gs.cores
-	var w := 150.0 if parts.size() == 4 else 206.0
-	var gap := (640.0 - w * parts.size()) / (parts.size() - 1)
-	for slot in _tiles:
-		_tiles[slot].visible = slot in parts
-	for n in parts.size():
-		var slot: String = parts[n]
-		var b: Button = _tiles[slot]
-		b.position = at(40 + n * (w + gap), 822)
-		b.size = Vector2(w, 170)
-		var lv: int = gs.equip[slot]
-		var eg := Balance.equip_grade(lv)
-		b.text = "%s\n%s" % [_short_name(slot), ("%s · %d단계" % [Balance.GRADE_LETTERS[eg], Balance.equip_step(lv)]) if eg >= 0 else "미장착"]
-		style_tile(b, slot == _part[_tab])
-		if eg >= 0:
-			b.add_theme_color_override("font_color", Balance.grade_color(eg))
-			b.add_theme_color_override("font_hover_color", Balance.grade_color(eg))
-			b.add_theme_color_override("font_pressed_color", Balance.grade_color(eg))
 
-	var slot: String = _part[_tab]
-	var lv: int = gs.equip[slot]
-	var cost := gs.upgrade_cost(slot)
-	var need := gs.upgrade_core_cost(slot)
-	var maxed := lv >= Balance.EQUIP_MAX_LEVEL
-	var promote := need > 0
-	_part_info.text = "%s %s → %s · %s" % [Balance.EQUIP_NAMES[slot], Balance.equip_grade_label(lv), "최고" if maxed else Balance.equip_grade_label(lv + 1), UiKit.part_effect(slot, mini(lv + 1, Balance.EQUIP_MAX_LEVEL))]
-	if maxed:
-		action.text = "%s 최고 등급" % _short_name(slot)
-	elif promote:
-		action.text = "%s등급 승급 · %s G · 코어 %d" % [Balance.GRADE_LETTERS[Balance.equip_grade(lv + 1)], Balance.format_num(cost), need]
+## Worn first, then higher grade, then higher level.
+func _item_order(a: Dictionary, b: Dictionary) -> bool:
+	var wa := GameState.is_worn(int(a["id"]))
+	var wb := GameState.is_worn(int(b["id"]))
+	if wa != wb:
+		return wa
+	if int(a["grade"]) != int(b["grade"]):
+		return int(a["grade"]) > int(b["grade"])
+	return int(a["level"]) > int(b["level"])
+
+
+func _build_action(it: Dictionary) -> void:
+	var gs := GameState
+	if _part != "":
+		var lv := int(gs.equip[_part])
+		var cost := gs.upgrade_cost(_part)
+		var need := gs.upgrade_scrap_cost(_part)
+		var maxed := lv >= Balance.EQUIP_MAX_LEVEL
+		var short: String = {"weapon": "총열", "gloves": "탄창", "ring": "조준경", "silencer": "소음기"}[_part]
+		action.text = "%s 최고" % short if maxed else "%s 강화 · 고철 %d · %s G" % [short, need, Balance.format_num(cost)]
+		action.disabled = maxed or gs.gold < cost or gs.scrap < need
+	elif it.is_empty():
+		action.text = "장비 없음"
+		action.disabled = true
+	elif gs.is_worn(int(it["id"])):
+		if int(it["level"]) >= gs.item_cap(it):
+			action.text = "레벨 상한 · 합성으로 등급 업"
+			action.disabled = true
+		else:
+			var cost := gs.item_gold_cost(it)
+			var need := gs.item_scrap_cost(it)
+			action.text = "레벨 업 · 고철 %d · %s G" % [need, Balance.format_num(cost)]
+			action.disabled = gs.gold < cost or gs.scrap < need
 	else:
-		action.text = "%s 강화 · %s G" % [_short_name(slot), Balance.format_num(cost)]
-	action.disabled = maxed or gs.gold < cost or gs.cores < need
-
-
-static func _short_name(slot: String) -> String:
-	return {"weapon": "총열", "gloves": "탄창", "ring": "조준경", "silencer": "소음기", "helmet": "헬멧", "armor": "방탄조끼", "boots": "전투화"}[slot]
-
-
-func _process(delta: float) -> void:
-	if _glow_grade < Balance.GRADE_GLOW_FROM or not visible:
-		return
-	_glow_t += delta
-	var k := 1.0 + 0.35 * (0.5 + 0.5 * sin(_glow_t * 4.0)) * (1.0 + 0.3 * (_glow_grade - Balance.GRADE_GLOW_FROM))
-	_card.self_modulate = Color(k, k, k)
+		action.text = "장착하기"
+		action.disabled = false
+	action.add_theme_font_size_override("font_size", 28 if action.text.length() < 20 else 24)

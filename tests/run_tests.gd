@@ -83,6 +83,8 @@ func _test_progress() -> void:
 	check(st.attack_power() > atk_before, "atk stat raises attack")
 	check(not st.upgrade_equip("weapon"), "upgrade blocked without gold")
 	st.gold = 1000.0
+	check(not st.upgrade_equip("weapon"), "part upgrade needs scrap too")
+	st.scrap = 5
 	check(st.upgrade_equip("weapon"), "upgrade with gold")
 	check(st.equip["weapon"] == 1, "weapon level 1")
 	check(st.gold < 1000.0, "gold spent")
@@ -113,13 +115,20 @@ func _test_save_roundtrip() -> void:
 	a.level = 7
 	a.gold = 1234.5
 	a.stage = 13
-	a.equip["armor"] = 4
+	var vest: Dictionary = a.new_item("armor", "", 1, 14)
+	a.items.append(vest)
+	a.equip_item(int(vest["id"]))
 	a.stats["crit"] = 2
 	var b := _new_state()
 	b.from_dict(JSON.parse_string(JSON.stringify(a.to_dict())))
 	check(b.level == 7 and b.stage == 13, "roundtrip level/stage")
 	check(is_equal_approx(b.gold, 1234.5), "roundtrip gold")
-	check(b.equip["armor"] == 4 and b.stats["crit"] == 2, "roundtrip equip/stats")
+	check(b.equip["armor"] == 14 and b.stats["crit"] == 2, "roundtrip worn vest/stats")
+	var same: bool = b.items.size() == a.items.size()
+	var bo: Array = b.worn_item("armor")["opts"]
+	for n in vest["opts"].size():
+		same = same and bo[n][0] == vest["opts"][n][0] and int(bo[n][1]) == int(vest["opts"][n][1]) and absf(float(bo[n][2]) - float(vest["opts"][n][2])) < 0.001
+	check(same, "roundtrip items and options")
 	a.free()
 	b.free()
 
@@ -338,39 +347,77 @@ func _test_magazine() -> void:
 
 func _test_gun_grades() -> void:
 	var st := _new_state()
+	check(st.items.size() == 1 and st.worn_item("gun")["type"] == "pistol", "start with an F pistol")
+	check(st.worn_item("gun")["opts"].size() == Balance.OPT_LINES[0], "F has one option line")
 	st.gold = 1e12
+	var gun_id := int(st.worn["gun"])
 	var base: float = st.attack_power()
-	check(st.upgrade_gun("pistol"), "gun level up")
-	check(st.attack_power() > base, "gun level raises firepower")
-	check(not st.upgrade_gun("rifle"), "locked gun cannot be upgraded")
-	for i in 9:
-		st.upgrade_gun("pistol")
-	check(st.gun_level("pistol") == 10 and st.gun_promoting("pistol"), "grade full at level 10")
-	check(not st.upgrade_gun("pistol"), "promotion needs cores")
-	st.cores = Balance.GUN_PROMO_CORES[0]
-	check(st.upgrade_gun("pistol"), "promoted with cores")
-	check(st.gun_grade("pistol") == 1 and st.gun_level("pistol") == 0 and st.cores == 0, "grade 1, cores spent")
-	st.equip["weapon"] = 10
-	check(st.upgrade_core_cost("weapon") == Balance.PART_CORES_PER_TIER, "part level 10 needs cores")
-	check(not st.upgrade_equip("weapon"), "part step blocked without cores")
-	var cores_before: int = st.cores
+	check(not st.level_item(gun_id), "gun level needs scrap")
+	st.scrap = 100000
+	check(st.level_item(gun_id), "gun level up")
+	check(st.attack_power() > base or st.opt("dmg") < 0.0, "gun level raises firepower")
+	for i in 20:
+		st.level_item(gun_id)
+	check(st.worn_item("gun")["level"] == Balance.item_level_cap(0), "level stops at the grade cap")
+	# Merge three F guns into an E gun that keeps the base's options.
+	var a: Dictionary = st.new_item("gun", "pistol", 0)
+	var b: Dictionary = st.new_item("helmet", "", 0)
+	var c: Dictionary = st.new_item("gun", "pistol", 0)
+	var d: Dictionary = st.new_item("gun", "pistol", 1)
+	for it in [a, b, c, d]:
+		st.items.append(it)
+	var before: Array = st.worn_item("gun")["opts"].duplicate(true)
+	check(not st.can_merge(gun_id, [int(a["id"]), int(b["id"])]), "gun and armor do not merge")
+	check(not st.can_merge(gun_id, [int(a["id"]), int(d["id"])]), "different grades do not merge")
+	check(not st.can_merge(gun_id, [int(a["id"]), gun_id]), "base is not its own material")
+	check(st.can_merge(gun_id, [int(a["id"]), int(c["id"])]), "same grade merges")
+	var out: Dictionary = st.merge(gun_id, [int(a["id"]), int(c["id"])])
+	check(int(out["grade"]) == 1 and st.item_by_id(int(a["id"])).is_empty(), "merged to E, materials used")
+	check(out["opts"].size() == Balance.OPT_LINES[1] and out["opts"][0][0] == before[0][0], "E keeps the option (F and E both 1 line)")
+	check(int(out["level"]) == Balance.item_level_cap(0) and st.item_cap(out) == Balance.item_level_cap(1), "level kept, cap raised")
+	var e: Dictionary = st.new_item("gun", "smg", 1)
+	var f: Dictionary = st.new_item("gun", "pistol", 1)
+	st.items.append(e)
+	st.items.append(f)
+	st.merge(gun_id, [int(e["id"]), int(d["id"])])
+	check(st.worn_item("gun")["opts"].size() == Balance.OPT_LINES[2], "D adds a second option line")
+	check(not st.salvage(gun_id), "worn gun cannot be scrapped")
+	var s0: int = st.scrap
+	check(st.salvage(int(f["id"])) and st.scrap > s0, "scrapping gives scrap")
+	# Options feed the stats.
+	var h: Dictionary = st.new_item("armor", "", 3)
+	h["opts"] = [["hp", 3, 10.0], ["guard", 3, 6.0]]
+	st.items.append(h)
+	var hp0: float = st.max_hp()
+	var dm0: float = st.damage_taken_mult(false)
+	st.equip_item(int(h["id"]))
+	check(st.equip["armor"] == 1 and st.max_hp() > hp0 * 1.09, "vest option raises health")
+	check(st.damage_taken_mult(false) < dm0, "guard option cuts damage")
+	# Boss drops an item; a full bag turns drops into scrap.
+	var n: int = st.items.size()
 	st.stage = 25
 	st.boss_cleared()
-	check(st.cores == cores_before + Balance.boss_cores(25), "boss drops cores")
-	var b := _new_state()
-	b.from_dict(st.to_dict())
-	check(b.gun_grade("pistol") == 1 and b.cores == st.cores, "guns and cores saved")
-	st.equip["armor"] = 1000
-	check(st.damage_taken_mult(false) >= 1.0 - Balance.VEST_REDUCTION_CAP - 0.0001, "vest capped")
+	check(st.items.size() == n + 1, "boss drops an item")
+	while st.items.size() < Balance.BAG_MAX:
+		st.items.append(st.new_item("boots", "", 0))
+	s0 = st.scrap
+	check(not st.add_item(st.new_item("boots", "", 0)) and st.scrap > s0, "full bag scraps the drop")
+	var b2 := _new_state()
+	b2.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(b2.items.size() == st.items.size() and b2.worn["gun"] == st.worn["gun"] and b2.scrap == st.scrap, "items, worn and scrap saved")
+	check(is_equal_approx(b2.max_hp(), st.max_hp()), "same health after load")
+	# An old save's guns and armor levels become items.
+	var old := _new_state()
+	old.from_dict({"max_stage": 12, "stage": 12, "weapon": "smg", "guns": {"pistol": [0, 3], "smg": [1, 4], "rifle": [0, 0], "shotgun": [0, 0]},
+		"equip": {"armor": 15, "helmet": 3}, "cores": 4})
+	check(old.weapon == "smg" and old.worn_item("gun")["grade"] == 1 and old.worn_item("gun")["level"] == 14, "old gun becomes an item")
+	check(old.equip["armor"] == 15 and old.armor_grade("armor") == 1 and old.scrap == 40, "old armor and cores carried over")
+	check(Balance.drop_grade(1, false, 0.0) == 0 and Balance.drop_grade(61, true, 0.9) == 7, "drop grades follow the floor")
 	check(Balance.vest_reduction(90) > Balance.vest_reduction(40), "vest keeps growing to SSS")
-	check(Balance.equip_grade(1) == 0 and Balance.equip_grade(10) == 0 and Balance.equip_grade(11) == 1 and Balance.equip_grade(90) == 8, "letter grade per 10 levels")
-	check(Balance.equip_grade_label(34) == "C등급 4단계", "grade label")
-	var cap := _new_state()
-	cap.gold = 1e30
-	cap.cores = 100000
-	cap.equip["armor"] = Balance.EQUIP_MAX_LEVEL
-	check(not cap.upgrade_equip("armor"), "SSS 10 is the top")
-	cap.free()
+	check(Balance.equip_grade(1) == 0 and Balance.equip_grade(11) == 1 and Balance.equip_grade(90) == 8, "letter grade per 10 levels")
+	st.free()
+	b2.free()
+	old.free()
 
 
 ## One-hand HUD: the fixed stick sits bottom right, and the skill fan
