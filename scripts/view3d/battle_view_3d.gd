@@ -574,7 +574,10 @@ func _build_decals() -> void:
 		match kind:
 			"paint", "ring":
 				m = _room_mat(null, Color(0.86, 0.86, 0.8))
-			"redline", "cross":
+			"redline":
+				# Second guide line, a cooler grey (no red marks on the floor).
+				m = _room_mat(null, Color(0.55, 0.62, 0.68))
+			"cross":
 				m = _room_mat(null, Color(0.75, 0.1, 0.13))
 			"hatch":
 				m = _room_mat(hatch, Color(0.85, 0.82, 0.7))
