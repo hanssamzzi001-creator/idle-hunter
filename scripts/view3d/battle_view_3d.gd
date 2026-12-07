@@ -1223,6 +1223,19 @@ func _make_muzzle_flash() -> MeshInstance3D:
 
 
 ## Floor point (world px) under a 3D point.
+## base + offset on the floor, pulled back to stay 12 px short of the
+## first wall between them.
+func _short_of_wall(base: Vector3, offset: Vector3) -> Vector3:
+	var a := to_floor(base)
+	var b := to_floor(base + offset)
+	var hit := FloorMap.clip(a, b)
+	if hit == b:
+		return base + offset
+	var want := a.distance_to(b)
+	var room := maxf(a.distance_to(hit) - 12.0, -10.0)
+	return base + offset * (room / maxf(want, 0.001))
+
+
 func to_floor(v: Vector3) -> Vector2:
 	var d := v - _g0
 	var det := _gx.x * _gy.z - _gx.z * _gy.x
@@ -1336,11 +1349,13 @@ func _sync_hero(delta: float) -> void:
 	var target := ground(h.position + Vector2.from_angle(h.aim_angle) * 120.0)
 	hero3d.rotation.y = lerp_angle(hero3d.rotation.y, _heading(hero3d.position, target), minf(delta * 14.0, 1.0))
 	_hero_light.light_energy = move_toward(_hero_light.light_energy, 0.0, delta * 14.0)
-	_hero_light.position = hero3d.position + Vector3(0, 0.8, 0) + Vector3(0, 0, 0.6).rotated(Vector3.UP, hero3d.rotation.y)
+	_hero_light.position = _short_of_wall(hero3d.position, Vector3(0, 0, 0.6).rotated(Vector3.UP, hero3d.rotation.y)) + Vector3(0, 0.8, 0)
 	_halo.position = hero3d.position + Vector3(0, HERO_HEIGHT * 1.8, 0.3)
 	var yaw := hero3d.rotation.y
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
-	_flash.position = hero3d.position + Vector3(0, HERO_HEIGHT * 0.9, 0) + fwd * 0.5
+	# The lamp sits a little ahead of the survivor, but never past a wall
+	# he stands against (it would light the room behind it).
+	_flash.position = _short_of_wall(hero3d.position, fwd * 0.5) + Vector3(0, HERO_HEIGHT * 0.9, 0)
 	_flash.look_at(hero3d.position + fwd * 6.0, Vector3.UP)
 	_update_beam(hero3d.position + fwd * 0.1, yaw)
 	# Hiding: flashlight off.
