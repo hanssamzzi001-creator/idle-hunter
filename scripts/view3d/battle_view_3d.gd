@@ -28,6 +28,7 @@ var hero3d: Character3D
 var _zombies := {}
 var _dying: Array[Dictionary] = []
 var _mines := {}
+var _loot: Node3D
 var _time := 0.0
 var _last_hp := 1.0
 var _hero_dead := 0.0
@@ -768,6 +769,35 @@ func _sync_defenses(delta: float) -> void:
 	if _turret_head:
 		_turret_light.position = Vector3(0, 0.5, 0) + Vector3(0, 0, -0.8).rotated(Vector3.UP, _turret_head.rotation.y)
 
+	# Floor loot: a small grey case with a white glowing band, bobbing.
+	if battle.loot_pos != Vector2.INF:
+		if _loot == null:
+			_loot = Node3D.new()
+			var box := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.42, 0.22, 0.3)
+			box.mesh = bm
+			var m := StandardMaterial3D.new()
+			m.albedo_color = Color("6c6c72")
+			box.material_override = m
+			box.position.y = 0.11
+			_loot.add_child(box)
+			var band := MeshInstance3D.new()
+			var bb := BoxMesh.new()
+			bb.size = Vector3(0.44, 0.05, 0.32)
+			band.mesh = bb
+			var bmat := StandardMaterial3D.new()
+			bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			bmat.albedo_color = Color("f2f2f2")
+			band.material_override = bmat
+			band.position.y = 0.16
+			_loot.add_child(band)
+			world.add_child(_loot)
+		_loot.visible = true
+		_loot.position = ground(battle.loot_pos) + Vector3(0, 0.04 + 0.04 * sin(_time * 3.0), 0)
+		_loot.rotation.y = _time * 0.8
+	elif _loot:
+		_loot.visible = false
 	# Mines.
 	var lv := int(GameState.defenses["mine"])
 	var seen := {}

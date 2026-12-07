@@ -177,7 +177,10 @@ const ARMOR_OPTS := {
 const OPT_CAPS := {"guard": 0.5, "ambush": 0.7, "quiet": 0.6, "quiet_shot": 0.6, "speed": 0.4}
 ## Drops: each zombie may leave scrap, rarely an item; the boss always
 ## drops an item, a grade higher on average.
-const ITEM_DROP_CHANCE := 0.025
+## Gear (이드): zombies drop only scrap; bosses always drop an item; a
+## floor now and then has one item lying in a room to pick up.
+const MAP_LOOT_CHANCE := 0.12
+const LOOT_PICKUP := 36.0
 const SCRAP_DROP_CHANCE := 0.35
 const GUN_DROP_SHARE := 0.4
 
@@ -224,12 +227,13 @@ static func scrap_per_kill(stage: int) -> int:
 	return 1 + stage / 25
 
 
-## Grade of a dropped item around the floor's level.
+## Grade of a dropped item around the floor's level: a new grade every
+## 15 stages; mostly that grade or one below, rarely one above (merging
+## three is the main way up). A boss adds a small extra chance.
 static func drop_grade(stage: int, boss: bool, r: float) -> int:
-	var base := clampi((stage - 1) / 12, 0, 6)
-	var d := -1 if r < 0.3 else (0 if r < 0.85 else 1)
-	if boss:
-		d += 1
+	var base := clampi((stage - 1) / 15, 0, 6)
+	var up := 0.10 if boss else 0.04
+	var d := -1 if r < 0.45 else (1 if r >= 1.0 - up else 0)
 	return clampi(base + d, 0, GRADE_LETTERS.size() - 1)
 
 

@@ -269,6 +269,7 @@ func _new_floor() -> void:
 		z.home_room = room
 		z.lurking = lurk or z.kind == "shadow"
 	_find_hide_spots()
+	_place_loot()
 	_build_camp()
 	_kind_tip()
 	queue_redraw()
@@ -355,6 +356,7 @@ func _process(delta: float) -> void:
 		_build_camp()
 	_process_hero(delta)
 	_process_reload(delta)
+	_process_loot()
 
 
 func _wake_zombies(delta: float) -> void:
@@ -1073,6 +1075,35 @@ func _decoy_ring() -> void:
 ## Room corners and the sides of big furniture: where a survivor can
 ## press into the dark.
 var _hide_spots: Array[Vector2] = []
+
+
+## Now and then an item lies in one of the floor's rooms (not the
+## entrance): walk over it to pick it up.
+var loot_pos := Vector2.INF
+
+
+func _place_loot() -> void:
+	loot_pos = Vector2.INF
+	if in_boss or randf() >= Balance.MAP_LOOT_CHANCE or FloorMap.ROOMS.size() < 2:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var rooms := []
+	for i in FloorMap.ROOMS.size():
+		if i != FloorMap.START and i != FloorMap.HALL:
+			rooms.append(i)
+	if rooms.is_empty():
+		return
+	var p := FloorMap.random_spot(rooms[rng.randi() % rooms.size()], rng)
+	if FloorMap.walkable(p):
+		loot_pos = p
+
+
+func _process_loot() -> void:
+	if loot_pos == Vector2.INF or hero.position.distance_to(loot_pos) > Balance.LOOT_PICKUP:
+		return
+	loot_pos = Vector2.INF
+	GameState.add_item(GameState.random_drop(GameState.stage, false))
 
 
 func _find_hide_spots() -> void:

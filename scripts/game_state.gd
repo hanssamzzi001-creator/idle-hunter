@@ -381,14 +381,13 @@ func move_speed_mult() -> float:
 	return 1.0 + opt("speed")
 
 
-## A zombie fell: maybe scrap, rarely an item. Returns the scrap gained.
+## A zombie fell: maybe scrap (items come from bosses and floor loot).
+## Returns the scrap gained.
 func zombie_drop(at_stage: int) -> int:
 	var got := 0
 	if randf() < Balance.SCRAP_DROP_CHANCE:
 		got = Balance.scrap_per_kill(at_stage)
 		scrap += got
-	if randf() < Balance.ITEM_DROP_CHANCE:
-		add_item(random_drop(at_stage, false))
 	return got
 
 
