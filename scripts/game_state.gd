@@ -140,10 +140,25 @@ func _start_kit() -> void:
 
 func new_item(kind: String, type: String, grade: int, lv := 1) -> Dictionary:
 	var it := {"id": _next_id, "kind": kind, "type": type, "grade": grade, "level": clampi(lv, 1, Balance.item_level_cap(grade)), "opts": []}
+	if kind == "gun":
+		it["parts"] = _no_parts()
 	_next_id += 1
 	for n in Balance.OPT_LINES[grade]:
 		_add_opt(it)
 	return it
+
+
+static func _no_parts() -> Dictionary:
+	var d := {}
+	for p in Balance.GUN_PARTS:
+		d[p] = 0
+	return d
+
+
+## Part levels of a gun item (each gun has its own barrel, magazine,
+## scope and silencer).
+static func gun_parts(it: Dictionary) -> Dictionary:
+	return it.get("parts", _no_parts()) if it.get("kind", "") == "gun" else _no_parts()
 
 
 ## A random option the item does not have yet, its grade near the item's.
@@ -207,12 +222,15 @@ func equip_item(id: int) -> void:
 
 
 ## Armor levels feed the old per-slot formulas through equip[]; the gun
-## in hand sets the weapon.
+## in hand sets the weapon and its own part levels.
 func _sync_equip() -> void:
 	for s in Balance.ARMOR_PARTS:
 		var it := worn_item(s)
 		equip[s] = 0 if it.is_empty() else int(it["level"])
 	var g := worn_item("gun")
+	var parts := gun_parts(g)
+	for p in Balance.GUN_PARTS:
+		equip[p] = int(parts[p])
 	if not g.is_empty():
 		weapon = str(g["type"])
 
@@ -278,7 +296,13 @@ func merge(base_id: int, mats: Array) -> Dictionary:
 		return {}
 	var base := item_by_id(base_id)
 	for m in mats:
-		items.erase(item_by_id(int(m)))
+		var mi := item_by_id(int(m))
+		if base["kind"] == "gun":
+			# The merged gun keeps the best of each part among the three.
+			var mp := gun_parts(mi)
+			for p in Balance.GUN_PARTS:
+				base["parts"][p] = maxi(int(base["parts"][p]), int(mp[p]))
+		items.erase(mi)
 	base["grade"] = int(base["grade"]) + 1
 	var g := int(base["grade"])
 	if base["opts"].size() < Balance.OPT_LINES[g]:
@@ -295,12 +319,21 @@ func merge(base_id: int, mats: Array) -> Dictionary:
 	return base
 
 
+## Scrap back for a gun's upgraded parts when it is broken down.
+static func parts_salvage(it: Dictionary) -> int:
+	var t := 0
+	var parts := gun_parts(it)
+	for p in Balance.GUN_PARTS:
+		t += int(parts[p])
+	return t / 2
+
+
 func salvage(id: int) -> bool:
 	var it := item_by_id(id)
 	if it.is_empty() or is_worn(id):
 		return false
 	items.erase(it)
-	scrap += Balance.salvage_scrap(int(it["grade"]), int(it["level"]))
+	scrap += Balance.salvage_scrap(int(it["grade"]), int(it["level"])) + parts_salvage(it)
 	changed.emit()
 	return true
 
@@ -579,28 +612,48 @@ func spend_stat(key: String) -> bool:
 	return true
 
 
-func upgrade_cost(slot: String) -> float:
-	return Balance.equip_cost(int(equip[slot]))
+## Gold for the next level of a part (on the gun in hand, or gun item id).
+func upgrade_cost(slot: String, id := -1) -> float:
+	return Balance.equip_cost(_part_level(slot, id))
 
 
 ## Scrap the next level of a gun part needs.
-func upgrade_scrap_cost(slot: String) -> int:
-	return Balance.part_scrap(int(equip[slot]))
+func upgrade_scrap_cost(slot: String, id := -1) -> int:
+	return Balance.part_scrap(_part_level(slot, id))
 
 
-## Gun parts level with gold and scrap; an armor slot levels its worn item.
+func _part_level(slot: String, id: int) -> int:
+	if slot in Balance.GUN_PARTS:
+		return int(gun_parts(item_by_id(id) if id >= 0 else worn_item("gun"))[slot])
+	return int(equip.get(slot, 0))
+
+
+## Gun parts level with gold and scrap, on the gun in hand; an armor slot
+## levels its worn item.
 func upgrade_equip(slot: String) -> bool:
 	if slot in Balance.ARMOR_PARTS:
 		return level_item(int(worn[slot]))
-	if not equip.has(slot) or int(equip[slot]) >= Balance.EQUIP_MAX_LEVEL:
+	return upgrade_part(int(worn["gun"]), slot)
+
+
+## One level of a part on this gun item (worn or in the bag).
+func upgrade_part(id: int, slot: String) -> bool:
+	var it := item_by_id(id)
+	if it.is_empty() or it["kind"] != "gun" or not slot in Balance.GUN_PARTS:
 		return false
-	var cost := upgrade_cost(slot)
-	var need := upgrade_scrap_cost(slot)
+	var lv := int(gun_parts(it)[slot])
+	if lv >= Balance.EQUIP_MAX_LEVEL:
+		return false
+	var cost := upgrade_cost(slot, id)
+	var need := upgrade_scrap_cost(slot, id)
 	if gold < cost or scrap < need:
 		return false
 	gold -= cost
 	scrap -= need
-	equip[slot] = int(equip[slot]) + 1
+	if not it.has("parts"):
+		it["parts"] = _no_parts()
+	it["parts"][slot] = lv + 1
+	_sync_equip()
 	_check_retry()
 	changed.emit()
 	return true
@@ -703,6 +756,10 @@ func _load_items(d: Dictionary) -> void:
 	worn = {"gun": -1, "helmet": -1, "armor": -1, "boots": -1}
 	_next_id = maxi(1, int(d.get("next_id", 1)))
 	var top := Balance.GRADE_LETTERS.size() - 1
+	# Saves from before per-gun parts kept one shared set: every gun keeps it.
+	var shared := {}
+	for p in Balance.GUN_PARTS:
+		shared[p] = clampi(int(equip.get(p, 0)), 0, Balance.EQUIP_MAX_LEVEL)
 	var saved: Variant = d.get("items", null)
 	if saved is Array:
 		for raw in saved:
@@ -717,6 +774,12 @@ func _load_items(d: Dictionary) -> void:
 			for o in raw.get("opts", []):
 				if o is Array and o.size() == 3 and Balance.opts_for(kind).has(str(o[0])):
 					it["opts"].append([str(o[0]), clampi(int(o[1]), 0, top), float(o[2])])
+			if kind == "gun":
+				var rp: Variant = raw.get("parts", null)
+				it["parts"] = shared.duplicate()
+				if rp is Dictionary:
+					for p in Balance.GUN_PARTS:
+						it["parts"][p] = clampi(int(rp.get(p, 0)), 0, Balance.EQUIP_MAX_LEVEL)
 			items.append(it)
 			_next_id = maxi(_next_id, int(it["id"]) + 1)
 		var w: Dictionary = d.get("worn", {})
@@ -734,6 +797,7 @@ func _load_items(d: Dictionary) -> void:
 				var gg := clampi(int(g0[0]) if g0 is Array and g0.size() == 2 else 0, 0, top)
 				var ll := int(g0[1]) if g0 is Array and g0.size() == 2 else 0
 				var it := new_item("gun", k, gg, gg * 10 + maxi(ll, 1))
+				it["parts"] = shared.duplicate()
 				items.append(it)
 				if k == str(d.get("weapon", "pistol")):
 					worn["gun"] = int(it["id"])
@@ -752,6 +816,7 @@ func _load_items(d: Dictionary) -> void:
 				break
 		if any.is_empty():
 			any = new_item("gun", "pistol", 0)
+			any["parts"] = shared.duplicate()
 			items.append(any)
 		worn["gun"] = int(any["id"])
 	_sync_equip()

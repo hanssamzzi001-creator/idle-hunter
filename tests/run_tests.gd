@@ -18,6 +18,7 @@ func _initialize() -> void:
 	_test_ambush()
 	_test_layouts()
 	_test_gun_grades()
+	_test_gun_parts()
 	_test_zone_specials()
 	_test_agent_skills()
 	_test_magazine()
@@ -423,6 +424,54 @@ func _test_gun_grades() -> void:
 ## One-hand HUD: the fixed stick sits bottom right, and the skill fan
 ## around it stays on screen, clear of the stick's grab circle and of
 ## each other.
+func _test_gun_parts() -> void:
+	var st := _new_state()
+	st.gold = 1e12
+	st.scrap = 100000
+	var p_id := int(st.worn["gun"])
+	var r: Dictionary = st.new_item("gun", "rifle", 0)
+	st.items.append(r)
+	check(st.upgrade_equip("gloves") and st.upgrade_equip("gloves"), "part levels on the gun in hand")
+	check(int(st.equip["gloves"]) == 2 and int(st.gun_parts(st.item_by_id(p_id))["gloves"]) == 2, "equip mirrors the worn gun's parts")
+	check(int(st.gun_parts(r)["gloves"]) == 0, "other guns keep their own parts")
+	st.equip_item(int(r["id"]))
+	check(int(st.equip["gloves"]) == 0, "switching guns switches parts")
+	check(st.upgrade_part(p_id, "silencer"), "a bag gun's part can be upgraded")
+	check(int(st.equip["silencer"]) == 0 and int(st.gun_parts(st.item_by_id(p_id))["silencer"]) == 1, "bag upgrade leaves the gun in hand alone")
+	# Merge keeps the best part levels of the three.
+	var a: Dictionary = st.new_item("gun", "rifle", 0)
+	var b: Dictionary = st.new_item("gun", "smg", 0)
+	a["parts"]["ring"] = 5
+	b["parts"]["weapon"] = 3
+	st.items.append(a)
+	st.items.append(b)
+	st.merge(int(r["id"]), [int(a["id"]), int(b["id"])])
+	check(int(st.equip["ring"]) == 5 and int(st.equip["weapon"]) == 3, "merge keeps the best parts")
+	# Salvage gives scrap back for parts.
+	var s0 := int(st.scrap)
+	var it: Dictionary = st.item_by_id(p_id)
+	st.salvage(p_id)
+	check(int(st.scrap) - s0 == Balance.salvage_scrap(int(it["grade"]), int(it["level"])) + 1, "salvage refunds part scrap")
+	# Round trip, and an old save with shared parts gives them to every gun.
+	var st2 := _new_state()
+	st2.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(int(st2.equip["ring"]) == 5, "parts survive save")
+	var d: Dictionary = JSON.parse_string(JSON.stringify(st.to_dict()))
+	for raw in d["items"]:
+		raw.erase("parts")
+	d["equip"]["silencer"] = 7
+	var st3 := _new_state()
+	st3.from_dict(d)
+	var all7 := true
+	for g in st3.items:
+		if g["kind"] == "gun" and int(st3.gun_parts(g)["silencer"]) != 7:
+			all7 = false
+	check(all7, "old shared parts go to every gun")
+	st.free()
+	st2.free()
+	st3.free()
+
+
 func _test_one_hand_layout() -> void:
 	var c := UiKit.STICK_CENTER
 	var r := UiKit.SKILL_D / 2.0

@@ -106,6 +106,12 @@ func _slot() -> String:
 
 
 ## The item on the card: the one tapped in the bag, else the worn one.
+## The gun whose parts the row shows: the one on the card.
+func _gun_for_parts() -> Dictionary:
+	var it := _shown()
+	return it if not it.is_empty() and it["kind"] == "gun" else GameState.worn_item("gun")
+
+
 func _shown() -> Dictionary:
 	var gs := GameState
 	var it := gs.item_by_id(_view)
@@ -153,7 +159,7 @@ func _next_suit() -> void:
 func _act() -> void:
 	var gs := GameState
 	if _part != "":
-		gs.upgrade_equip(_part)
+		gs.upgrade_part(int(_gun_for_parts()["id"]), _part)
 	else:
 		var it := _shown()
 		if it.is_empty():
@@ -259,13 +265,13 @@ func _build_card(it: Dictionary) -> void:
 		gv.size = Vector2(620, GUN_ART_H)
 		gv.position = Vector2(26, y)
 		gv.add_hint()
-		gv.show_gun(str(it["type"]), gs.equip)
+		gv.show_gun(str(it["type"]), GameState.gun_parts(it))
 		gv.mouse_filter = Control.MOUSE_FILTER_STOP
-		gv.gui_input.connect(_gun_input.bind(str(it["type"])))
+		gv.gui_input.connect(_gun_input.bind(int(it["id"])))
 		_body.add_child(gv)
 		y += GUN_ART_H + 6.0
 		var info: Dictionary = Balance.WEAPONS[it["type"]]
-		var stat := UiKit.label("초당 피해 x%.2f · 사거리 %d · 탄창 %d · 재장전 %.1f초" % [gs.item_rating(it), int(info["range"]), Balance.mag_size(str(it["type"]), int(gs.equip["gloves"])), Balance.reload_time(str(it["type"]))], 20, Color("c8c8d0"))
+		var stat := UiKit.label("초당 피해 x%.2f · 사거리 %d · 탄창 %d · 재장전 %.1f초" % [gs.item_rating(it), int(info["range"]), Balance.mag_size(str(it["type"]), int(GameState.gun_parts(it)["gloves"])), Balance.reload_time(str(it["type"]))], 20, Color("c8c8d0"))
 		stat.position = Vector2(24, y)
 		_body.add_child(stat)
 		y += 34.0
@@ -308,9 +314,11 @@ func _build_card(it: Dictionary) -> void:
 			break
 
 
-func _gun_input(e: InputEvent, key: String) -> void:
+func _gun_input(e: InputEvent, id: int) -> void:
 	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		detail.open(key)
+		var it := GameState.item_by_id(id)
+		if not it.is_empty():
+			detail.open(str(it["type"]), GameState.gun_parts(it))
 
 
 func _salvage(id: int) -> void:
@@ -342,7 +350,7 @@ func _build_row(y: float) -> void:
 		var names := {"weapon": ["barrel", "총열"], "gloves": ["mag", "탄창"], "ring": ["scope", "조준경"], "silencer": ["sil", "소음기"]}
 		for n in Balance.GUN_PARTS.size():
 			var slot: String = Balance.GUN_PARTS[n]
-			var b := _row_tile(names[slot][0], "%s\nLv.%d" % [names[slot][1], int(gs.equip[slot])], slot == _part)
+			var b := _row_tile(names[slot][0], "%s\nLv.%d" % [names[slot][1], int(GameState.gun_parts(_gun_for_parts())[slot])], slot == _part)
 			UiKit.place(b, at(24 + n * 172, y), Vector2(156, 90))
 			b.pressed.connect(_pick_part.bind(slot))
 			_row.add_child(b)
@@ -494,9 +502,10 @@ func _next_sort() -> void:
 func _build_action(it: Dictionary) -> void:
 	var gs := GameState
 	if _part != "":
-		var lv := int(gs.equip[_part])
-		var cost := gs.upgrade_cost(_part)
-		var need := gs.upgrade_scrap_cost(_part)
+		var gid := int(_gun_for_parts()["id"])
+		var lv := int(GameState.gun_parts(_gun_for_parts())[_part])
+		var cost := gs.upgrade_cost(_part, gid)
+		var need := gs.upgrade_scrap_cost(_part, gid)
 		var maxed := lv >= Balance.EQUIP_MAX_LEVEL
 		var short: String = {"weapon": "총열", "gloves": "탄창", "ring": "조준경", "silencer": "소음기"}[_part]
 		action.text = "%s 최고" % short if maxed else "%s 강화 · 고철 %d · %s G" % [short, need, Balance.format_num(cost)]

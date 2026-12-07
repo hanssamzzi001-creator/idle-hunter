@@ -82,6 +82,8 @@ func _debug_bag(grade: int, lv: int) -> void:
 	gs.items = []
 	gs._next_id = 1
 	var rifle := gs.new_item("gun", "rifle", grade, lv)
+	for p in Balance.GUN_PARTS:
+		rifle["parts"][p] = int(gs.equip[p])
 	gs.items.append(rifle)
 	gs.worn["gun"] = int(rifle["id"])
 	for slot in Balance.ARMOR_PARTS:
@@ -90,7 +92,11 @@ func _debug_bag(grade: int, lv: int) -> void:
 		gs.worn[slot] = int(it["id"])
 	for k in [["gun", "smg", grade], ["gun", "pistol", 0], ["gun", "rifle", grade], ["helmet", "", 0], ["gun", "pistol", 1],
 			["armor", "", grade], ["boots", "", 0], ["gun", "smg", 0], ["armor", "", maxi(grade - 1, 0)], ["helmet", "", maxi(grade - 1, 0)]]:
-		gs.items.append(gs.new_item(k[0], k[1], k[2], 1 + randi() % 8))
+		var extra := gs.new_item(k[0], k[1], k[2], 1 + randi() % 8)
+		if extra["kind"] == "gun":
+			extra["parts"]["weapon"] = randi() % 6
+			extra["parts"]["gloves"] = randi() % 4
+		gs.items.append(extra)
 	gs._sync_equip()
 	randomize()
 

@@ -146,6 +146,18 @@ func refresh() -> void:
 			_lines.add_child(_opt_row(base["kind"], o, "유지"))
 		var last := UiKit.label(("＋ 새 옵션 1줄 (랜덤)" if adds else "＋ 옵션 하나가 한 등급 강해짐 (랜덤)"), 22, UiKit.GOLD)
 		_lines.add_child(last)
+		if base["kind"] == "gun":
+			# Parts: the best level of each among base and chosen materials.
+			var best := GameState.gun_parts(base).duplicate()
+			for m in _mats:
+				var mp := GameState.gun_parts(gs.item_by_id(int(m)))
+				for p in Balance.GUN_PARTS:
+					best[p] = maxi(int(best[p]), int(mp[p]))
+			var short := {"weapon": "총열", "gloves": "탄창", "ring": "조준경", "silencer": "소음기"}
+			var bits := []
+			for p in Balance.GUN_PARTS:
+				bits.append("%s %d" % [short[p], int(best[p])])
+			_lines.add_child(UiKit.label("부속품은 셋 중 높은 레벨로: " + " · ".join(bits), 19, Color("c8c8d0")))
 		_lines.add_child(UiKit.label("기준의 옵션과 레벨은 그대로 · 재료는 같은 등급이면 아무거나", 18, UiKit.DIM))
 
 	var cands := _candidates()
