@@ -49,6 +49,22 @@ static var ROOM_WEIGHTS: Array[int] = []
 ## Furniture: [room, rect, height in meters]. Kept low so it never hides
 ## the floor behind it from the steep camera.
 static var FURNITURE: Array = []
+## Map look (MapDecor): solid wall blocks inside rooms (L-shaped rooms,
+## pillars, half walls), wall breaches between neighbouring rooms
+## ([centre, vertical, width]), floor marks ([room, rect, kind, angle])
+## and loose debris ([room, pos, size px, height m, angle]) for the view.
+static var SOLIDS: Array[Rect2] = []
+## Shaped blocks (curves): [points, height m, room]. Height >= 2 is wall
+## (stops sight and shots, drawn black); lower ones are furniture-like
+## (curved counters) and only stop walking.
+static var POLYS: Array = []
+static var _poly_grown: Array = []  # [grown points, bbox] per POLYS entry
+static var BREACHES: Array = []
+static var DECALS: Array = []
+static var RUBBLE: Array = []
+## The floor follows a real building's plan (RealPlans): decor keeps to
+## wear and tear instead of reshaping rooms.
+static var REAL := false
 
 static var _wall_cache: Array[PackedVector2Array] = []
 static var _grid: AStarGrid2D
@@ -274,6 +290,8 @@ const MAX_SCREENS := 9.0
 
 ## Key of the map in use (theme and stage), so a re-search keeps it.
 static var key := ""
+## Floor plan skeleton of the current map (MapPlans).
+static var PLAN := 0
 ## Room the boss waits in.
 static var BOSS_ROOM := -1
 
@@ -305,14 +323,15 @@ static func use_map(theme: int, stage: int) -> bool:
 	var k := "%d:%d" % [theme, stage if stage > HANDMADE_UNTIL else 0]
 	if k == key:
 		return false
-	if stage <= HANDMADE_UNTIL:
+	var plan := MapPlans.plan_for(theme, stage)
+	if stage <= HANDMADE_UNTIL and plan == 0:
 		_apply(_all[theme], theme)
 		_clear_hazard()
 	else:
 		# Keep the floor within about nine screens.
 		var g := growth(stage)
 		var seed_value := stage * 7919 + theme * 131
-		var l := MapGen.generate(theme, g, seed_value)
+		var l := MapPlans.generate(theme, g, seed_value, plan)
 		for tries in 12:
 			var sz: Vector2 = l["size"]
 			if sz.x * sz.y <= MAX_SCREENS * 720.0 * 1280.0:
@@ -320,14 +339,18 @@ static func use_map(theme: int, stage: int) -> bool:
 			if tries % 3 == 2:
 				g *= 0.85
 			seed_value += 1
-			l = MapGen.generate(theme, g, seed_value)
+			l = MapPlans.generate(theme, g, seed_value, plan)
 		_apply(l, theme)
 		_settle_generated(l)
-		_place_hazard(stage)
+		if stage <= HANDMADE_UNTIL:
+			_clear_hazard()
+		else:
+			_place_hazard(stage)
 		var b := basement(stage)
 		if b > 0:
 			NAME = "%s 지하 %d층" % [NAME, b]
 			ROOM_NAMES[START] = "계단"
+	PLAN = plan
 	key = k
 	return true
 
@@ -416,8 +439,9 @@ static func _place_hazard(stage: int, forced := "") -> void:
 		var h := ROOMS[HALL]
 		var y := rng.randf_range(h.position.y + 60.0, maxf(h.position.y + 60.0, START_SPOT.y - 700.0))
 		var hh := minf(rng.randf_range(260, 480), START_SPOT.y - 250.0 - y)
-		if hh >= 150.0:
-			WATER.append(Rect2(h.position.x, y, h.size.x, hh))
+		var band := Rect2(h.position.x, y, h.size.x, hh).intersection(h)
+		if hh >= 150.0 and band.size.y >= 150.0:
+			WATER.append(band)
 	elif HAZARD == "fire":
 		var want := 4 + int(6.0 * growth(stage))
 		for attempt in want * 8:
@@ -492,8 +516,21 @@ static func _apply(l: Dictionary, theme: int) -> void:
 			if not (f[1] as Rect2).intersects(lane):
 				kept.append(f)
 		FURNITURE = kept
-	_wall_cache = _build_walls()
+	# Real-building plans bring their own pillars, shaped walls and floor
+	# marks (parking lines, stair landings); MapDecor adds to them.
+	SOLIDS.clear()
+	for s in l.get("solids", []):
+		SOLIDS.append(s)
+	POLYS = (l.get("polys", []) as Array).duplicate(true)
+	DECALS = (l.get("decals", []) as Array).duplicate(true)
+	RUBBLE.clear()
+	REAL = bool(l.get("real", false))
+	_poly_grown.clear()
+	# Wide openings between corridor pieces of a generated plan.
+	BREACHES = (l.get("links", []) as Array).duplicate(true)
 	_build_grid()
+	MapDecor.decorate(theme, hash([NAME, ROOMS.size(), SIZE, BOSS_SPAWN, ROOMS.back()]))
+	_wall_cache = _build_walls()
 	_path_cache.clear()
 
 
@@ -577,6 +614,17 @@ static func random_spot(room: int, rng: RandomNumberGenerator) -> Vector2:
 		p = Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
 		if is_free(p):
 			return p
+	# Crowded room: any free cell of it.
+	var cells: Array[Vector2] = []
+	var c0 := _cell(ROOMS[room].position)
+	var c1 := _cell(ROOMS[room].end)
+	for y in range(c0.y, c1.y + 1):
+		for x in range(c0.x, c1.x + 1):
+			var q := (Vector2(x, y) + Vector2(0.5, 0.5)) * CELL
+			if _cell_free(Vector2i(x, y)) and room_of(q) == room and walkable(q):
+				cells.append(q)
+	if not cells.is_empty():
+		return cells[rng.randi() % cells.size()]
 	return _nearest_free(p)
 
 
@@ -674,6 +722,9 @@ static func _build_walls() -> Array[PackedVector2Array]:
 				gaps.append(Vector2(DOORS[i].x - DOOR_WIDTH / 2.0, DOORS[i].x + DOOR_WIDTH / 2.0))
 		if ENTRANCE != Vector2.INF and is_equal_approx(ENTRANCE.y, y):
 			gaps.append(Vector2(ENTRANCE.x - DOOR_WIDTH / 2.0, ENTRANCE.x + DOOR_WIDTH / 2.0))
+		for b in BREACHES:
+			if not b[1] and is_equal_approx(b[0].y, y):
+				gaps.append(Vector2(b[0].x - b[2] / 2.0, b[0].x + b[2] / 2.0))
 		for s in _cut(_union(hor[y]), gaps):
 			out.append(PackedVector2Array([Vector2(s.x, y), Vector2(s.y, y)]))
 	for x in ver:
@@ -681,9 +732,28 @@ static func _build_walls() -> Array[PackedVector2Array]:
 		for i in DOORS.size():
 			if i != HALL and is_equal_approx(DOORS[i].x, x) and door_vertical(i):
 				gaps.append(Vector2(DOORS[i].y - DOOR_WIDTH / 2.0, DOORS[i].y + DOOR_WIDTH / 2.0))
+		for b in BREACHES:
+			if b[1] and is_equal_approx(b[0].x, x):
+				gaps.append(Vector2(b[0].y - b[2] / 2.0, b[0].y + b[2] / 2.0))
 		for s in _cut(_union(ver[x]), gaps):
 			out.append(PackedVector2Array([Vector2(x, s.x), Vector2(x, s.y)]))
+	for pl in POLYS:
+		if float(pl[1]) >= 2.0:
+			var pts: PackedVector2Array = pl[0]
+			for k in pts.size():
+				out.append(PackedVector2Array([pts[k], pts[(k + 1) % pts.size()]]))
+	# Solid blocks inside rooms stop shots and sight on all four sides.
+	for r in SOLIDS:
+		var c := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+		for k in 4:
+			out.append(PackedVector2Array([c[k], c[(k + 1) % 4]]))
 	return out
+
+
+## Walkable gap of a breach (like a doorway).
+static func _breach_rect(b: Array) -> Rect2:
+	var half := Vector2(24, b[2] / 2.0 - 12.0) if b[1] else Vector2(b[2] / 2.0 - 12.0, 24)
+	return Rect2(b[0] - half, half * 2.0)
 
 
 ## Merge overlapping 1D intervals (Vector2(start, end)).
@@ -724,6 +794,14 @@ static func _entrance_rect() -> Rect2:
 
 
 static func _open(p: Vector2) -> bool:
+	for r in SOLIDS:
+		if r.grow(16.0).has_point(p):
+			return false
+	if _in_poly(p):
+		return false
+	for b in BREACHES:
+		if _breach_rect(b).has_point(p):
+			return true
 	if YARD.has_area() and (YARD.grow(-16.0).has_point(p) or _entrance_rect().has_point(p)):
 		return true
 	for r in ROOMS:
@@ -735,6 +813,25 @@ static func _open(p: Vector2) -> bool:
 		var d := DOORS[i]
 		var half := Vector2(24, DOOR_WIDTH / 2.0 - 12.0) if door_vertical(i) else Vector2(DOOR_WIDTH / 2.0 - 12.0, 24)
 		if Rect2(d - half, half * 2.0).has_point(p):
+			return true
+	return false
+
+
+## Grown outlines of the shaped blocks (16 px margin like walls).
+static func refresh_polys() -> void:
+	_poly_grown.clear()
+	for pl in POLYS:
+		var g := Geometry2D.offset_polygon(pl[0], 16.0, Geometry2D.JOIN_MITER)
+		var pts: PackedVector2Array = g[0] if not g.is_empty() else pl[0]
+		var bb := Rect2(pts[0], Vector2.ZERO)
+		for q in pts:
+			bb = bb.expand(q)
+		_poly_grown.append([pts, bb])
+
+
+static func _in_poly(p: Vector2) -> bool:
+	for g in _poly_grown:
+		if (g[1] as Rect2).has_point(p) and Geometry2D.is_point_in_polygon(p, g[0]):
 			return true
 	return false
 
@@ -777,6 +874,7 @@ static var pocket_cells := 0
 
 
 static func _build_grid() -> void:
+	refresh_polys()
 	_cols = ceili(SIZE.x / CELL)
 	_rows = ceili(SIZE.y / CELL)
 	_grid = AStarGrid2D.new()
@@ -808,9 +906,22 @@ static func _build_grid() -> void:
 		var d := DOORS[i]
 		var half := Vector2(24, DOOR_WIDTH / 2.0 - 12.0) if door_vertical(i) else Vector2(DOOR_WIDTH / 2.0 - 12.0, 24)
 		open_rects.append(Rect2(d - half, half * 2.0))
+	for b in BREACHES:
+		open_rects.append(_breach_rect(b))
 	for r in open_rects:
 		_raster(corners, cw, _rows + 1, r, 0.0, 1)
 		_raster(centres, _cols, _rows, r, 0.5, 1)
+	for r in SOLIDS:
+		_raster(corners, cw, _rows + 1, r.grow(16.0), 0.0, 0)
+		_raster(centres, _cols, _rows, r.grow(16.0), 0.5, 0)
+	for g in _poly_grown:
+		var bb: Rect2 = g[1]
+		for y in range(maxi(floori(bb.position.y / CELL), 0), mini(ceili(bb.end.y / CELL) + 1, _rows + 1)):
+			for x in range(maxi(floori(bb.position.x / CELL), 0), mini(ceili(bb.end.x / CELL) + 1, cw)):
+				if Geometry2D.is_point_in_polygon(Vector2(x, y) * CELL, g[0]):
+					corners[y * cw + x] = 0
+				if x < _cols and y < _rows and Geometry2D.is_point_in_polygon((Vector2(x, y) + Vector2(0.5, 0.5)) * CELL, g[0]):
+					centres[y * _cols + x] = 0
 	for f in FURNITURE:
 		if float(f[2]) < 0.05:
 			continue

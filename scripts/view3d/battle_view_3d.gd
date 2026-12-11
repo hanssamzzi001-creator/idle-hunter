@@ -376,6 +376,17 @@ func _merged(boxes: Array, mat: Material, parent: Node3D) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for bx in boxes:
+		if bx.size() > 2:
+			# Round piece: a cylinder (table, tank, plant pot).
+			var cm := CylinderMesh.new()
+			var sz: Vector3 = bx[0]
+			cm.top_radius = minf(sz.x, sz.z) / 2.0
+			cm.bottom_radius = cm.top_radius
+			cm.height = sz.y
+			cm.radial_segments = 20
+			cm.rings = 1
+			st.append_from(cm, 0, bx[1])
+			continue
 		var bm := BoxMesh.new()
 		bm.size = bx[0]
 		st.append_from(bm, 0, bx[1])
@@ -442,28 +453,378 @@ func _build_floor() -> void:
 	jamb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	jamb_mat.albedo_color = Color("b4b4ba")
 	_merged(jambs["rim"], jamb_mat, _floor_root)
+	# Solid wall blocks inside rooms (L-shapes, pillars, half walls).
+	var solid := {"rim": [], "top": [], "shadow": []}
+	for r in FloorMap.SOLIDS:
+		var p := ground(r.position)
+		var q := ground(r.end)
+		var c := Vector3((p.x + q.x) / 2.0, 0.0, (p.z + q.z) / 2.0)
+		var sz := Vector3(absf(q.x - p.x), 0.0, absf(q.z - p.z))
+		solid["rim"].append([sz + Vector3(0.08, 0.5, 0.08), Transform3D(Basis(), c + Vector3(0, 0.25, 0))])
+		solid["top"].append([sz - Vector3(0.0, -0.5, 0.0), Transform3D(Basis(), c + Vector3(0, 0.255, 0))])
+		solid["shadow"].append([sz - Vector3(0.04, -3.0, 0.04), Transform3D(Basis(), c + Vector3(0, 1.5, 0))])
+	_merged(solid["rim"], _wall_rim, _floor_root)
+	_merged(solid["top"], _wall_top, _floor_root)
+	var ssc := _merged(solid["shadow"], _wall_top, _floor_root)
+	if ssc:
+		ssc.set_meta("shadow_only", true)
+	_build_polys()
+	_build_decals()
 	# Furniture, grey, part of its room's light: one mesh per room and look.
 	var grey := _floor_texture("concrete")
 	var rug := _floor_texture("check")
 	var per_room := {}
+	var outline: Array = []
+	var ruin := "B" in MapDecor.style
 	for f in FloorMap.FURNITURE:
 		var rr: Rect2 = f[1]
 		var h: float = f[2]
+		var look: String = f[3] if f.size() > 3 else ""
+		if h < 0.05 and look == "":
+			look = "rug"
 		var p := ground(rr.position)
 		var q := ground(rr.end)
-		var k := Vector2i(int(f[0]), 1 if h < 0.05 else 0)
+		var k := [int(f[0]), "" if look == "tilt" else look]
 		if not per_room.has(k):
 			per_room[k] = []
-		per_room[k].append([Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Transform3D(Basis(), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0))])
+		var w := absf(q.x - p.x)
+		var d := absf(q.z - p.z)
+		var c := Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0)
+		if look == "rubble":
+			_heap(per_room[k], rr, h)
+			continue
+		if look.begins_with("stairs"):
+			# Steps rising along the flight's long side.
+			var along_x := w >= d
+			var n := maxi(3, int((w if along_x else d) / 0.28))
+			var up := look.ends_with("+")
+			for j in n:
+				var o := (float(j) + 0.5) / float(n) - 0.5
+				var sh := h * (float(j + 1) if up else float(n - j)) / float(n)
+				var sz := Vector3(w / n * 0.96, sh, d) if along_x else Vector3(w, sh, d / n * 0.96)
+				var off := Vector3(o * w, sh / 2.0 - h / 2.0, 0) if along_x else Vector3(0, sh / 2.0 - h / 2.0, o * d)
+				per_room[k].append([sz, Transform3D(Basis(), c + off)])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z))])
+			continue
+		if look == "car":
+			# Body with a cabin on top, the long side along the bay.
+			var long_x := w > d
+			per_room[k].append([Vector3(w, h * 0.55, d), Transform3D(Basis(), Vector3(c.x, h * 0.275, c.z))])
+			var cab := Vector3(w * 0.5, h * 0.45, d * 0.84) if long_x else Vector3(w * 0.84, h * 0.45, d * 0.5)
+			var shift := Vector3(-w * 0.06, 0, 0) if long_x else Vector3(0, 0, -d * 0.06)
+			if absi(hash(rr.position)) % 2 == 0:
+				shift = -shift
+			var kt := [int(f[0]), "car_top"]
+			if not per_room.has(kt):
+				per_room[kt] = []
+			per_room[kt].append([cab, Transform3D(Basis(), Vector3(c.x, h * 0.55 + cab.y / 2.0, c.z) + shift)])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z))])
+			continue
+		# Turned a little (or knocked askew), shrunk to stay in its box.
+		var seed_f := absi(hash(rr.position)) % 1000 / 1000.0
+		var ang := 0.0
+		if look == "tilt":
+			ang = (0.2 + 0.25 * seed_f) * (1.0 if seed_f > 0.5 else -1.0)
+		elif ruin and h >= 0.05 and look == "":
+			ang = (seed_f - 0.5) * 0.12
+		var fit := 1.0
+		if ang != 0.0:
+			var cs := absf(cos(ang))
+			var sn := absf(sin(ang))
+			fit = minf(1.0, minf(w / (w * cs + d * sn), d / (w * sn + d * cs)))
+		var b := Basis(Vector3.UP, ang) * Basis.from_scale(Vector3(fit, 1.0, fit))
+		if look in ["round", "tank", "plant"]:
+			per_room[k].append([Vector3(w, h, d), Transform3D(Basis(), c), true])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z)), true])
+			continue
+		per_room[k].append([Vector3(w, h, d), Transform3D(b, c)])
+		# Dark contact edge under the piece: outlines it on a light floor.
+		outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(b, Vector3(c.x, 0.006, c.z))])
+		if look == "bed":
+			# Pillow and blanket fold, so a bed reads as a bed.
+			var long_x := w > d
+			var pil := Vector3(w * 0.22, 0.06, d * 0.8) if long_x else Vector3(w * 0.8, 0.06, d * 0.22)
+			var head := Vector3(-w * 0.36, 0, 0) if long_x else Vector3(0, 0, -d * 0.36)
+			if absi(hash(rr.position)) % 2 == 0:
+				head = -head
+			per_room[k].append([pil, Transform3D(Basis(), c + head + Vector3(0, h / 2.0 + 0.03, 0))])
+		elif look == "chair":
+			per_room[k].append([Vector3(w, h * 1.6, d * 0.25), Transform3D(Basis(), c + Vector3(0, h * 0.3, d * 0.38))])
+		if look == "container":
+			# Ribbed sides: thin slats across the long side.
+			var along_x := w >= d
+			var n := int((w if along_x else d) / 0.22)
+			for j in n:
+				var o := (float(j) + 0.5) / float(n) - 0.5
+				var off := Vector3(o * w, 0.02, 0) if along_x else Vector3(0, 0.02, o * d)
+				per_room[k].append([Vector3(0.05, h + 0.02, d + 0.04) if along_x else Vector3(w + 0.04, h + 0.02, 0.05), Transform3D(Basis(), c + off)])
+	# Furniture reads darker than the floor (beds, fixtures and fridges
+	# lighter), so pieces stand out once a room is lit.
+	var looks := {
+		"": Color(0.5, 0.5, 0.53), "tilt": Color(0.5, 0.5, 0.53), "rug": Color(0.5, 0.5, 0.54),
+		"rubble": Color(0.5, 0.49, 0.47), "container": Color(0.36, 0.38, 0.42), "pallet": Color(0.55, 0.5, 0.42),
+		"sofa": Color(0.3, 0.3, 0.34), "counter": Color(0.42, 0.43, 0.46), "gurney": Color(0.92, 0.92, 0.95),
+		"curtain": Color(0.72, 0.8, 0.84), "locker": Color(0.4, 0.42, 0.46), "desk": Color(0.5, 0.46, 0.4),
+		"chair": Color(0.24, 0.24, 0.27), "table": Color(0.52, 0.47, 0.4), "partition": Color(0.3, 0.31, 0.35),
+		"fixture": Color(0.95, 0.95, 0.97), "screen": Color(0.14, 0.14, 0.16), "plant": Color(0.36, 0.44, 0.36),
+		"fridge": Color(0.86, 0.86, 0.88), "round": Color(0.5, 0.46, 0.4), "machine": Color(0.32, 0.34, 0.37),
+		"bed": Color(0.95, 0.95, 0.97), "shelf": Color(0.36, 0.35, 0.33), "tank": Color(0.4, 0.42, 0.44),
+		"box": Color(0.56, 0.5, 0.4), "bench": Color(0.44, 0.4, 0.36),
+		"stairs+": Color(0.46, 0.46, 0.48), "stairs-": Color(0.46, 0.46, 0.48), "lift": Color(0.62, 0.64, 0.68),
+		"car": Color(0.56, 0.58, 0.62), "car_top": Color(0.16, 0.17, 0.2),
+	}
 	for k in per_room:
-		var is_rug: bool = k.y == 1
-		var m := _room_mat(rug if is_rug else grey, Color(0.5, 0.5, 0.54) if is_rug else Color(0.8, 0.8, 0.82))
-		_rooms[k.x]["mats"].append(m)
-		_merged(per_room[k], m, _floor_root).layers = room_layer(k.x)
+		var look: String = k[1]
+		var m := _room_mat(rug if look == "rug" else grey, looks.get(look, looks[""]))
+		_rooms[k[0]]["mats"].append(m)
+		_merged(per_room[k], m, _floor_root).layers = room_layer(k[0])
+	var om := StandardMaterial3D.new()
+	om.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	om.albedo_color = Color("141416")
+	var omi := _merged(outline, om, _floor_root)
+	if omi:
+		omi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_build_rubble()
 	for n in _floor_root.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 				if n.has_meta("shadow_only") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_build_hazards()
+
+
+# --- Map look (MapDecor): floor marks, rubble ----------------------------------
+
+## Extruded field polygon from y0 to y1 (sides and top) into st.
+func _extrude(st: SurfaceTool, pts: PackedVector2Array, y0: float, y1: float) -> void:
+	var g: Array[Vector3] = []
+	for q in pts:
+		g.append(ground(q))
+	var n := g.size()
+	var cx := Vector3.ZERO
+	for v in g:
+		cx += v
+	cx /= float(n)
+	for k in n:
+		var a := g[k]
+		var b := g[(k + 1) % n]
+		var nrm := Vector3(b.z - a.z, 0, a.x - b.x).normalized()
+		if nrm.dot((a + b) / 2.0 - cx) < 0.0:
+			nrm = -nrm
+		for v in [Vector3(a.x, y0, a.z), Vector3(b.x, y0, b.z), Vector3(b.x, y1, b.z), Vector3(a.x, y0, a.z), Vector3(b.x, y1, b.z), Vector3(a.x, y1, a.z)]:
+			st.set_normal(nrm)
+			st.set_uv(Vector2(v.x, v.z))
+			st.add_vertex(v)
+	var tri := Geometry2D.triangulate_polygon(pts)
+	for idx in tri:
+		var v := g[idx]
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(v.x, v.z) / 1.6)
+		st.add_vertex(Vector3(v.x, y1, v.z))
+
+
+## Shaped blocks: rounded and cut corners, round pillars (wall look), and
+## curved counters (furniture look, lit with their room).
+func _build_polys() -> void:
+	if FloorMap.POLYS.is_empty():
+		return
+	var rim := SurfaceTool.new()
+	rim.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := SurfaceTool.new()
+	top.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sh := SurfaceTool.new()
+	sh.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var low := {}
+	var any_wall := false
+	for pl in FloorMap.POLYS:
+		var pts: PackedVector2Array = pl[0]
+		var h: float = pl[1]
+		if h >= 2.0:
+			any_wall = true
+			var grown := Geometry2D.offset_polygon(pts, 5.0, Geometry2D.JOIN_MITER)
+			_extrude(rim, grown[0] if not grown.is_empty() else pts, 0.0, 0.5)
+			_extrude(top, pts, 0.0, 0.505)
+			_extrude(sh, pts, 0.0, 3.0)
+		else:
+			var room: int = pl[2]
+			if not low.has(room):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				low[room] = st
+			_extrude(low[room], pts, 0.0, h)
+	if any_wall:
+		for pair in [[rim, _wall_rim], [top, _wall_top], [sh, _wall_top]]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = (pair[0] as SurfaceTool).commit()
+			mi.material_override = pair[1]
+			if pair[0] == sh:
+				mi.set_meta("shadow_only", true)
+			_floor_root.add_child(mi)
+	var grey := _floor_texture("concrete")
+	for room in low:
+		var m := _room_mat(grey, Color(0.92, 0.92, 0.94))
+		_rooms[room]["mats"].append(m)
+		var mi := MeshInstance3D.new()
+		mi.mesh = (low[room] as SurfaceTool).commit()
+		mi.material_override = m
+		mi.layers = room_layer(room)
+		_floor_root.add_child(mi)
+
+## A heap of fallen ceiling: chunks piled inside the rect.
+func _heap(out: Array, r: Rect2, h: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(r.position)
+	for j in 9:
+		var at := Vector2(rng.randf_range(r.position.x + 10, r.end.x - 10), rng.randf_range(r.position.y + 10, r.end.y - 10))
+		var g := ground(at)
+		var size_px := rng.randf_range(18.0, 40.0) * (1.3 if j < 3 else 1.0)
+		var sz := Vector3(size_px, 0.0, size_px * rng.randf_range(0.5, 1.0)) * _px_m()
+		var hh := h * rng.randf_range(0.5, 1.4) if j < 4 else h * rng.randf_range(0.25, 0.6)
+		var b := Basis(Vector3.UP, rng.randf_range(0, TAU)) * Basis(Vector3.RIGHT, rng.randf_range(-0.25, 0.25))
+		out.append([Vector3(sz.x, hh, sz.z), Transform3D(b, Vector3(g.x, hh * 0.4, g.z))])
+
+
+## Loose debris and broken wall stubs (no collision), per room.
+func _build_rubble() -> void:
+	var per := {}
+	var pm := _px_m()
+	for d in FloorMap.RUBBLE:
+		var room: int = d[0]
+		if not per.has(room):
+			per[room] = []
+		var g := ground(d[1])
+		var sz: Vector2 = d[2]
+		var hh: float = d[3]
+		per[room].append([Vector3(sz.x * pm, hh, sz.y * pm), Transform3D(Basis(Vector3.UP, d[4]), Vector3(g.x, hh / 2.0, g.z))])
+	var grey := _floor_texture("concrete")
+	for room in per:
+		var m := _room_mat(grey, Color(0.5, 0.5, 0.52))
+		_rooms[room]["mats"].append(m)
+		_merged(per[room], m, _floor_root).layers = room_layer(room)
+
+
+## Soft irregular blot (stains, blood, dust).
+func _blot_texture() -> ImageTexture:
+	var n := 64
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.09
+	for y in n:
+		for x in n:
+			var v := Vector2(x - n / 2.0, y - n / 2.0).length() / (n / 2.0)
+			var a := clampf((1.0 - v) * 1.6 + noise.get_noise_2d(x, y) * 1.1 - 0.25, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, a))
+	return ImageTexture.create_from_image(img)
+
+
+func _hatch_texture() -> ImageTexture:
+	var n := 32
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			img.set_pixel(x, y, Color(1, 1, 1, 0.85 if (x + y) % 16 < 6 else 0.0))
+	return ImageTexture.create_from_image(img)
+
+
+## Flat marks on the floor, lit with their room.
+func _build_decals() -> void:
+	var blot := _blot_texture()
+	var hatch := _hatch_texture()
+	var carpet := _floor_texture("tile")
+	var groups := {}
+	for d in FloorMap.DECALS:
+		var k := [int(d[0]), str(d[2])]
+		if not groups.has(k):
+			groups[k] = []
+		groups[k].append(d)
+	for k in groups:
+		var kind: String = k[1]
+		var m: StandardMaterial3D
+		var y := 0.006
+		var uv_tile := 0.0
+		match kind:
+			"paint", "ring":
+				m = _room_mat(null, Color(0.86, 0.86, 0.8))
+			"redline":
+				# Second guide line, a cooler grey (no red marks on the floor).
+				m = _room_mat(null, Color(0.55, 0.62, 0.68))
+			"cross":
+				m = _room_mat(null, Color(0.75, 0.1, 0.13))
+			"hatch":
+				m = _room_mat(hatch, Color(0.85, 0.82, 0.7))
+				uv_tile = 0.6
+			"rug":
+				m = _room_mat(_floor_texture("check"), Color(0.42, 0.4, 0.44))
+				uv_tile = 0.5
+				y = 0.004
+			"carpet":
+				m = _room_mat(carpet, Color(0.62, 0.64, 0.7))
+				uv_tile = 0.7
+				y = 0.003
+			"stain":
+				m = _room_mat(blot, Color(0.08, 0.08, 0.08))
+				y = 0.008
+			"blood":
+				m = _room_mat(blot, Color(0.42, 0.03, 0.05))
+				y = 0.009
+			_:
+				m = _room_mat(blot, Color(0.6, 0.6, 0.6))
+				y = 0.007
+		if kind in ["hatch", "stain", "blood", "dust"]:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_rooms[k[0]]["mats"].append(m)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for d in groups[k]:
+			var r: Rect2 = d[1]
+			if kind == "ring":
+				_ring_strip(st, r, y)
+				continue
+			if kind == "cross":
+				var c := r.get_center()
+				_quad(st, Rect2(c - Vector2(r.size.x / 2.0, r.size.y / 6.0), Vector2(r.size.x, r.size.y / 3.0)), 0.0, y, 0.0)
+				_quad(st, Rect2(c - Vector2(r.size.x / 6.0, r.size.y / 2.0), Vector2(r.size.x / 3.0, r.size.y)), 0.0, y, 0.0)
+				continue
+			_quad(st, r, float(d[3]), y, uv_tile)
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.layers = room_layer(k[0])
+		_floor_root.add_child(mi)
+
+
+## One floor quad of a field rect turned by ang around its centre.
+## uv_tile 0 = texture stretched once over the quad.
+func _quad(st: SurfaceTool, r: Rect2, ang: float, y: float, uv_tile: float) -> void:
+	var c := r.get_center()
+	var hx := r.size.x / 2.0
+	var hy := r.size.y / 2.0
+	var corners := [Vector2(-hx, -hy), Vector2(hx, -hy), Vector2(hx, hy), Vector2(-hx, hy)]
+	var uvs := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
+	var pts: Array[Vector3] = []
+	for v in corners:
+		var g := ground(c + (v as Vector2).rotated(ang))
+		pts.append(Vector3(g.x, y, g.z))
+	for i in [0, 1, 2, 0, 2, 3]:
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(pts[i].x, pts[i].z) / uv_tile if uv_tile > 0.0 else uvs[i])
+		st.add_vertex(pts[i])
+
+
+func _ring_strip(st: SurfaceTool, r: Rect2, y: float) -> void:
+	var c := r.get_center()
+	var ro := r.size.x / 2.0
+	var ri := ro - 6.0
+	for j in 32:
+		var a0 := TAU * j / 32.0
+		var a1 := TAU * (j + 1) / 32.0
+		var q: Array[Vector3] = []
+		for pr in [[ro, a0], [ro, a1], [ri, a1], [ri, a0]]:
+			var g := ground(c + Vector2(cos(pr[1]), sin(pr[1])) * float(pr[0]))
+			q.append(Vector3(g.x, y, g.z))
+		for i in [0, 1, 2, 0, 2, 3]:
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2.ZERO)
+			st.add_vertex(q[i])
 
 
 # --- Zone themes ----------------------------------------------------------------
@@ -631,7 +992,7 @@ func rebuild_floor() -> void:
 func _sync_rooms(delta: float) -> void:
 	for i in _rooms.size():
 		var r := _rooms[i]
-		var on: bool = not _dark or (battle.room_cleared(i) and (FloorMap.HAZARD != "blackout" or i == FloorMap.START))
+		var on: bool = not _dark or _all_lit or (battle.room_cleared(i) and (FloorMap.HAZARD != "blackout" or i == FloorMap.START))
 		var want: float = r["lit"] if on else 0.0
 		r["level"] = move_toward(r["level"], want, delta * (0.8 if on else 2.0))
 		var flicker := 1.0
@@ -1640,6 +2001,8 @@ var _close_cam: Camera3D
 func _process(delta: float) -> void:
 	_time += delta
 	camera.position = _cam_home + _gx * battle.scroll.x + _gy * battle.scroll.y
+	if "overview" in OS.get_cmdline_user_args():
+		_overview()
 	if _close_cam and _gun:
 		var c := _gun.global_position
 		var yaw := hero3d.rotation.y
@@ -1650,3 +2013,27 @@ func _process(delta: float) -> void:
 	_sync_rooms(delta)
 	_sync_hazards()
 	_sync_blood(delta)
+
+
+## Debug "-- overview": the whole floor in one shot, saved to
+## /tmp/overview.png after a moment.
+var _ov_frames := 0
+## Debug "-- alllit": every room lit as if cleared, in the dark look.
+var _all_lit := "alllit" in OS.get_cmdline_user_args()
+
+
+func _overview() -> void:
+	var sz := FloorMap.SIZE
+	var c := sz / 2.0
+	var zoom := maxf(sz.y / Battle.AREA_BOTTOM, sz.x / 720.0) * 1.04
+	# "-- overview focus fx fy z": a part of the floor (fractions of its size) at scale z.
+	var args := OS.get_cmdline_user_args()
+	if "focus" in args:
+		var i := args.find("focus")
+		c = sz * Vector2(float(args[i + 1]), float(args[i + 2]))
+		zoom = float(args[i + 3])
+	camera.position = _cam_home + _gx * (c.x - 360.0) + _gy * (c.y - Battle.AREA_BOTTOM / 2.0)
+	camera.size = 8.6 * Battle.AREA_BOTTOM / 720.0 * zoom
+	_ov_frames += 1
+	if _ov_frames == 40:
+		viewport.get_texture().get_image().save_png("/tmp/overview.png")
