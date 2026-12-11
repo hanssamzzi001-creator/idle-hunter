@@ -3,16 +3,34 @@ extends RefCounted
 ## All tunable numbers and growth formulas live here, so balancing
 ## never needs to touch game logic. Values match the design doc draft.
 
-const KILLS_PER_STAGE := 10
-## Floor zombies hit harder and take more to bring down than the base
-## curve (bosses keep their own numbers).
-const ZOMBIE_HP_MULT := 1.6
-const ZOMBIE_DMG_MULT := 1.5
+## A floor is a horde: this many kills bring out the boss.
+const KILLS_PER_STAGE := 30
+const STAGES_PER_CHAPTER := 10
+## At most this many zombies are on the floor at once; the rest of the
+## horde keeps pouring in from empty rooms as they fall.
+const MAX_ALIVE := 14
+## Each horde zombie is worth this share of the old 10-a-floor reward.
+const HORDE_REWARD := 10.0 / 30.0
+## Floor zombies against the base curve (bosses keep their own numbers).
+const ZOMBIE_HP_MULT := 1.4
+const ZOMBIE_DMG_MULT := 1.1
 ## Share of a floor's zombies that hide in corners and ambush.
-const LURK_SHARE := 0.7
+const LURK_SHARE := 0.15
+## Idle mode: this many zombies wake together (see Battle.WAKE_INTERVAL).
+const WAKE_PACK := 6
+
+
+## Zombies waking together: fewer on the first floors, so the very
+## first minutes teach the game before the packs arrive.
+static func wake_pack(stage: int) -> int:
+	return 3 if stage <= 2 else 4 if stage <= 6 else WAKE_PACK
 const TURRET_RANGE := 320.0
 ## The survivor takes this long to bring the gun onto a new target.
-const AIM_TIME := 0.4
+## Laser sight: the gun swings toward its target this fast (rad/s) and
+## fires only once the laser lies on the zombie (within AIM_LOCK_PX of
+## its middle, scaled by its size).
+const AIM_TURN := {"pistol": 5.5, "smg": 4.5, "rifle": 3.4, "shotgun": 4.0}
+const AIM_LOCK_PX := 14.0
 const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
 const BOSS_TIME_LIMIT := 30.0
@@ -28,8 +46,8 @@ const CRIT_PER_POINT := 0.01
 const CRIT_CAP := 0.6
 
 const STAT_POINTS_PER_LEVEL := 3
-const STAT_BONUS_PER_POINT := 0.05
-const EQUIP_BONUS_PER_LEVEL := 0.15
+const STAT_BONUS_PER_POINT := 0.03
+const EQUIP_BONUS_PER_LEVEL := 0.05
 
 const OFFLINE_MAX_SEC := 12 * 3600
 const OFFLINE_MIN_SEC := 60
@@ -57,20 +75,215 @@ const EQUIP_NAMES := {
 ## (beating a chapter boss). Later guns are a little stronger overall.
 const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun"]
 const WEAPONS := {
-	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게"},
-	"smg": {"name": "기관단총", "dmg": 0.66, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리"},
-	"rifle": {"name": "돌격소총", "dmg": 1.3, "interval": 0.85, "pellets": 1, "unlock": 16, "range": 380, "desc": "강한 연사, 긴 사거리"},
-	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께"},
+	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게",
+		"trait": "헤드샷 확률 +10%, 헤드샷 피해 2.5배"},
+	"smg": {"name": "기관단총", "dmg": 0.66, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리",
+		"trait": "러너에게 피해 +50%"},
+	"rifle": {"name": "돌격소총", "dmg": 1.3, "interval": 0.85, "pellets": 1, "unlock": 16, "range": 380, "desc": "강한 연사, 긴 사거리",
+		"trait": "브루트·보스에게 피해 +50%"},
+	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께",
+		"trait": "멀수록 약해짐 (사거리 끝 -60%)"},
 }
+
+# --- Gun grades ----------------------------------------------------------------
+## Letter grades F..SSS, shared by guns, parts and armor. Each grade has
+## 10 steps; the colour (and from S a glow) shows on cards and the model.
+const GRADE_LETTERS: Array[String] = ["F", "E", "D", "C", "B", "A", "S", "SS", "SSS"]
+const GRADE_COLORS: Array[String] = ["8e8e96", "d6d6dc", "5fd068", "45b0ff", "b07cff", "ff9a2e", "ff4b55", "ffd23f", "f3e6a0"]
+## S and above shine.
+const GRADE_GLOW_FROM := 6
+const GUN_GRADE_NAMES := GRADE_LETTERS
+const GUN_GRADE_COLORS := GRADE_COLORS
+const GUN_MAX_GRADE := 8
+const GUN_LEVELS_PER_GRADE := 10
+const GUN_GRADE_MULT := 1.18
+## Per item level (levels run 1..10 per grade: F 1-10, E up to 20, ...).
+const GUN_LEVEL_BONUS := 0.015
+## A gun's own trait grows with its grade.
+const TRAIT_PER_GRADE := 0.12
+## Parts and armor: level 1..10 is F, 11..20 E, ... up to SSS 10 (level 90).
+const EQUIP_MAX_LEVEL := 90
+
+
+static func grade_color(grade: int) -> Color:
+	return Color(GRADE_COLORS[clampi(grade, 0, GRADE_LETTERS.size() - 1)])
+
+
+## Grade of a part / armor level (-1 when not fitted).
+static func equip_grade(level: int) -> int:
+	return -1 if level <= 0 else mini((level - 1) / 10, GRADE_LETTERS.size() - 1)
+
+
+## Step within the grade, 1..10.
+static func equip_step(level: int) -> int:
+	return 0 if level <= 0 else (level - 1) % 10 + 1
+
+
+## "C 3단계" style label of a part / armor level.
+static func equip_grade_label(level: int) -> String:
+	if level <= 0:
+		return "미장착"
+	return "%s등급 %d단계" % [GRADE_LETTERS[equip_grade(level)], equip_step(level)]
+## Body armor: the vest cuts damage taken, the helmet cuts ambush hits.
+## Both keep growing through every grade, closing in on the cap at SSS.
+const VEST_REDUCTION_CAP := 0.4
+const VEST_HALF_LEVEL := 25.0
+const HELMET_AMBUSH_CAP := 0.7
+const HELMET_HALF_LEVEL := 20.0
+
+
+static func vest_reduction(level: int) -> float:
+	return VEST_REDUCTION_CAP * level / (level + VEST_HALF_LEVEL)
+
+
+static func helmet_ambush(level: int) -> float:
+	return HELMET_AMBUSH_CAP * level / (level + HELMET_HALF_LEVEL)
+## Armor set: all three pieces past the same 10-level step add health.
+const ARMOR_SET_HP_PER_TIER := 0.05
+
+
+static func gun_mult(grade: int, level: int) -> float:
+	return pow(GUN_GRADE_MULT, grade) * (1.0 + GUN_LEVEL_BONUS * level)
+
+
+# --- Gear items: random options, merge to grade up -------------------------
+## Guns and armor pieces drop as items with a grade (F..SSS) and random
+## options; the option lines grow with the grade. Three items of the same
+## grade merge into one of the next grade. Levels cost gold and scrap
+## (고철) and stop at a cap that rises by 10 with every grade.
+const ITEM_KINDS: Array[String] = ["gun", "helmet", "armor", "boots"]
+const ITEM_NAMES := {"helmet": "헬멧", "armor": "방탄조끼", "boots": "전투화"}
+const OPT_LINES: Array[int] = [1, 1, 2, 2, 3, 3, 4, 4, 5]
+const MERGE_COUNT := 3
+const BAG_MAX := 60
+## Option value at grade F; each option grade above adds 60% of it.
+const GUN_OPTS := {
+	"dmg": {"name": "공격력", "base": 4.0, "unit": "%"},
+	"crit": {"name": "헤드샷 확률", "base": 1.5, "unit": "%p"},
+	"rate": {"name": "연사 속도", "base": 3.0, "unit": "%"},
+	"reload": {"name": "재장전 속도", "base": 5.0, "unit": "%"},
+	"boss": {"name": "보스 피해", "base": 8.0, "unit": "%"},
+	"quiet_shot": {"name": "총소리 감소", "base": 5.0, "unit": "%"},
+}
+const ARMOR_OPTS := {
+	"hp": {"name": "체력", "base": 4.0, "unit": "%"},
+	"guard": {"name": "받는 피해 감소", "base": 2.0, "unit": "%"},
+	"ambush": {"name": "기습 피해 감소", "base": 5.0, "unit": "%"},
+	"regen": {"name": "체력 재생", "base": 0.05, "unit": "%/초"},
+	"quiet": {"name": "발소리 감소", "base": 4.0, "unit": "%"},
+	"speed": {"name": "이동 속도", "base": 2.5, "unit": "%"},
+}
+## Caps on summed options (fractions).
+const OPT_CAPS := {"guard": 0.5, "ambush": 0.7, "quiet": 0.6, "quiet_shot": 0.6, "speed": 0.4}
+## Drops: each zombie may leave scrap, rarely an item; the boss always
+## drops an item, a grade higher on average.
+## Gear (이드): zombies drop only scrap; bosses always drop an item; a
+## floor now and then has one item lying in a room to pick up.
+const MAP_LOOT_CHANCE := 0.12
+## A new floor starts quiet for this long: no zombie notices or wakes.
+const START_GRACE := 6.0
+const LOOT_PICKUP := 36.0
+const SCRAP_DROP_CHANCE := 0.35
+const GUN_DROP_SHARE := 0.4
+
+
+static func opts_for(kind: String) -> Dictionary:
+	return GUN_OPTS if kind == "gun" else ARMOR_OPTS
+
+
+static func opt_value(kind: String, stat: String, grade: int) -> float:
+	return float(opts_for(kind)[stat]["base"]) * (1.0 + 0.6 * grade)
+
+
+static func opt_text(kind: String, stat: String, v: float) -> String:
+	var o: Dictionary = opts_for(kind)[stat]
+	var unit := str(o["unit"])
+	var num := ("%.2f" % v) if v < 1.0 else ("%.1f" % v)
+	if num.ends_with(".0"):
+		num = num.substr(0, num.length() - 2)
+	return "%s +%s%s" % [o["name"], num, unit.replace("%p", "%")]
+
+
+static func item_level_cap(grade: int) -> int:
+	return (grade + 1) * 10
+
+
+static func item_gold(kind: String, level: int) -> float:
+	return 100.0 * pow(1.12, level) if kind == "gun" else equip_cost(level)
+
+
+static func item_scrap(level: int) -> int:
+	return 1 + level / 4
+
+
+## Gun parts (총열·탄창·조준경·소음기) also take scrap.
+static func part_scrap(level: int) -> int:
+	return 1 + level / 5
+
+
+static func salvage_scrap(grade: int, level: int) -> int:
+	return 2 + grade * 3 + level / 3
+
+
+static func scrap_per_kill(stage: int) -> int:
+	return 1 + stage / 25
+
+
+## Grade of a dropped item around the floor's level: a new grade every
+## 15 stages; mostly that grade or one below, rarely one above (merging
+## three is the main way up). A boss adds a small extra chance.
+static func drop_grade(stage: int, boss: bool, r: float) -> int:
+	var base := clampi((stage - 1) / 15, 0, 6)
+	var up := 0.10 if boss else 0.04
+	var d := -1 if r < 0.45 else (1 if r >= 1.0 - up else 0)
+	return clampi(base + d, 0, GRADE_LETTERS.size() - 1)
+
+
 ## Suits change how the survivor plays (and looks): a light scout suit
 ## is quiet, heavy armor is tough but loud and slow.
 const SUIT_ORDER: Array[String] = ["assault", "scout", "heavy"]
 const SUITS := {
-	"assault": {"name": "전투복", "hp": 1.0, "noise": 1.0, "speed": 1.0, "unlock": 1, "desc": "균형형"},
-	"scout": {"name": "정찰복", "hp": 0.9, "noise": 0.65, "speed": 1.12, "unlock": 4, "desc": "발소리 35%↓ 이동 12%↑ 체력 10%↓"},
-	"heavy": {"name": "중장갑복", "hp": 1.3, "noise": 1.35, "speed": 0.85, "unlock": 11, "desc": "체력 30%↑ 발소리 35%↑ 이동 15%↓"},
+	"assault": {"name": "전투복", "hp": 1.0, "noise": 1.0, "speed": 1.0, "unlock": 1, "guard": 0.0, "aim": 1.0, "rate": 1.1, "crit": 0.0,
+		"desc": "균형형 · 연사 10%↑"},
+	"scout": {"name": "정찰복", "hp": 0.85, "noise": 0.65, "speed": 1.12, "unlock": 4, "guard": 0.0, "aim": 1.35, "rate": 1.0, "crit": 0.05,
+		"desc": "조준 35%↑ 헤드샷 +5% 발소리 35%↓ · 체력 15%↓"},
+	"heavy": {"name": "중장갑복", "hp": 1.35, "noise": 1.35, "speed": 0.85, "unlock": 11, "guard": 0.15, "aim": 0.8, "rate": 0.9, "crit": 0.0,
+		"desc": "체력 35%↑ 받는 피해 15%↓ · 조준 20%↓ 연사 10%↓"},
 }
 ## Part side effects per level, on top of the +15% stat each level gives.
+## Magazine and reload per gun: [rounds, reload seconds]. The 확장 탄창
+## part adds MAG_SIZE_PER_LEVEL of the base magazine per level. Damage is
+## raised by mag_comp so a base magazine keeps the old sustained DPS.
+const MAGAZINE := {"pistol": [12, 1.4], "smg": [30, 2.0], "rifle": [24, 2.2], "shotgun": [8, 2.4]}
+const MAG_SIZE_PER_LEVEL := 0.01
+
+## Detection (이드): zombies see the survivor in plain sight within
+## SIGHT (farther while he runs), hear footsteps that carry farther the
+## faster he moves, and hear every shot (each gun its own loudness, cut by
+## the silencer part and quiet-shot options). Once alerted they run
+## (CHASE_MULT) and call the zombies near them (ALERT_SPREAD).
+const SIGHT := 360.0
+const SIGHT_RUNNING := 460.0
+const CHASE_MULT := 1.35
+const ALERT_SPREAD := 170.0
+const GUN_NOISE := {"pistol": 280.0, "smg": 260.0, "rifle": 340.0, "shotgun": 380.0}
+## Footstep reach grows as (speed / sneak speed) ^ STEP_NOISE_POWER.
+const STEP_NOISE_POWER := 1.3
+
+
+static func mag_size(gun: String, part_level: int) -> int:
+	return roundi(float(MAGAZINE[gun][0]) * (1.0 + MAG_SIZE_PER_LEVEL * part_level))
+
+
+static func reload_time(gun: String) -> float:
+	return float(MAGAZINE[gun][1])
+
+
+static func mag_comp(gun: String) -> float:
+	var fire := float(MAGAZINE[gun][0]) * float(WEAPONS[gun]["interval"])
+	return (fire + reload_time(gun)) / fire
+
+
 const MAG_RATE_PER_LEVEL := 0.01
 const MAG_RATE_CAP := 0.25
 const SCOPE_CRIT_PER_LEVEL := 0.005
@@ -78,9 +291,10 @@ const SILENCER_PER_LEVEL := 0.03
 const SILENCER_CAP := 0.6
 
 
-## Gun part look: 0 none, then 1..3 by level (same steps as armor).
+## Gun part look: 0 none, 1 from F, 2 from E, 3 from C.
 static func part_tier(level: int) -> int:
-	return armor_tier(level)
+	var g := equip_grade(level)
+	return 0 if g < 0 else 1 + (1 if g >= 1 else 0) + (1 if g >= 3 else 0)
 
 
 ## Helmet and vest look: tier by slot level (0 = not worn).
@@ -103,19 +317,24 @@ static func armor_tier(level: int) -> int:
 
 
 static func exp_to_next(level: int) -> float:
-	return 100.0 * pow(1.15, level - 1)
+	return 100.0 * pow(1.19, level - 1)
 
 
 static func kill_exp(stage: int) -> float:
-	return 10.0 * pow(1.095, stage - 1)
+	return 10.0 * pow(1.095, stage - 1) * HORDE_REWARD
 
 
 static func kill_gold(stage: int) -> float:
-	return 5.0 * pow(1.07, stage - 1)
+	return 5.0 * pow(1.08, stage - 1) * HORDE_REWARD
 
 
 static func monster_hp(stage: int) -> float:
-	return 20.0 * pow(1.08, stage - 1)
+	return 25.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage)
+
+
+## The first three floors are softer (hp and bite) while the player learns.
+static func early_ramp(stage: int) -> float:
+	return minf(0.55 + 0.15 * (stage - 1), 1.0)
 
 
 static func boss_hp(stage: int) -> float:
@@ -123,7 +342,7 @@ static func boss_hp(stage: int) -> float:
 
 
 static func boss_damage(stage: int) -> float:
-	return 5.0 * pow(1.08, stage - 1)
+	return 15.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0)
 
 
 static func base_attack(level: int) -> float:
@@ -135,16 +354,16 @@ static func base_hp(level: int) -> float:
 
 
 static func equip_cost(current_level: int) -> float:
-	return 20.0 * pow(1.12, current_level)
+	return 20.0 * pow(1.15, current_level)
 
 
 ## Stage 1..10 is chapter 1, 11..20 chapter 2, and so on.
 static func chapter(stage: int) -> int:
-	return (stage - 1) / KILLS_PER_STAGE + 1
+	return (stage - 1) / STAGES_PER_CHAPTER + 1
 
 
 static func stage_label(stage: int) -> String:
-	return "%d-%d" % [chapter(stage), (stage - 1) % KILLS_PER_STAGE + 1]
+	return "%d-%d" % [chapter(stage), (stage - 1) % STAGES_PER_CHAPTER + 1]
 
 
 ## Korean short number format: 1.2만, 3.4억, 5.6조, 7.8경.
@@ -177,18 +396,107 @@ const DEFENSE_NAMES := {
 	"mine": "지뢰",
 	"wire": "철조망",
 }
-## Stage number at which each defense unlocks.
-const DEFENSE_UNLOCK := {"wall": 1, "turret": 20, "mine": 40, "wire": 60}
-const DEFENSE_BASE_COST := {"wall": 100.0, "turret": 2000.0, "mine": 15000.0, "wire": 60000.0}
-const DEFENSE_COST_GROWTH := 1.25
+## Stage number at which each defense unlocks: early, so the first
+## floors already need them (이드: defenses felt useless).
+const DEFENSE_UNLOCK := {"wall": 1, "wire": 3, "turret": 5, "mine": 8}
+const DEFENSE_BASE_COST := {"wall": 60.0, "wire": 120.0, "turret": 250.0, "mine": 500.0}
+const DEFENSE_COST_GROWTH := 1.20
+## Behind a standing wall the survivor takes this much less damage.
+const WALL_COVER_REDUCTION := 0.4
+## Share of the wall's durability repaired per second when no zombie is coming.
+const WALL_REPAIR_PER_SEC := 0.1
+
+# --- Zombie kinds ------------------------------------------------------------
+## Floor zombies besides the plain walker. Each kind shows up from its
+## stage on, as this share of the floor, and one defense answers it.
+const ZOMBIE_KINDS := {
+	"walker": {"name": "워커", "hp": 1.0, "dmg": 1.0, "speed": 1.0, "wall_dmg": 1.0, "reward": 1.0, "from": 1, "share": 1.0},
+	"runner": {"name": "러너", "hp": 0.6, "dmg": 0.8, "speed": 1.9, "wall_dmg": 1.0, "reward": 1.0, "from": 10, "share": 0.25,
+		"tip": "빠른 좀비! 철조망으로 늦출 수 있어요"},
+	"brute": {"name": "브루트", "hp": 4.0, "dmg": 2.0, "speed": 0.7, "wall_dmg": 2.5, "reward": 2.5, "from": 30, "share": 0.12,
+		"tip": "방벽을 부수는 덩치! 지뢰로 잡으세요"},
+	# Zone specials: only on a floor with that theme (THEME_SPECIAL).
+	"shadow": {"name": "그림자", "hp": 0.8, "dmg": 1.4, "speed": 1.3, "wall_dmg": 1.0, "reward": 1.5, "from": 0, "share": 0.0,
+		"tip": "정전 구역의 그림자! 가까이 와야 보여요. 헬멧이 기습을 막아줘요"},
+	"bloater": {"name": "익사체", "hp": 2.6, "dmg": 0.8, "speed": 0.6, "wall_dmg": 1.5, "reward": 1.8, "from": 0, "share": 0.0,
+		"tip": "침수 구역의 익사체! 가까이서 터지면 크게 다쳐요. 멀리서 잡으세요"},
+	"burner": {"name": "불붙은 좀비", "hp": 0.9, "dmg": 1.2, "speed": 1.6, "wall_dmg": 3.0, "reward": 1.5, "from": 0, "share": 0.0,
+		"fireproof": true, "tip": "화재 구역의 불붙은 좀비! 방벽을 태워요. 철조망으로 늦추세요"},
+}
+const ZOMBIE_KIND_ORDER: Array[String] = ["walker", "runner", "brute", "shadow", "bloater", "burner"]
+## Zone theme id (map side: FloorMap.hazard_at) -> its special zombie.
+const THEME_SPECIAL := {"blackout": "shadow", "flood": "bloater", "fire": "burner"}
+const THEME_SPECIAL_SHARE := 0.25
+## A shadow can't be seen (or shot) from further than this.
+const SHADOW_REVEAL := 170.0
+## A bloater bursts when it dies: everything this close takes its hit x3.
+const BLOATER_BURST_RADIUS := 110.0
+const BLOATER_BURST_MULT := 3.0
+
+
+static func zombie_fireproof(kind: String) -> bool:
+	return bool(ZOMBIE_KINDS.get(kind, {}).get("fireproof", false))
+
+
+## Pick a floor zombie's kind for this stage (r in 0..1); on a themed
+## floor a share of them are the theme's special kind.
+static func zombie_kind_for(stage: int, r: float, theme := "") -> String:
+	if THEME_SPECIAL.has(theme):
+		if r < THEME_SPECIAL_SHARE:
+			return THEME_SPECIAL[theme]
+		r = (r - THEME_SPECIAL_SHARE) / (1.0 - THEME_SPECIAL_SHARE)
+	var acc := 0.0
+	for key in ["brute", "runner"]:
+		var k: Dictionary = ZOMBIE_KINDS[key]
+		if stage >= int(k["from"]):
+			acc += float(k["share"])
+			if r < acc:
+				return key
+	return "walker"
 
 const ZOMBIE_ATTACK_INTERVAL := 1.2
-const HERO_REGEN_PER_SEC := 0.02
+const HERO_REGEN_PER_SEC := 0.005
 const WALL_REBUILD_SEC := 8.0
 const WALL_REBUILD_RATIO := 0.4
 const TURRET_INTERVAL := 0.6
-const MINE_COOLDOWN := 10.0
-const MINE_MAX_ACTIVE := 3
+## Mines sit on the routes in (one per route, up to this many) and are
+## dug in again this long after going off.
+const MINE_SPOTS := 3
+const MINE_REARM := 10.0
+
+## Agent skills (bottom-left buttons; idle mode uses them by itself).
+const AGENT_SKILLS := {
+	"grenade": {"name": "수류탄", "cd": 15.0, "unlock": 1, "desc": "몰려 있는 좀비에게 폭발 (화력 x4)"},
+	"aid": {"name": "응급처치", "cd": 30.0, "unlock": 2, "desc": "체력 35% 회복"},
+	"decoy": {"name": "소음 미끼", "cd": 20.0, "unlock": 4, "desc": "삑삑대는 미끼로 주변 좀비를 5초간 끌어모음"},
+	"focus": {"name": "집중 사격", "cd": 25.0, "unlock": 6, "desc": "6초 동안 연사 1.6배"},
+	"hide": {"name": "숨기", "cd": 40.0, "unlock": 3, "manual": true, "desc": "어두운 곳의 벽 구석이나 큰 가구 옆에서 웅크리면 좀비가 못 보고 지나침"},
+}
+const AGENT_SKILL_ORDER: Array[String] = ["grenade", "aid", "hide", "decoy", "focus"]
+## Hiding: chasers walk to where they last saw the survivor, look around
+## and give up; only one that comes this close still finds them (further
+## out in the open than beside a wall or furniture).
+const HIDE_TIME := 5.0
+const HIDE_TIME_MAX := 9.0
+const HIDE_REVEAL_COVER := 45.0
+const HIDE_REVEAL_OPEN := 85.0
+const HIDE_COVER_DIST := 70.0
+## A hiding spot is a dark room's corner or the side of big furniture;
+## the survivor must stand within this of one to hide.
+const HIDE_SPOT_RANGE := 48.0
+const HIDE_SPOT_INSET := 30.0
+const HIDE_SEARCH_STOP := 110.0
+const HIDE_SEARCH_TIME := 1.6
+const GRENADE_RANGE := 300.0
+const GRENADE_RADIUS := 110.0
+const GRENADE_MULT := 4.0
+## Noise decoy: thrown up the main approach, pulls zombies around it.
+const DECOY_THROW := 210.0
+const DECOY_RADIUS := 330.0
+const DECOY_TIME := 5.0
+const FOCUS_TIME := 6.0
+const FOCUS_RATE := 1.6
+const AID_HEAL := 0.35
 const MINE_RADIUS := 90.0
 
 ## Boss types alternate: tanks need firepower (turret, mines),
@@ -206,7 +514,7 @@ static func boss_type(stage: int) -> Dictionary:
 
 
 static func zombie_damage(stage: int) -> float:
-	return 1.0 * pow(1.08, stage - 1)
+	return 4.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage)
 
 
 ## Wall durability as a share of the survivor's max health.
@@ -215,19 +523,75 @@ static func wall_hp_ratio(level: int) -> float:
 
 
 ## Turret damage per second as a share of the survivor's damage per second.
+## It covers the flanks: zombies away from the survivor's line of fire first.
 static func turret_ratio(level: int) -> float:
-	return 0.2 + 0.0025 * level
+	return 0.6 + 0.02 * level
 
 
 ## Mine blast damage as a multiple of the survivor's firepower.
 static func mine_mult(level: int) -> float:
-	return 2.0 + 0.04 * level
+	return 4.0 + 0.2 * level
 
 
 static func wire_slow(level: int) -> float:
-	return minf(0.2 + 0.003 * level, 0.5)
+	return minf(0.4 + 0.01 * level, 0.65)
 
 
 ## Wire damage per second as a share of the survivor's damage per second.
 static func wire_ratio(level: int) -> float:
-	return 0.1 + 0.0015 * level
+	return 0.25 + 0.01 * level
+
+
+# --- Codex and achievements (the survivor's lifetime record) ------------------
+## Codex entries for zombies: the floor kinds, then the two boss types.
+const CODEX_ZOMBIES: Array[String] = ["walker", "runner", "brute", "shadow", "bloater", "burner", "boss_tank", "boss_charger"]
+const CODEX_BOSS_NAMES := {"boss_tank": "탱커형 보스", "boss_charger": "돌격형 보스"}
+## Kills for each star of a zombie entry (the first star = found).
+const CODEX_KILL_STARS: Array[int] = [1, 50, 500, 5000]
+const CODEX_BOSS_STARS: Array[int] = [1, 10, 50, 200]
+## Each zombie star adds this much 화력, for good.
+const CODEX_ATK_PER_STAR := 0.005
+## Gear entries: each gun type and armor piece, by the best grade found.
+const CODEX_GEAR: Array[String] = ["gun:pistol", "gun:smg", "gun:rifle", "gun:shotgun", "helmet", "armor", "boots"]
+## Each grade step found (F counts 1 .. SSS 9) adds this much 체력.
+const CODEX_HP_PER_GRADE := 0.003
+
+## Achievements: a stat climbs through tiers; each tier pays scrap once.
+## stat: kills / bosses / merges / level / stage / grade (best gear grade
+## index) / found (zombie kinds found).
+const ACHIEVEMENTS := [
+	{"id": "kills", "name": "좀비 사냥꾼", "desc": "좀비 %s마리 처치", "stat": "kills",
+		"tiers": [100, 1000, 5000, 20000, 100000], "scrap": [10, 30, 80, 200, 500]},
+	{"id": "stage", "name": "더 깊이", "desc": "스테이지 %s 도달", "stat": "stage",
+		"tiers": [5, 11, 21, 36, 51, 76, 100], "scrap": [10, 20, 40, 80, 150, 250, 400]},
+	{"id": "bosses", "name": "보스 사냥", "desc": "보스 %s번 처치", "stat": "bosses",
+		"tiers": [1, 10, 30, 60, 100], "scrap": [10, 30, 60, 120, 250]},
+	{"id": "level", "name": "베테랑 요원", "desc": "레벨 %s 달성", "stat": "level",
+		"tiers": [10, 20, 30, 50, 80], "scrap": [10, 30, 60, 120, 250]},
+	{"id": "merges", "name": "합성 장인", "desc": "장비 합성 %s번", "stat": "merges",
+		"tiers": [1, 5, 20, 50], "scrap": [10, 30, 80, 200]},
+	{"id": "grade", "name": "명품 수집가", "desc": "%s등급 장비 얻기", "stat": "grade",
+		"tiers": [2, 4, 6, 8], "scrap": [20, 60, 150, 400]},
+	{"id": "found", "name": "좀비 연구가", "desc": "도감 좀비 %s종 발견", "stat": "found",
+		"tiers": [3, 6, 8], "scrap": [20, 60, 150]},
+]
+
+
+static func codex_stars(entry: String, kills: int) -> int:
+	var steps: Array[int] = CODEX_BOSS_STARS if entry.begins_with("boss_") else CODEX_KILL_STARS
+	var n := 0
+	for t in steps:
+		if kills >= t:
+			n += 1
+	return n
+
+
+static func codex_name(entry: String) -> String:
+	if CODEX_BOSS_NAMES.has(entry):
+		return CODEX_BOSS_NAMES[entry]
+	if entry.begins_with("gun:"):
+		return str(WEAPONS[entry.substr(4)]["name"])
+	if ZOMBIE_KINDS.has(entry):
+		return str(ZOMBIE_KINDS[entry]["name"])
+	return str(ITEM_NAMES.get(entry, entry))
+

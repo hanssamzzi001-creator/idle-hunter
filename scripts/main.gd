@@ -1,7 +1,8 @@
 extends Control
 ## Main screen, portrait and built for one thumb:
 ## status bar on top, the battle filling the rest of the screen, and a
-## light HUD over it (stick bottom right, round menu buttons bottom left).
+## light HUD over it (fixed stick bottom right, skills fanned above it,
+## small round menu buttons bottom left).
 
 const BG := Color("0b0b0d")
 const PANEL_BG := Color("141417")
@@ -27,12 +28,16 @@ var _mode_text := ""
 var _char_button: Button
 var _bag_button: Button
 var _defense_button: Button
+var _skill_buttons: Array = []
 var _points_badge: Label
 var _char_screen: CharScreen
 var _bag_screen: BagScreen
 var _defense_screen: DefenseScreen
-var _weapon_hud: VBoxContainer
-var _weapon_hud_key := ""
+var _profile_screen: ProfileScreen
+var _portrait: Button
+var _profile_badge: Panel
+var _mini_map: MiniMap
+const MINI_MAP_SIZE := Vector2(150, 170)
 var _perf: Control
 
 
@@ -52,12 +57,13 @@ func _ready() -> void:
 
 	_build_top_bar()
 	_build_battle_overlay()
-	_build_weapon_hud()
+	_build_mini_map()
 	_build_hud()
-	if battle.view:
+	# Quality / FPS panel only for measuring on phones: -- perf
+	if battle.view and "perf" in OS.get_cmdline_user_args():
 		var perf := PerfPanel.new(battle.view)
 		_perf = perf
-		perf.position = Vector2(550, Battle.AREA_TOP + 136)  # below the gun / boss bars
+		perf.position = Vector2(550, Battle.AREA_TOP + 300)
 		add_child(perf)
 
 	GameState.changed.connect(_refresh)
@@ -71,7 +77,41 @@ func _ready() -> void:
 	_debug_args()
 
 
-## Screenshot switches: -- rich (a mid-game save, not stored) and
+## A bag for screenshots: a worn rifle and armor of this grade, plus
+## a spread of drops (seeded, so shots repeat).
+func _debug_bag(grade: int, lv: int) -> void:
+	seed(7)
+	var gs := GameState
+	gs.items = []
+	gs._next_id = 1
+	var rifle := gs.new_item("gun", "rifle", grade, lv)
+	for p in Balance.GUN_PARTS:
+		rifle["parts"][p] = int(gs.equip[p])
+	gs.items.append(rifle)
+	gs.worn["gun"] = int(rifle["id"])
+	for slot in Balance.ARMOR_PARTS:
+		var it := gs.new_item(slot, "", maxi(grade - 1, 0), lv - 6)
+		gs.items.append(it)
+		gs.worn[slot] = int(it["id"])
+	for k in [["gun", "smg", grade], ["gun", "pistol", 0], ["gun", "rifle", grade], ["helmet", "", 0], ["gun", "pistol", 1],
+			["armor", "", grade], ["boots", "", 0], ["gun", "smg", 0], ["armor", "", maxi(grade - 1, 0)], ["helmet", "", maxi(grade - 1, 0)]]:
+		var extra := gs.new_item(k[0], k[1], k[2], 1 + randi() % 8)
+		if extra["kind"] == "gun":
+			extra["parts"]["weapon"] = randi() % 6
+			extra["parts"]["gloves"] = randi() % 4
+		gs.items.append(extra)
+	gs._sync_equip()
+	for it in gs.items:
+		gs.note_gear(it, false)
+	# A lifetime record to fill the codex and achievements.
+	gs.record["kills"] = {"walker": 820 * grade, "runner": 140 * grade, "brute": 12 * (grade - 1), "bloater": 3 * grade,
+		"boss_tank": 9 * grade, "boss_charger": 8 * grade}
+	gs.record["count"] = {"kills": 975 * grade, "bosses": 17 * grade, "deaths": 4, "merges": 3 * grade}
+	gs.record["claimed"] = {"stage": 1, "kills": 1}
+	randomize()
+
+
+## Screenshot switches: -- rich / late (mid-game saves, not stored) and
 ## ui=char|bag|defense to open a menu.
 func _debug_args() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -79,22 +119,57 @@ func _debug_args() -> void:
 		GameState.level = 20
 		GameState.stage = 18
 		GameState.gold = 52000.0
+		GameState.scrap = 140
 		GameState.stat_points = 3
 		GameState.stats = {"atk": 14, "hp": 10, "crit": 7}
 		GameState.max_stage = 18
-		GameState.weapon = "rifle"
-		GameState.equip = {"weapon": 14, "gloves": 9, "ring": 8, "silencer": 5, "helmet": 11, "armor": 10, "boots": 7}
+		GameState.equip = {"weapon": 14, "gloves": 9, "ring": 8, "silencer": 5, "helmet": 0, "armor": 0, "boots": 0}
+		_debug_bag(1, 18)
 		GameState.defenses = {"wall": 4, "turret": 0, "mine": 0, "wire": 0}
+		GameState.changed.emit()
+	if "late" in args:
+		# Stage 35: runners and brutes on the floor, all defenses built.
+		GameState.level = 30
+		GameState.stage = 35
+		GameState.max_stage = 35
+		GameState.gold = 2.0e5
+		GameState.scrap = 400
+		GameState.stats = {"atk": 40, "hp": 30, "crit": 17}
+		GameState.equip = {"weapon": 24, "gloves": 22, "ring": 22, "silencer": 20, "helmet": 0, "armor": 0, "boots": 0}
+		_debug_bag(2, 24)
+		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
 		GameState.changed.emit()
 	for a in args:
 		if a.begins_with("ui="):
-			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen}.get(a.substr(3))
+			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen, "profile": _profile_screen}.get(a.substr(3))
 			if sc != null:
 				_open_screen(sc)
 	if "tab2" in args:
 		_bag_screen._pick_tab(1)
-	if "next" in args:
-		_bag_screen._step(1)
+	if "pick" in args:
+		# Look at the first bag item that is not worn.
+		for it in GameState.items:
+			if not GameState.is_worn(int(it["id"])) and (it["kind"] == "gun") == (_bag_screen._tab == 0):
+				_bag_screen._pick_item(int(it["id"]))
+				break
+	for a in args:
+		if a.begins_with("ptab="):
+			_profile_screen._pick_tab(int(a.substr(5)))
+	for a in args:
+		if a.begins_with("filt="):
+			_bag_screen._pick_filter(a.substr(5))
+		elif a == "sort":
+			_bag_screen._next_sort()
+	if "merge" in args:
+		_bag_screen.merger.open(int(GameState.worn["gun"]))
+		var mats := []
+		for it in GameState.items:
+			if not GameState.is_worn(int(it["id"])) and it["kind"] == "gun" and int(it["grade"]) == int(GameState.worn_item("gun")["grade"]) and mats.size() < 1:
+				mats.append(int(it["id"]))
+		for m in mats:
+			_bag_screen.merger._toggle(m)
+	if "detail" in args:
+		_bag_screen.detail.open(GameState.weapon)
 
 
 # --- Theme -----------------------------------------------------------------
@@ -134,20 +209,50 @@ func _build_top_bar() -> void:
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	panel.offset_bottom = Battle.AREA_TOP
+	var psb := _box(PANEL_BG, 0, 12)
+	psb.content_margin_right = 18
+	panel.add_theme_stylebox_override("panel", psb)
 	add_child(panel)
+	# Top left: the survivor's portrait with the level under it; tap for
+	# 능력치 / 도감 / 업적. The stage, gold and exp bar sit to its right.
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 14)
+	panel.add_child(top)
+	_portrait = Button.new()
+	_portrait.custom_minimum_size = Vector2(86, 86)
+	_portrait.focus_mode = Control.FOCUS_NONE
+	for st in ["normal", "hover", "pressed"]:
+		_portrait.add_theme_stylebox_override(st, UiKit.box(UiKit.TILE, 43, 0, 3, UiKit.ACCENT if st == "pressed" else Color("8a8a92")))
+	_portrait.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var face := UiKit.art_rect(load("res://assets/ui/hero_head.png"), 78)
+	face.position = Vector2(4, 4)
+	_portrait.add_child(face)
+	_level_label = Label.new()
+	_level_label.add_theme_font_size_override("font_size", 17)
+	_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var pill := UiKit.box(Color(0.05, 0.05, 0.06, 0.92), 12, 0, 2, Color("8a8a92"))
+	pill.content_margin_left = 6
+	pill.content_margin_right = 6
+	_level_label.add_theme_stylebox_override("normal", pill)
+	UiKit.place(_level_label, Vector2(13, 66), Vector2(60, 26))
+	_level_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait.add_child(_level_label)
+	_profile_badge = Panel.new()
+	_profile_badge.add_theme_stylebox_override("panel", UiKit.box(UiKit.ACCENT, 9, 0, 2, Color("0b0b0d")))
+	UiKit.place(_profile_badge, Vector2(66, 2), Vector2(18, 18))
+	_profile_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait.add_child(_profile_badge)
+	top.add_child(_portrait)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6)
-	panel.add_child(col)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	top.add_child(col)
 
 	var row := HBoxContainer.new()
 	col.add_child(row)
-	_level_label = Label.new()
-	_level_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_level_label.add_theme_font_size_override("font_size", 32)
-	row.add_child(_level_label)
 	_stage_label = Label.new()
 	_stage_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_stage_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(_stage_label)
 	_gold_label = Label.new()
 	_gold_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -228,26 +333,44 @@ func _build_hud() -> void:
 	grad.fill_to = Vector2(0, 1)
 	shade.texture = grad
 	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	UiKit.place(shade, Vector2(0, 900), Vector2(720, 380))
+	UiKit.place(shade, Vector2(0, 940), Vector2(720, 340))
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 
-	_char_button = _hud_button("person", "캐릭터", Vector2(100, 1168), 118)
-	_bag_button = _hud_button("bag", "가방", Vector2(250, 1090), 112)
-	_defense_button = _hud_button("shield", "방어", Vector2(84, 1000), 104)
+	# One-hand layout (option G): the stick is fixed at the bottom right
+	# (drawn by the battle); the four skills fan out above-left of it,
+	# inside the right thumb's reach; the menus, used between fights, sit
+	# small at the bottom left; the reload button (rounds left) tops the fan.
+	var y := 1222.0
+	_char_button = _hud_button("person", "캐릭터", Vector2(56, y), 78)
+	_bag_button = _hud_button("bag", "가방", Vector2(148, y), 78)
+	_defense_button = _hud_button("shield", "방어", Vector2(240, y), 78)
 	_points_badge = UiKit.badge(_char_button)
 	_mode_button = Button.new()
-	UiKit.place(_mode_button, Vector2(330 - 44, 1215 - 44), Vector2(88, 88))
+	UiKit.place(_mode_button, Vector2(648 - 40, 938 - 40), Vector2(80, 80))
 	_mode_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mode_button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-	_mode_button.add_theme_font_size_override("font_size", 18)
-	_mode_button.pressed.connect(battle.toggle_manual_lock)
+	_mode_button.add_theme_font_size_override("font_size", 15)
+	_mode_button.pressed.connect(battle.reload_now)
 	add_child(_mode_button)
+
+	var order := ["focus", "grenade", "aid", "decoy", "hide"]
+	var fan := UiKit.skill_fan(order.size())
+	for i in order.size():
+		var sb := SkillButton.new(order[i], battle, UiKit.SKILL_D)
+		sb.position = fan[i] - Vector2(UiKit.SKILL_D, UiKit.SKILL_D) / 2.0
+		add_child(sb)
+		_skill_buttons.append(sb)
 
 	_char_screen = CharScreen.new()
 	_bag_screen = BagScreen.new()
 	_defense_screen = DefenseScreen.new()
-	for sc in [_char_screen, _bag_screen, _defense_screen]:
+	_profile_screen = ProfileScreen.new()
+	_profile_screen.growth_requested.connect(_open_screen.bind(_char_screen))
+	_portrait.pressed.connect(func() -> void:
+		_profile_screen.open(2 if GameState.achievements_ready() > 0 else 0)
+		_open_screen(_profile_screen))
+	for sc in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
 		add_child(sc)
 		sc.close_requested.connect(_open_screen.bind(null))
 	_char_button.pressed.connect(_open_screen.bind(_char_screen))
@@ -257,47 +380,37 @@ func _build_hud() -> void:
 
 func _hud_button(icon_name: String, text: String, center: Vector2, d: float) -> Button:
 	var b := UiKit.round_button(icon_name, text, d)
+	# Compact for the bottom row: smaller icon and caption so it stays round.
+	b.icon = UiKit.icon(icon_name, int(d * 0.34), UiKit.WHITE, 2.2)
+	b.add_theme_font_size_override("font_size", 17)
+	for st in ["normal", "hover", "pressed"]:
+		var sb := b.get_theme_stylebox(st) as StyleBoxFlat
+		sb.content_margin_top = d * 0.15
+		sb.content_margin_bottom = 0
+	b.size = Vector2(d, d)
 	b.position = center - Vector2(d, d) / 2.0
 	add_child(b)
 	return b
 
 
-## The gun in hand, as a white silhouette at the top right.
-func _build_weapon_hud() -> void:
-	_weapon_hud = VBoxContainer.new()
-	_weapon_hud.alignment = BoxContainer.ALIGNMENT_END
-	UiKit.place(_weapon_hud, Vector2(470, Battle.AREA_TOP + 14), Vector2(230, 110))
-	_weapon_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_weapon_hud)
-
-
-func _refresh_weapon_hud() -> void:
-	if _weapon_hud_key == GameState.weapon + str(GameState.equip["weapon"]):
-		return
-	_weapon_hud_key = GameState.weapon + str(GameState.equip["weapon"])
-	for c in _weapon_hud.get_children():
-		c.queue_free()
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_END
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(UiKit.gun_shape(GameState.weapon, 200, true))
-	_weapon_hud.add_child(row)
-	var l := UiKit.label("%s  총열 +%d" % [GameState.weapon_info()["name"], GameState.equip["weapon"]], 22)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 6)
-	_weapon_hud.add_child(l)
+## Small floor plan at the top right (below the boss bars in a boss
+## fight).
+func _build_mini_map() -> void:
+	_mini_map = MiniMap.new(battle)
+	_mini_map.size = MINI_MAP_SIZE
+	_mini_map.position = Vector2(720 - 14 - MINI_MAP_SIZE.x, Battle.AREA_TOP + 14)
+	add_child(_mini_map)
 
 
 func _open_screen(sc: Variant) -> void:
-	for s in [_char_screen, _bag_screen, _defense_screen]:
+	for s in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
 		s.visible = s == sc
 	if sc != null:
 		if sc == _bag_screen:
 			_bag_screen.open()
 		sc.refresh()
 	var hud_on: bool = sc == null
-	for b in [_char_button, _bag_button, _defense_button, _mode_button]:
+	for b in [_char_button, _bag_button, _defense_button, _mode_button] + _skill_buttons:
 		b.visible = hud_on
 	if _perf:
 		_perf.visible = hud_on
@@ -307,18 +420,29 @@ func _open_screen(sc: Variant) -> void:
 # --- Refresh ---------------------------------------------------------------
 
 func _process(_delta: float) -> void:
-	var t := "고정" if battle.manual_locked else "직접" if battle.manual else "자동"
+	# Reload button: rounds left, "장전" while reloading (red).
+	var busy := battle.reload_left > 0.0
+	var t := "장전" if busy else "%d/%d" % [battle.ammo, battle.mag_size()]
 	if t != _mode_text:
 		_mode_text = t
 		_mode_button.text = t
-		_mode_button.icon = UiKit.icon("hand" if battle.manual else "auto", 32, Color.WHITE, 2.4)
-		var col := UiKit.ACCENT if not battle.manual else Color(0.04, 0.04, 0.05, 0.6)
-		UiKit.style_button(_mode_button, col, 44, 3, UiKit.WHITE if battle.manual else UiKit.ACCENT)
+		_mode_button.icon = UiKit.icon("mag", 24, Color.WHITE, 2.4)
+		var col := UiKit.ACCENT if busy else Color(0.04, 0.04, 0.05, 0.6)
+		UiKit.style_button(_mode_button, col, 40, 3, UiKit.ACCENT if busy else UiKit.WHITE)
+		for st in ["normal", "hover", "pressed", "focus"]:
+			var sb := _mode_button.get_theme_stylebox(st) as StyleBoxFlat
+			if sb:
+				sb.content_margin_top = 10
+				sb.content_margin_bottom = 2
+				sb.content_margin_left = 2
+				sb.content_margin_right = 2
+		_mode_button.size = Vector2(80, 80)
 
 
 func _refresh() -> void:
 	var gs := GameState
 	_level_label.text = "Lv.%d" % gs.level
+	_profile_badge.visible = gs.achievements_ready() > 0
 	_stage_label.text = "스테이지 " + Balance.stage_label(gs.stage)
 	_gold_label.text = Balance.format_num(gs.gold) + " G"
 	var need := Balance.exp_to_next(gs.level)
@@ -334,9 +458,8 @@ func _refresh() -> void:
 
 	_points_badge.text = str(gs.stat_points)
 	_points_badge.visible = gs.stat_points > 0
-	_weapon_hud.visible = not in_boss
-	_refresh_weapon_hud()
-	for sc in [_char_screen, _bag_screen, _defense_screen]:
+	_mini_map.position.y = Battle.AREA_TOP + (124.0 if in_boss else 14.0)
+	for sc in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
 		if sc.visible:
 			sc.refresh()
 

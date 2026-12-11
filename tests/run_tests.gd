@@ -16,6 +16,14 @@ func _initialize() -> void:
 	_test_retreat()
 	_test_weapons()
 	_test_ambush()
+	_test_layouts()
+	_test_gun_grades()
+	_test_gun_parts()
+	_test_record()
+	_test_zone_specials()
+	_test_agent_skills()
+	_test_magazine()
+	_test_one_hand_layout()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -46,13 +54,18 @@ func _test_format() -> void:
 func _test_curves() -> void:
 	check(is_equal_approx(Balance.exp_to_next(1), 100.0), "exp L1")
 	check(Balance.exp_to_next(50) > Balance.exp_to_next(49), "exp grows")
-	check(is_equal_approx(Balance.monster_hp(1), 20.0), "monster hp s1")
-	check(is_equal_approx(Balance.boss_hp(1), 200.0), "boss hp s1")
-	# A level-matched hero should beat the stage boss inside the time limit
-	# for the early game, with some margin.
+	check(is_equal_approx(Balance.monster_hp(1), 25.0 * 0.55), "monster hp s1 (early ramp)")
+	check(is_equal_approx(Balance.early_ramp(4), 1.0), "early ramp ends at stage 4")
+	check(is_equal_approx(Balance.boss_hp(1), 250.0 * 0.55), "boss hp s1")
+	# A hero who has spent their points and gold (as the auto-play
+	# simulation does) should beat the early stage bosses in time.
 	for s in [1, 5, 10]:
 		var st := _new_state()
-		st.level = s + 1
+		st.level = s + 2
+		st.stats["atk"] = 2 * (s + 1)
+		st.stats["hp"] = s + 1
+		for slot in st.equip.keys():
+			st.equip[slot] = s
 		var time_to_kill: float = ceilf(Balance.boss_hp(s) * float(Balance.boss_type(s)["hp"]) / st.average_hit()) * Balance.ATTACK_INTERVAL
 		var wall_hp: float = st.max_hp() * Balance.wall_hp_ratio(1)
 		var time_to_die: float = (st.max_hp() + wall_hp) / (Balance.boss_damage(s) * float(Balance.boss_type(s)["atk"])) * Balance.BOSS_ATTACK_INTERVAL
@@ -72,6 +85,8 @@ func _test_progress() -> void:
 	check(st.attack_power() > atk_before, "atk stat raises attack")
 	check(not st.upgrade_equip("weapon"), "upgrade blocked without gold")
 	st.gold = 1000.0
+	check(not st.upgrade_equip("weapon"), "part upgrade needs scrap too")
+	st.scrap = 5
 	check(st.upgrade_equip("weapon"), "upgrade with gold")
 	check(st.equip["weapon"] == 1, "weapon level 1")
 	check(st.gold < 1000.0, "gold spent")
@@ -102,13 +117,20 @@ func _test_save_roundtrip() -> void:
 	a.level = 7
 	a.gold = 1234.5
 	a.stage = 13
-	a.equip["armor"] = 4
+	var vest: Dictionary = a.new_item("armor", "", 1, 14)
+	a.items.append(vest)
+	a.equip_item(int(vest["id"]))
 	a.stats["crit"] = 2
 	var b := _new_state()
 	b.from_dict(JSON.parse_string(JSON.stringify(a.to_dict())))
 	check(b.level == 7 and b.stage == 13, "roundtrip level/stage")
 	check(is_equal_approx(b.gold, 1234.5), "roundtrip gold")
-	check(b.equip["armor"] == 4 and b.stats["crit"] == 2, "roundtrip equip/stats")
+	check(b.equip["armor"] == 14 and b.stats["crit"] == 2, "roundtrip worn vest/stats")
+	var same: bool = b.items.size() == a.items.size()
+	var bo: Array = b.worn_item("armor")["opts"]
+	for n in vest["opts"].size():
+		same = same and bo[n][0] == vest["opts"][n][0] and int(bo[n][1]) == int(vest["opts"][n][1]) and absf(float(bo[n][2]) - float(vest["opts"][n][2])) < 0.001
+	check(same, "roundtrip items and options")
 	a.free()
 	b.free()
 
@@ -124,7 +146,11 @@ func _test_defenses() -> void:
 	st.max_stage = int(Balance.DEFENSE_UNLOCK["turret"])
 	check(st.defense_unlocked("turret"), "turret unlocks at its stage")
 	check(st.upgrade_defense("turret"), "turret built")
-	check(Balance.wire_slow(1000) <= 0.5, "wire slow capped at 50%")
+	check(Balance.wire_slow(1000) <= 0.65, "wire slow capped at 65%")
+	check(Balance.zombie_kind_for(1, 0.0) == "walker", "only walkers on stage 1")
+	check(Balance.zombie_kind_for(10, 0.0) == "runner", "runners from stage 10")
+	check(Balance.zombie_kind_for(30, 0.05) == "brute", "brutes from stage 30")
+	check(Balance.zombie_kind_for(30, 0.99) == "walker", "walkers stay the main kind")
 	var b := _new_state()
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b.defenses["wall"] == 2 and b.defenses["turret"] == 1, "defenses saved")
@@ -155,13 +181,112 @@ func _test_ambush() -> void:
 	check(Balance.WEAPONS["shotgun"]["range"] < Balance.WEAPONS["smg"]["range"], "shotgun is shortest")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	for room in FloorMap.ROOMS.size():
-		for i in 5:
-			var p := FloorMap.hiding_spot(room, rng)
-			if FloorMap.room_of(p) != room or not FloorMap.walkable(p):
-				check(false, "hiding spot inside room %d: %s" % [room, p])
-				return
+	for li in FloorMap.layout_count():
+		FloorMap.use_layout(li)
+		for room in FloorMap.ROOMS.size():
+			for i in 5:
+				var p := FloorMap.hiding_spot(room, rng)
+				if FloorMap.room_of(p) != room or not FloorMap.walkable(p):
+					check(false, "hiding spot inside room %d of %s: %s" % [room, FloorMap.NAME, p])
+					return
 	check(true, "hiding spots stay inside their rooms")
+	FloorMap.use_layout(0)
+
+
+## Every building: rooms don't overlap, doors sit on the wall shared with
+## their parent room, furniture stays inside its room, and every room
+## (and the boss's spawn) can be walked to from the start.
+func _test_layouts() -> void:
+	check(FloorMap.layout_count() >= 5, "several map layouts")
+	var rr := RandomNumberGenerator.new()
+	rr.seed = 11
+	var seen := {}
+	var repeat := false
+	for k in 60:
+		var nxt := FloorMap.random_layout(rr)
+		repeat = repeat or nxt == FloorMap.current
+		seen[nxt] = true
+		FloorMap.use_layout(nxt)
+	check(not repeat and seen.size() == FloorMap.layout_count(), "random next map, never the same twice in a row")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var maps: Array[Vector2i] = []
+	for li in FloorMap.layout_count():
+		maps.append(Vector2i(li, 1))
+	for st in [11, 23, 37, 50, 61, 90]:
+		for li in FloorMap.layout_count():
+			maps.append(Vector2i(li, st))
+	var biggest := 0.0
+	for m in maps:
+		var t0 := Time.get_ticks_msec()
+		FloorMap.use_map(m.x, m.y)
+		var ms := Time.get_ticks_msec() - t0
+		var n := "%s(st %d)" % [FloorMap.NAME, m.y]
+		var rooms := FloorMap.ROOMS
+		var screens := FloorMap.SIZE.x * FloorMap.SIZE.y / (720.0 * 1280.0)
+		biggest = maxf(biggest, screens)
+		var ok := true
+		for i in rooms.size():
+			for j in range(i + 1, rooms.size()):
+				if rooms[i].intersection(rooms[j]).get_area() > 0.5:
+					check(false, "%s: rooms %d and %d overlap" % [n, i, j])
+					ok = false
+		for i in rooms.size():
+			if i == FloorMap.HALL:
+				continue
+			var d := FloorMap.DOORS[i]
+			var par := rooms[FloorMap.PARENTS[i]]
+			var on_room := rooms[i].grow(0.5).has_point(d) and not rooms[i].grow(-0.5).has_point(d)
+			var on_par := par.grow(0.5).has_point(d) and not par.grow(-0.5).has_point(d)
+			var dv := FloorMap.door_vertical(i)
+			var along := Vector2(0, FloorMap.DOOR_WIDTH / 2.0) if dv else Vector2(FloorMap.DOOR_WIDTH / 2.0, 0)
+			var span_ok := rooms[i].grow(0.5).has_point(d - along) and rooms[i].grow(0.5).has_point(d + along) \
+					and par.grow(0.5).has_point(d - along) and par.grow(0.5).has_point(d + along)
+			if not (on_room and on_par and span_ok):
+				check(false, "%s: door of %s not on a shared wall" % [n, FloorMap.ROOM_NAMES[i]])
+				ok = false
+		for f in FloorMap.FURNITURE:
+			if not rooms[int(f[0])].encloses(f[1]):
+				check(false, "%s: furniture %s outside room %d" % [n, f[1], f[0]])
+				ok = false
+		var outside := FloorMap.YARD.has_area() and FloorMap.YARD.has_point(FloorMap.START_SPOT)
+		check((outside or FloorMap.room_of(FloorMap.START_SPOT) == FloorMap.HALL) and FloorMap.walkable(FloorMap.START_SPOT), "%s: start spot in the yard (or hall)" % n)
+		if outside:
+			check(FloorMap.path(FloorMap.START_SPOT, FloorMap.ROOMS[FloorMap.HALL].get_center()).size() > 0 and FloorMap.walkable(FloorMap.ENTRANCE + Vector2(0, -30)), "%s: front door leads in" % n)
+		check(FloorMap.is_free(FloorMap.BOSS_SPAWN), "%s: boss spawn is free" % n)
+		for hz in ["", "flood", "fire", "blackout"]:
+			if hz != "":
+				FloorMap.force_hazard(hz, m.y)
+			if FloorMap.in_fire(FloorMap.START_SPOT) or FloorMap.in_water(FloorMap.START_SPOT) or FloorMap.in_fire(FloorMap.BOSS_SPAWN):
+				check(false, "%s: %s hazard on the start or boss spot" % [n, hz])
+				ok = false
+			for f in FloorMap.FIRES:
+				for d in FloorMap.DOORS:
+					if d != Vector2(-1, -1) and f.grow(60.0).has_point(d):
+						check(false, "%s: fire in a doorway" % n)
+						ok = false
+		print("  %s: %d rooms, %.1f screens, %d furniture, %d walls, %d ms, %d boxed-in cells" % [n, rooms.size(), screens, FloorMap.FURNITURE.size(), FloorMap.walls().size(), ms, FloorMap.pocket_cells])
+		check(FloorMap.START_SPOT.y > FloorMap.SIZE.y * 0.5 or FloorMap.SIZE.y < 1300.0, "%s: start near the bottom" % n)
+		var targets: Array[Vector2] = [FloorMap.BOSS_SPAWN]
+		for i in rooms.size():
+			targets.append(FloorMap.random_spot(i, rng))
+		for t in targets:
+			var way := FloorMap.path(FloorMap.START_SPOT, t)
+			var at := FloorMap.START_SPOT
+			var walked := true
+			for w in way:
+				var steps := int(at.distance_to(w) / 6.0) + 1
+				for k in steps + 1:
+					if not FloorMap.passable(at.lerp(w, float(k) / steps)):
+						walked = false
+				at = w
+			if not walked or at.distance_to(t) > 1.0:
+				check(false, "%s: no clear walk from the start to %s (room %s)" % [n, t, FloorMap.ROOM_NAMES[FloorMap.room_of(t)]])
+				ok = false
+				break
+		check(ok, "%s layout is consistent" % n)
+	check(biggest <= 10.0, "largest map stays within ~9 screens (%.1f)" % biggest)
+	FloorMap.use_layout(0)
 
 
 func _test_weapons() -> void:
@@ -186,3 +311,229 @@ func _test_weapons() -> void:
 	check(Balance.armor_tier(0) == 0 and Balance.armor_tier(1) == 1 and Balance.armor_tier(25) == 3, "armor tiers")
 	st.free()
 	b.free()
+
+
+func _test_zone_specials() -> void:
+	check(Balance.zombie_kind_for(50, 0.1, "fire") == "burner", "fire floor: burner in the special share")
+	check(Balance.zombie_kind_for(50, 0.1, "flood") == "bloater", "flood floor: bloater")
+	check(Balance.zombie_kind_for(50, 0.1, "blackout") == "shadow", "blackout floor: shadow")
+	check(Balance.zombie_kind_for(50, 0.1) != "burner", "no theme: no specials")
+	var counts := {}
+	for i in 1000:
+		var k := Balance.zombie_kind_for(50, i / 1000.0, "fire")
+		counts[k] = counts.get(k, 0) + 1
+	check(absi(int(counts.get("burner", 0)) - 250) <= 2, "a quarter of a fire floor burns (%s)" % counts)
+	check(counts.has("runner") and counts.has("brute"), "the rest still mixes runners and brutes")
+	check(Balance.zombie_fireproof("burner") and not Balance.zombie_fireproof("walker"), "burners don't burn")
+
+
+func _test_agent_skills() -> void:
+	check(Balance.AGENT_SKILL_ORDER.size() == 5, "five agent skills")
+	var last := 0
+	for k in Balance.AGENT_SKILL_ORDER:
+		var d: Dictionary = Balance.AGENT_SKILLS[k]
+		check(float(d["cd"]) > 0.0 and int(d["unlock"]) >= last, "%s: cooldown set, unlocks in order" % k)
+		last = int(d["unlock"])
+	check(int(Balance.AGENT_SKILLS["grenade"]["unlock"]) == 1, "grenade ready from the start")
+	check(Balance.FOCUS_RATE > 1.0 and Balance.AID_HEAL > 0.0 and Balance.DECOY_TIME > 0.0, "skill effects positive")
+	check(Balance.MINE_SPOTS >= 1 and Balance.MINE_REARM > 0.0, "mines re-arm on their spots")
+
+
+func _test_magazine() -> void:
+	for g in Balance.WEAPONS:
+		check(Balance.MAGAZINE.has(g), "%s has a magazine" % g)
+		check(Balance.mag_size(g, 0) >= 6 and Balance.reload_time(g) > 0.5, "%s: real magazine and reload" % g)
+		check(Balance.mag_size(g, 90) > Balance.mag_size(g, 0), "%s: extended magazine part holds more" % g)
+		check(Balance.mag_comp(g) > 1.0 and Balance.mag_comp(g) < 1.35, "%s: reload downtime made up in damage" % g)
+
+
+func _test_gun_grades() -> void:
+	var st := _new_state()
+	check(st.items.size() == 1 and st.worn_item("gun")["type"] == "pistol", "start with an F pistol")
+	check(st.worn_item("gun")["opts"].size() == Balance.OPT_LINES[0], "F has one option line")
+	st.gold = 1e12
+	var gun_id := int(st.worn["gun"])
+	var base: float = st.attack_power()
+	check(not st.level_item(gun_id), "gun level needs scrap")
+	st.scrap = 100000
+	check(st.level_item(gun_id), "gun level up")
+	check(st.attack_power() > base or st.opt("dmg") < 0.0, "gun level raises firepower")
+	for i in 20:
+		st.level_item(gun_id)
+	check(st.worn_item("gun")["level"] == Balance.item_level_cap(0), "level stops at the grade cap")
+	# Merge three F guns into an E gun that keeps the base's options.
+	var a: Dictionary = st.new_item("gun", "pistol", 0)
+	var b: Dictionary = st.new_item("helmet", "", 0)
+	var c: Dictionary = st.new_item("gun", "pistol", 0)
+	var d: Dictionary = st.new_item("gun", "pistol", 1)
+	for it in [a, b, c, d]:
+		st.items.append(it)
+	var before: Array = st.worn_item("gun")["opts"].duplicate(true)
+	check(not st.can_merge(gun_id, [int(a["id"]), int(b["id"])]), "gun and armor do not merge")
+	check(not st.can_merge(gun_id, [int(a["id"]), int(d["id"])]), "different grades do not merge")
+	check(not st.can_merge(gun_id, [int(a["id"]), gun_id]), "base is not its own material")
+	check(st.can_merge(gun_id, [int(a["id"]), int(c["id"])]), "same grade merges")
+	var out: Dictionary = st.merge(gun_id, [int(a["id"]), int(c["id"])])
+	check(int(out["grade"]) == 1 and st.item_by_id(int(a["id"])).is_empty(), "merged to E, materials used")
+	check(out["opts"].size() == Balance.OPT_LINES[1] and out["opts"][0][0] == before[0][0], "E keeps the option (F and E both 1 line)")
+	check(int(out["level"]) == Balance.item_level_cap(0) and st.item_cap(out) == Balance.item_level_cap(1), "level kept, cap raised")
+	var e: Dictionary = st.new_item("gun", "smg", 1)
+	var f: Dictionary = st.new_item("gun", "pistol", 1)
+	st.items.append(e)
+	st.items.append(f)
+	st.merge(gun_id, [int(e["id"]), int(d["id"])])
+	check(st.worn_item("gun")["opts"].size() == Balance.OPT_LINES[2], "D adds a second option line")
+	check(not st.salvage(gun_id), "worn gun cannot be scrapped")
+	var s0: int = st.scrap
+	check(st.salvage(int(f["id"])) and st.scrap > s0, "scrapping gives scrap")
+	# Options feed the stats.
+	var h: Dictionary = st.new_item("armor", "", 3)
+	h["opts"] = [["hp", 3, 10.0], ["guard", 3, 6.0]]
+	st.items.append(h)
+	var hp0: float = st.max_hp()
+	var dm0: float = st.damage_taken_mult(false)
+	st.equip_item(int(h["id"]))
+	check(st.equip["armor"] == 1 and st.max_hp() > hp0 * 1.09, "vest option raises health")
+	check(st.damage_taken_mult(false) < dm0, "guard option cuts damage")
+	# Boss drops an item; a full bag turns drops into scrap.
+	var n: int = st.items.size()
+	st.stage = 25
+	st.boss_cleared()
+	check(st.items.size() == n + 1, "boss drops an item")
+	while st.items.size() < Balance.BAG_MAX:
+		st.items.append(st.new_item("boots", "", 0))
+	s0 = st.scrap
+	check(not st.add_item(st.new_item("boots", "", 0)) and st.scrap > s0, "full bag scraps the drop")
+	for it in st.items:
+		st.note_gear(it)  # items appended by hand above skip the codex
+	var b2 := _new_state()
+	b2.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(b2.items.size() == st.items.size() and b2.worn["gun"] == st.worn["gun"] and b2.scrap == st.scrap, "items, worn and scrap saved")
+	check(is_equal_approx(b2.max_hp(), st.max_hp()), "same health after load")
+	# An old save's guns and armor levels become items.
+	var old := _new_state()
+	old.from_dict({"max_stage": 12, "stage": 12, "weapon": "smg", "guns": {"pistol": [0, 3], "smg": [1, 4], "rifle": [0, 0], "shotgun": [0, 0]},
+		"equip": {"armor": 15, "helmet": 3}, "cores": 4})
+	check(old.weapon == "smg" and old.worn_item("gun")["grade"] == 1 and old.worn_item("gun")["level"] == 14, "old gun becomes an item")
+	check(old.equip["armor"] == 15 and old.armor_grade("armor") == 1 and old.scrap == 40, "old armor and cores carried over")
+	check(Balance.drop_grade(1, false, 0.0) == 0 and Balance.drop_grade(61, true, 0.5) == 4 and Balance.drop_grade(61, true, 0.95) == 5, "drop grades follow the floor")
+	check(Balance.drop_grade(61, false, 0.2) == 3 and Balance.drop_grade(61, false, 0.9) == 4, "mostly the floor grade or one below")
+	var zd := _new_state()
+	var n_items: int = zd.items.size()
+	for i in 400:
+		zd.zombie_drop(20)
+	check(zd.items.size() == n_items, "zombies drop no items (only scrap)")
+	check(Balance.vest_reduction(90) > Balance.vest_reduction(40), "vest keeps growing to SSS")
+	check(Balance.equip_grade(1) == 0 and Balance.equip_grade(11) == 1 and Balance.equip_grade(90) == 8, "letter grade per 10 levels")
+	st.free()
+	b2.free()
+	old.free()
+
+
+## One-hand HUD: the fixed stick sits bottom right, and the skill fan
+## around it stays on screen, clear of the stick's grab circle and of
+## each other.
+func _test_gun_parts() -> void:
+	var st := _new_state()
+	st.gold = 1e12
+	st.scrap = 100000
+	var p_id := int(st.worn["gun"])
+	var r: Dictionary = st.new_item("gun", "rifle", 0)
+	st.items.append(r)
+	check(st.upgrade_equip("gloves") and st.upgrade_equip("gloves"), "part levels on the gun in hand")
+	check(int(st.equip["gloves"]) == 2 and int(st.gun_parts(st.item_by_id(p_id))["gloves"]) == 2, "equip mirrors the worn gun's parts")
+	check(int(st.gun_parts(r)["gloves"]) == 0, "other guns keep their own parts")
+	st.equip_item(int(r["id"]))
+	check(int(st.equip["gloves"]) == 0, "switching guns switches parts")
+	check(st.upgrade_part(p_id, "silencer"), "a bag gun's part can be upgraded")
+	check(int(st.equip["silencer"]) == 0 and int(st.gun_parts(st.item_by_id(p_id))["silencer"]) == 1, "bag upgrade leaves the gun in hand alone")
+	# Merge keeps the best part levels of the three.
+	var a: Dictionary = st.new_item("gun", "rifle", 0)
+	var b: Dictionary = st.new_item("gun", "smg", 0)
+	a["parts"]["ring"] = 5
+	b["parts"]["weapon"] = 3
+	st.items.append(a)
+	st.items.append(b)
+	st.merge(int(r["id"]), [int(a["id"]), int(b["id"])])
+	check(int(st.equip["ring"]) == 5 and int(st.equip["weapon"]) == 3, "merge keeps the best parts")
+	# Salvage gives scrap back for parts.
+	var s0 := int(st.scrap)
+	var it: Dictionary = st.item_by_id(p_id)
+	st.salvage(p_id)
+	check(int(st.scrap) - s0 == Balance.salvage_scrap(int(it["grade"]), int(it["level"])) + 1, "salvage refunds part scrap")
+	# Round trip, and an old save with shared parts gives them to every gun.
+	var st2 := _new_state()
+	st2.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(int(st2.equip["ring"]) == 5, "parts survive save")
+	var d: Dictionary = JSON.parse_string(JSON.stringify(st.to_dict()))
+	for raw in d["items"]:
+		raw.erase("parts")
+	d["equip"]["silencer"] = 7
+	var st3 := _new_state()
+	st3.from_dict(d)
+	var all7 := true
+	for g in st3.items:
+		if g["kind"] == "gun" and int(st3.gun_parts(g)["silencer"]) != 7:
+			all7 = false
+	check(all7, "old shared parts go to every gun")
+	st.free()
+	st2.free()
+	st3.free()
+
+
+func _test_record() -> void:
+	var st := _new_state()
+	var atk0: float = st.attack_power()
+	check(st.found_zombies() == 0 and st.codex_atk_bonus() == 0.0, "codex starts empty")
+	st.record_kill("walker")
+	check(st.found_zombies() == 1 and Balance.codex_stars("walker", 1) == 1, "first kill finds the kind")
+	check(st.attack_power() > atk0, "codex stars raise firepower")
+	for i in 49:
+		st.record_kill("walker")
+	check(Balance.codex_stars("walker", st.codex_kills("walker")) == 2, "50 kills = second star")
+	st.record_kill("boss_tank")
+	check(st.count("bosses") == 1 and st.count("kills") == 50, "boss and zombie kills counted apart")
+	# Gear entries keep the best grade, even after the item is gone.
+	var hp0: float = st.max_hp()
+	var it: Dictionary = st.new_item("gun", "smg", 3)
+	st.add_item(it)
+	check(int(st.record["gear"]["gun:smg"]) == 3 and st.max_hp() > hp0, "found gear grade raises health")
+	st.salvage(int(it["id"]))
+	check(int(st.record["gear"]["gun:smg"]) == 3, "codex keeps gear after salvage")
+	# Achievements: tiers pay scrap once.
+	var a: Dictionary = Balance.ACHIEVEMENTS[0]
+	for i in 50:
+		st.record_kill("runner")
+	check(st.achievement_ready(a) == 1, "100 kills reaches the first tier")
+	var s0: int = st.scrap
+	check(st.claim_achievement("kills") == int(a["scrap"][0]) and st.scrap == s0 + int(a["scrap"][0]), "claim pays scrap")
+	check(st.achievement_ready(a) == 0 and st.claim_achievement("kills") == 0, "a tier pays once")
+	# The record survives a save.
+	var b := _new_state()
+	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(b.codex_kills("runner") == 50 and b.achievement_claimed(a) == 1 and is_equal_approx(b.attack_power(), st.attack_power()), "record saved")
+	st.free()
+	b.free()
+
+
+func _test_one_hand_layout() -> void:
+	var c := UiKit.STICK_CENTER
+	var r := UiKit.SKILL_D / 2.0
+	check(c.x > 360.0 and c.y > 1000.0, "stick is in the bottom right")
+	check(c.x + UiKit.STICK_BASE <= 720.0 and c.y + UiKit.STICK_BASE <= 1280.0, "stick fits on screen")
+	var ok := true
+	for n in [4, 5]:
+		ok = ok and _fan_ok(UiKit.skill_fan(n), c, r)
+	check(ok, "skill fan (4 or 5) clears the stick and stays on screen")
+
+
+func _fan_ok(spots: Array, c: Vector2, r: float) -> bool:
+	var ok := true
+	for i in spots.size():
+		var p: Vector2 = spots[i]
+		if p.distance_to(c) - r < UiKit.STICK_GRAB or p.x < r or p.y + r > 1280.0:
+			ok = false
+		for j in i:
+			if p.distance_to(spots[j]) < UiKit.SKILL_D:
+				ok = false
+	return ok
