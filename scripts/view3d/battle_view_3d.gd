@@ -480,7 +480,7 @@ func _build_floor() -> void:
 		var rr: Rect2 = f[1]
 		var h: float = f[2]
 		var look: String = f[3] if f.size() > 3 else ""
-		if h < 0.05:
+		if h < 0.05 and look == "":
 			look = "rug"
 		var p := ground(rr.position)
 		var q := ground(rr.end)
@@ -492,6 +492,33 @@ func _build_floor() -> void:
 		var c := Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0)
 		if look == "rubble":
 			_heap(per_room[k], rr, h)
+			continue
+		if look.begins_with("stairs"):
+			# Steps rising along the flight's long side.
+			var along_x := w >= d
+			var n := maxi(3, int((w if along_x else d) / 0.28))
+			var up := look.ends_with("+")
+			for j in n:
+				var o := (float(j) + 0.5) / float(n) - 0.5
+				var sh := h * (float(j + 1) if up else float(n - j)) / float(n)
+				var sz := Vector3(w / n * 0.96, sh, d) if along_x else Vector3(w, sh, d / n * 0.96)
+				var off := Vector3(o * w, sh / 2.0 - h / 2.0, 0) if along_x else Vector3(0, sh / 2.0 - h / 2.0, o * d)
+				per_room[k].append([sz, Transform3D(Basis(), c + off)])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z))])
+			continue
+		if look == "car":
+			# Body with a cabin on top, the long side along the bay.
+			var long_x := w > d
+			per_room[k].append([Vector3(w, h * 0.55, d), Transform3D(Basis(), Vector3(c.x, h * 0.275, c.z))])
+			var cab := Vector3(w * 0.5, h * 0.45, d * 0.84) if long_x else Vector3(w * 0.84, h * 0.45, d * 0.5)
+			var shift := Vector3(-w * 0.06, 0, 0) if long_x else Vector3(0, 0, -d * 0.06)
+			if absi(hash(rr.position)) % 2 == 0:
+				shift = -shift
+			var kt := [int(f[0]), "car_top"]
+			if not per_room.has(kt):
+				per_room[kt] = []
+			per_room[kt].append([cab, Transform3D(Basis(), Vector3(c.x, h * 0.55 + cab.y / 2.0, c.z) + shift)])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z))])
 			continue
 		# Turned a little (or knocked askew), shrunk to stay in its box.
 		var seed_f := absi(hash(rr.position)) % 1000 / 1000.0
@@ -543,6 +570,8 @@ func _build_floor() -> void:
 		"fridge": Color(0.86, 0.86, 0.88), "round": Color(0.5, 0.46, 0.4), "machine": Color(0.32, 0.34, 0.37),
 		"bed": Color(0.95, 0.95, 0.97), "shelf": Color(0.36, 0.35, 0.33), "tank": Color(0.4, 0.42, 0.44),
 		"box": Color(0.56, 0.5, 0.4), "bench": Color(0.44, 0.4, 0.36),
+		"stairs+": Color(0.46, 0.46, 0.48), "stairs-": Color(0.46, 0.46, 0.48), "lift": Color(0.62, 0.64, 0.68),
+		"car": Color(0.56, 0.58, 0.62), "car_top": Color(0.16, 0.17, 0.2),
 	}
 	for k in per_room:
 		var look: String = k[1]

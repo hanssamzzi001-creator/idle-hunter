@@ -62,6 +62,9 @@ static var _poly_grown: Array = []  # [grown points, bbox] per POLYS entry
 static var BREACHES: Array = []
 static var DECALS: Array = []
 static var RUBBLE: Array = []
+## The floor follows a real building's plan (RealPlans): decor keeps to
+## wear and tear instead of reshaping rooms.
+static var REAL := false
 
 static var _wall_cache: Array[PackedVector2Array] = []
 static var _grid: AStarGrid2D
@@ -513,8 +516,15 @@ static func _apply(l: Dictionary, theme: int) -> void:
 			if not (f[1] as Rect2).intersects(lane):
 				kept.append(f)
 		FURNITURE = kept
+	# Real-building plans bring their own pillars, shaped walls and floor
+	# marks (parking lines, stair landings); MapDecor adds to them.
 	SOLIDS.clear()
-	POLYS.clear()
+	for s in l.get("solids", []):
+		SOLIDS.append(s)
+	POLYS = (l.get("polys", []) as Array).duplicate(true)
+	DECALS = (l.get("decals", []) as Array).duplicate(true)
+	RUBBLE.clear()
+	REAL = bool(l.get("real", false))
 	_poly_grown.clear()
 	# Wide openings between corridor pieces of a generated plan.
 	BREACHES = (l.get("links", []) as Array).duplicate(true)

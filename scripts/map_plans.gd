@@ -16,8 +16,11 @@ extends RefCounted
 ## Each returns a layout dict like MapGen.generate, plus "links": wide
 ## openings between corridor pieces ([centre, vertical, width, true]).
 
-const NAMES: Array[String] = ["중앙 홀형", "순환 복도형", "꺾인 복도형", "가지형", "선반 미로형", "두 동 연결형"]
+const NAMES: Array[String] = ["중앙 홀형", "순환 복도형", "꺾인 복도형", "가지형", "선반 미로형", "두 동 연결형", "실제 건물", "지하주차장"]
+## Skeleton plans; plan REAL (6) and RealPlans.PARKING (7) follow real
+## building types (RealPlans).
 const COUNT := 6
+const REAL := 6
 const C := 200.0  # corridor width
 
 ## Debug: "-- plan N" forces a plan.
@@ -28,12 +31,22 @@ static var force := -1
 static func plan_for(theme: int, stage: int) -> int:
 	if force >= 0:
 		return force
+	# Real building plans on two stages of three; basement floors are car
+	# parks on every other floor.
+	var b := FloorMap.basement(stage)
+	if b > 0:
+		if b % 2 == 1:
+			return RealPlans.PARKING
+	elif posmod(stage, 3) != 0:
+		return REAL
 	var bits := absi(hash(theme * 31 + 7)) % COUNT
 	# Odd steps modulo an even count never land on the same plan twice in a row.
 	return posmod(stage * 5 + theme * 2 + bits, COUNT)
 
 
 static func generate(theme: int, growth: float, seed_value: int, plan: int) -> Dictionary:
+	if plan == REAL or plan == RealPlans.PARKING:
+		return RealPlans.generate(theme, growth, seed_value, plan == RealPlans.PARKING)
 	if plan == 0:
 		var l := MapGen.generate(theme, growth, seed_value)
 		l["plan"] = 0

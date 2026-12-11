@@ -18,17 +18,16 @@ static var style := "ABC"
 static var _before: Array[int] = []
 ## Openings that belong to the floor plan (kept when decor is undone).
 static var _links := 0
+static var _base := [0, 0]
 static var _boss_before := true
 
 const DOOR_CLEAR := 95.0
 
 
 static func decorate(theme: int, seed_value: int) -> void:
-	FloorMap.SOLIDS.clear()
-	FloorMap.POLYS.clear()
+	# FloorMap._apply set the layout's own pieces; decor comes on top.
+	_base = [FloorMap.SOLIDS.size(), FloorMap.POLYS.size()]
 	_links = FloorMap.BREACHES.size()
-	FloorMap.DECALS.clear()
-	FloorMap.RUBBLE.clear()
 	# Hand-made layouts share their furniture list with the layout table.
 	FloorMap.FURNITURE = FloorMap.FURNITURE.duplicate(true)
 	if style == "":
@@ -42,6 +41,13 @@ static func decorate(theme: int, seed_value: int) -> void:
 	_boss_before = FloorMap.is_free(FloorMap.BOSS_SPAWN)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
+	if FloorMap.REAL:
+		# A real plan keeps its rooms: only a few collapsed walls and debris.
+		if "B" in style:
+			_breaches(rng, false, 0.5)
+			_ruin(rng)
+		_settle()
+		return
 	if "B" in style:
 		_breaches(rng)
 	if "A" in style:
@@ -308,9 +314,9 @@ static func _poly_box(pts: PackedVector2Array) -> Rect2:
 # --- B: ruins ---------------------------------------------------------------------
 
 ## Collapsed stretches of wall between rooms that share a wall but no door.
-static func _breaches(rng: RandomNumberGenerator, wide := false) -> void:
+static func _breaches(rng: RandomNumberGenerator, wide := false, share := 1.0) -> void:
 	var rooms := FloorMap.ROOMS
-	var want := FloorMap.BREACHES.size() + maxi(1, rooms.size() / (5 if wide else 4))
+	var want := FloorMap.BREACHES.size() + maxi(1, int(rooms.size() / (5 if wide else 4) * share))
 	var pairs: Array = []
 	for i in rooms.size():
 		for j in range(i + 1, rooms.size()):
@@ -555,8 +561,8 @@ static func _settle() -> void:
 			push_warning("MapDecor: decor removed on %s" % FloorMap.NAME)
 			_strip_tagged(func(_f: Array) -> bool: return true)
 		elif pass_i == 2:
-			FloorMap.SOLIDS.clear()
-			FloorMap.POLYS.clear()
+			FloorMap.SOLIDS = FloorMap.SOLIDS.slice(0, _base[0])
+			FloorMap.POLYS = FloorMap.POLYS.slice(0, _base[1])
 			FloorMap.BREACHES = FloorMap.BREACHES.slice(0, _links)
 		else:
 			var keep_solids: Array[Rect2] = []
