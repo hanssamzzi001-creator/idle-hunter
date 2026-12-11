@@ -1791,6 +1791,12 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	var gold_gain := Balance.kill_gold(stage) * mult
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)
+	# Codex: the first kill of a kind adds it to the 도감.
+	var entry := ("boss_tank" if z.boss_kind == Balance.BOSS_TANK["name"] else "boss_charger") if was_boss else z.kind
+	var first := GameState.codex_kills(entry) == 0
+	GameState.record_kill(entry)
+	if first:
+		DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -70), "도감 등록 · " + Balance.codex_name(entry), Color("ff8a8e"))
 	if _target == z:
 		_target = null
 	if was_boss:

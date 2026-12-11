@@ -33,6 +33,9 @@ var _points_badge: Label
 var _char_screen: CharScreen
 var _bag_screen: BagScreen
 var _defense_screen: DefenseScreen
+var _profile_screen: ProfileScreen
+var _portrait: Button
+var _profile_badge: Panel
 var _mini_map: MiniMap
 const MINI_MAP_SIZE := Vector2(150, 170)
 var _perf: Control
@@ -98,6 +101,13 @@ func _debug_bag(grade: int, lv: int) -> void:
 			extra["parts"]["gloves"] = randi() % 4
 		gs.items.append(extra)
 	gs._sync_equip()
+	for it in gs.items:
+		gs.note_gear(it, false)
+	# A lifetime record to fill the codex and achievements.
+	gs.record["kills"] = {"walker": 820 * grade, "runner": 140 * grade, "brute": 12 * (grade - 1), "bloater": 3 * grade,
+		"boss_tank": 9 * grade, "boss_charger": 8 * grade}
+	gs.record["count"] = {"kills": 975 * grade, "bosses": 17 * grade, "deaths": 4, "merges": 3 * grade}
+	gs.record["claimed"] = {"stage": 1, "kills": 1}
 	randomize()
 
 
@@ -131,7 +141,7 @@ func _debug_args() -> void:
 		GameState.changed.emit()
 	for a in args:
 		if a.begins_with("ui="):
-			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen}.get(a.substr(3))
+			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen, "profile": _profile_screen}.get(a.substr(3))
 			if sc != null:
 				_open_screen(sc)
 	if "tab2" in args:
@@ -142,6 +152,9 @@ func _debug_args() -> void:
 			if not GameState.is_worn(int(it["id"])) and (it["kind"] == "gun") == (_bag_screen._tab == 0):
 				_bag_screen._pick_item(int(it["id"]))
 				break
+	for a in args:
+		if a.begins_with("ptab="):
+			_profile_screen._pick_tab(int(a.substr(5)))
 	for a in args:
 		if a.begins_with("filt="):
 			_bag_screen._pick_filter(a.substr(5))
@@ -196,20 +209,50 @@ func _build_top_bar() -> void:
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	panel.offset_bottom = Battle.AREA_TOP
+	var psb := _box(PANEL_BG, 0, 12)
+	psb.content_margin_right = 18
+	panel.add_theme_stylebox_override("panel", psb)
 	add_child(panel)
+	# Top left: the survivor's portrait with the level under it; tap for
+	# 능력치 / 도감 / 업적. The stage, gold and exp bar sit to its right.
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 14)
+	panel.add_child(top)
+	_portrait = Button.new()
+	_portrait.custom_minimum_size = Vector2(86, 86)
+	_portrait.focus_mode = Control.FOCUS_NONE
+	for st in ["normal", "hover", "pressed"]:
+		_portrait.add_theme_stylebox_override(st, UiKit.box(UiKit.TILE, 43, 0, 3, UiKit.ACCENT if st == "pressed" else Color("8a8a92")))
+	_portrait.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var face := UiKit.art_rect(load("res://assets/ui/hero_head.png"), 78)
+	face.position = Vector2(4, 4)
+	_portrait.add_child(face)
+	_level_label = Label.new()
+	_level_label.add_theme_font_size_override("font_size", 17)
+	_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var pill := UiKit.box(Color(0.05, 0.05, 0.06, 0.92), 12, 0, 2, Color("8a8a92"))
+	pill.content_margin_left = 6
+	pill.content_margin_right = 6
+	_level_label.add_theme_stylebox_override("normal", pill)
+	UiKit.place(_level_label, Vector2(13, 66), Vector2(60, 26))
+	_level_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait.add_child(_level_label)
+	_profile_badge = Panel.new()
+	_profile_badge.add_theme_stylebox_override("panel", UiKit.box(UiKit.ACCENT, 9, 0, 2, Color("0b0b0d")))
+	UiKit.place(_profile_badge, Vector2(66, 2), Vector2(18, 18))
+	_profile_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait.add_child(_profile_badge)
+	top.add_child(_portrait)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6)
-	panel.add_child(col)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	top.add_child(col)
 
 	var row := HBoxContainer.new()
 	col.add_child(row)
-	_level_label = Label.new()
-	_level_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_level_label.add_theme_font_size_override("font_size", 32)
-	row.add_child(_level_label)
 	_stage_label = Label.new()
 	_stage_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_stage_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(_stage_label)
 	_gold_label = Label.new()
 	_gold_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -322,7 +365,12 @@ func _build_hud() -> void:
 	_char_screen = CharScreen.new()
 	_bag_screen = BagScreen.new()
 	_defense_screen = DefenseScreen.new()
-	for sc in [_char_screen, _bag_screen, _defense_screen]:
+	_profile_screen = ProfileScreen.new()
+	_profile_screen.growth_requested.connect(_open_screen.bind(_char_screen))
+	_portrait.pressed.connect(func() -> void:
+		_profile_screen.open(2 if GameState.achievements_ready() > 0 else 0)
+		_open_screen(_profile_screen))
+	for sc in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
 		add_child(sc)
 		sc.close_requested.connect(_open_screen.bind(null))
 	_char_button.pressed.connect(_open_screen.bind(_char_screen))
@@ -355,7 +403,7 @@ func _build_mini_map() -> void:
 
 
 func _open_screen(sc: Variant) -> void:
-	for s in [_char_screen, _bag_screen, _defense_screen]:
+	for s in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
 		s.visible = s == sc
 	if sc != null:
 		if sc == _bag_screen:
@@ -394,6 +442,7 @@ func _process(_delta: float) -> void:
 func _refresh() -> void:
 	var gs := GameState
 	_level_label.text = "Lv.%d" % gs.level
+	_profile_badge.visible = gs.achievements_ready() > 0
 	_stage_label.text = "스테이지 " + Balance.stage_label(gs.stage)
 	_gold_label.text = Balance.format_num(gs.gold) + " G"
 	var need := Balance.exp_to_next(gs.level)
@@ -410,7 +459,7 @@ func _refresh() -> void:
 	_points_badge.text = str(gs.stat_points)
 	_points_badge.visible = gs.stat_points > 0
 	_mini_map.position.y = Battle.AREA_TOP + (124.0 if in_boss else 14.0)
-	for sc in [_char_screen, _bag_screen, _defense_screen]:
+	for sc in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
 		if sc.visible:
 			sc.refresh()
 
