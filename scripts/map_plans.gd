@@ -386,7 +386,7 @@ static func _rack_rows(b: Dictionary, hall_i: int, furniture: Array) -> void:
 				var ln := minf(MapGen._snap(rng.randf_range(260, 480)), inner.end.x - xx)
 				var r := Rect2(xx, y, ln, 44.0)
 				if ln >= 120.0 and MapGen._fits(r, h, doors, furniture, 30.0):
-					furniture.append([hall_i, r, 0.9])
+					furniture.append([hall_i, r, 0.9, "shelf"])
 				xx += ln + MapGen._snap(rng.randf_range(110, 170))
 			y += 170.0
 	else:
@@ -396,7 +396,7 @@ static func _rack_rows(b: Dictionary, hall_i: int, furniture: Array) -> void:
 				var ln := minf(MapGen._snap(rng.randf_range(260, 480)), inner.end.y - yy)
 				var r := Rect2(x, yy, 44.0, ln)
 				if ln >= 120.0 and MapGen._fits(r, h, doors, furniture, 30.0):
-					furniture.append([hall_i, r, 0.9])
+					furniture.append([hall_i, r, 0.9, "shelf"])
 				yy += ln + MapGen._snap(rng.randf_range(110, 170))
 			x += 170.0
 
