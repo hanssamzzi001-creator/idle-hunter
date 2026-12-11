@@ -56,6 +56,10 @@ var _flash: SpotLight3D
 var _beam: MeshInstance3D
 var _halo: OmniLight3D
 var _dark := true
+## Daylight look (test): sunlit abandoned building in natural colours
+## instead of the dark flashlight search. "-- day" turns it on.
+var _day := "day" in OS.get_cmdline_user_args()
+var _sun: DirectionalLight3D
 ## Rooms of the floor being searched; each lights up once it is cleared.
 var _rooms: Array[Dictionary] = []
 var _stage := -1
@@ -241,6 +245,21 @@ func _build_lights_and_camera() -> void:
 	_env.ambient_light_color = Color("b8c0d0")
 	_env.ambient_light_energy = 0.025
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	if _day:
+		# Daylight: warm sun from the upper left, soft sky fill.
+		_env.background_color = Color("5c5446")
+		_env.ambient_light_color = Color("cfd6df")
+		_env.ambient_light_energy = 0.45
+		_sun = DirectionalLight3D.new()
+		_sun.light_color = Color("ffe6c2")
+		_sun.light_energy = 0.9
+		_sun.shadow_enabled = true
+		_sun.shadow_bias = 0.05
+		_sun.shadow_blur = 1.5
+		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		_sun.directional_shadow_max_distance = 30.0
+		_sun.rotation = Vector3(deg_to_rad(-68.0), deg_to_rad(-35.0), 0.0)
+		world.add_child(_sun)
 	var we := WorldEnvironment.new()
 	we.environment = _env
 	world.add_child(we)
@@ -330,6 +349,7 @@ func _room_mat(tex: Texture2D, color := Color.WHITE) -> StandardMaterial3D:
 	m.emission_enabled = true
 	m.emission = color
 	m.emission_energy_multiplier = 0.0
+	m.set_meta("base", color)
 	if tex:
 		m.albedo_texture = tex
 		m.emission_texture = tex
@@ -413,17 +433,20 @@ func _build_floor() -> void:
 	_wall_top = StandardMaterial3D.new()
 	_wall_top.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_wall_top.albedo_color = Color("070708")
+	if _day:
+		_wall_rim.albedo_color = Color("3e3832")
+		_wall_top.albedo_color = Color("b9ae9c")
 	var textures := {}
 	for i in FloorMap.ROOMS.size():
 		var kind: String = FloorMap.FLOORS[i]
 		if not textures.has(kind):
 			textures[kind] = _floor_texture(kind)
-		var m := _room_mat(textures[kind])
+		var m := _room_mat(textures[kind], DAY_FLOORS.get(kind, Color(0.8, 0.77, 0.72)) if _day else Color.WHITE)
 		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root).layers = room_layer(i)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
 	if FloorMap.YARD.has_area():
 		# The street outside: dark asphalt in a dim street light.
-		var street := _room_mat(_floor_texture("concrete"), Color("6a6a70"))
+		var street := _room_mat(_floor_texture("concrete"), Color("8a8478") if _day else Color("6a6a70"))
 		street.emission_energy_multiplier = 0.12
 		_floor_quad(FloorMap.YARD, street, 1.6, _floor_root).layers = room_layer(FloorMap.START)
 	var wall_boxes := {"rim": [], "top": [], "shadow": []}
@@ -451,7 +474,7 @@ func _build_floor() -> void:
 			_wall(e - across * 16.0, e + across * 16.0, jambs)
 	var jamb_mat := StandardMaterial3D.new()
 	jamb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	jamb_mat.albedo_color = Color("b4b4ba")
+	jamb_mat.albedo_color = Color("e2d9c8") if _day else Color("b4b4ba")
 	_merged(jambs["rim"], jamb_mat, _floor_root)
 	# Solid wall blocks inside rooms (L-shapes, pillars, half walls).
 	var solid := {"rim": [], "top": [], "shadow": []}
@@ -575,12 +598,17 @@ func _build_floor() -> void:
 	}
 	for k in per_room:
 		var look: String = k[1]
-		var m := _room_mat(rug if look == "rug" else grey, looks.get(look, looks[""]))
+		var col: Color = looks.get(look, looks[""])
+		if _day:
+			col = DAY_LOOKS.get(look, _warm(col))
+		var m := _room_mat(rug if look == "rug" else grey, col)
 		_rooms[k[0]]["mats"].append(m)
 		_merged(per_room[k], m, _floor_root).layers = room_layer(k[0])
 	var om := StandardMaterial3D.new()
 	om.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	om.albedo_color = Color("141416")
+	om.albedo_color = Color(0.1, 0.08, 0.06, 0.55) if _day else Color("141416")
+	if _day:
+		om.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var omi := _merged(outline, om, _floor_root)
 	if omi:
 		omi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -588,7 +616,12 @@ func _build_floor() -> void:
 	for n in _floor_root.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 				if n.has_meta("shadow_only") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if _day and n.has_meta("shadow_only"):
+			# Sun shadows of walls about a storey's height, not 3 m.
+			(n as MeshInstance3D).scale.y = 0.5
 	_build_hazards()
+	if _day:
+		_build_day_extras()
 
 
 # --- Map look (MapDecor): floor marks, rubble ----------------------------------
@@ -660,7 +693,7 @@ func _build_polys() -> void:
 			_floor_root.add_child(mi)
 	var grey := _floor_texture("concrete")
 	for room in low:
-		var m := _room_mat(grey, Color(0.92, 0.92, 0.94))
+		var m := _room_mat(grey, Color(0.84, 0.8, 0.72) if _day else Color(0.92, 0.92, 0.94))
 		_rooms[room]["mats"].append(m)
 		var mi := MeshInstance3D.new()
 		mi.mesh = (low[room] as SurfaceTool).commit()
@@ -696,7 +729,7 @@ func _build_rubble() -> void:
 		per[room].append([Vector3(sz.x * pm, hh, sz.y * pm), Transform3D(Basis(Vector3.UP, d[4]), Vector3(g.x, hh / 2.0, g.z))])
 	var grey := _floor_texture("concrete")
 	for room in per:
-		var m := _room_mat(grey, Color(0.5, 0.5, 0.52))
+		var m := _room_mat(grey, Color(0.68, 0.63, 0.56) if _day else Color(0.5, 0.5, 0.52))
 		_rooms[room]["mats"].append(m)
 		_merged(per[room], m, _floor_root).layers = room_layer(room)
 
@@ -990,6 +1023,9 @@ func rebuild_floor() -> void:
 ## Rooms ahead light up as the stage's kills come in; a new stage is a
 ## new, dark floor (the survivor's own room keeps a dim light).
 func _sync_rooms(delta: float) -> void:
+	if _day:
+		_sync_rooms_day(delta)
+		return
 	for i in _rooms.size():
 		var r := _rooms[i]
 		var on: bool = not _dark or _all_lit or (battle.room_cleared(i) and (FloorMap.HAZARD != "blackout" or i == FloorMap.START))
@@ -1011,6 +1047,8 @@ func _load_model(file: String) -> Node3D:
 		for i in mi.mesh.get_surface_count():
 			var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
 			if src == null:
+				continue
+			if _day:
 				continue
 			var m := src.duplicate() as BaseMaterial3D
 			var v := src.albedo_color.get_luminance()
@@ -1767,9 +1805,10 @@ func _sync_hero(delta: float) -> void:
 	_update_beam(hero3d.position + fwd * 0.1, yaw)
 	# Hiding: flashlight off.
 	var dark := battle.hiding()
-	_flash.visible = not dark
+	_flash.visible = not dark and not _day
+	_halo.visible = not _day
 	if _beam:
-		_beam.visible = not dark
+		_beam.visible = not dark and not _day
 	_sync_shot_fx(delta)
 	_point_gun(yaw)
 	if h.hp_ratio < _last_hp - 0.001:
@@ -1828,7 +1867,14 @@ func _new_zombie(z: Zombie) -> Character3D:
 	world.add_child(c)
 	c.position = ground(z.position)
 	c.rotation.y = 0.0
-	c.override_material(_boss_mat if z.is_boss else _kind_mat(z.kind))
+	if not _day:
+		c.override_material(_boss_mat if z.is_boss else _kind_mat(z.kind))
+	elif z.is_boss:
+		c.tint(Color(0.8, 0.45, 0.42))
+	elif _day and z.kind in ["walker", "runner", "brute", ""]:
+		c.tint(Color(0.62, 0.7, 0.58))
+	elif z.kind in ["burner", "bloater", "shadow"]:
+		c.override_material(_kind_mat(z.kind))
 	if z.kind == "bloater":
 		c.scale = Vector3(1.45, 1.0, 1.45)  # swollen
 	_add_eyes(c, z.is_boss or z.kind == "brute" or z.kind == "bloater")
@@ -2037,3 +2083,106 @@ func _overview() -> void:
 	_ov_frames += 1
 	if _ov_frames == 40:
 		viewport.get_texture().get_image().save_png("/tmp/overview.png")
+
+
+# --- Daylight look ("-- day") --------------------------------------------------
+
+## Floors in natural colours (the textures are grey, these tint them).
+const DAY_FLOORS := {
+	"wood": Color(0.72, 0.58, 0.44), "tile": Color(0.8, 0.78, 0.72),
+	"check": Color(0.74, 0.72, 0.66), "concrete": Color(0.82, 0.79, 0.73),
+}
+const DAY_LOOKS := {
+	"": Color(0.62, 0.52, 0.4), "rug": Color(0.55, 0.36, 0.3),
+	"rubble": Color(0.66, 0.62, 0.55), "container": Color(0.36, 0.48, 0.56), "pallet": Color(0.72, 0.58, 0.4),
+	"sofa": Color(0.42, 0.46, 0.38), "counter": Color(0.7, 0.68, 0.64), "gurney": Color(0.9, 0.9, 0.88),
+	"curtain": Color(0.6, 0.76, 0.74), "locker": Color(0.44, 0.52, 0.5), "desk": Color(0.66, 0.52, 0.36),
+	"chair": Color(0.3, 0.3, 0.32), "table": Color(0.68, 0.52, 0.36), "partition": Color(0.5, 0.52, 0.54),
+	"fixture": Color(0.95, 0.95, 0.93), "screen": Color(0.16, 0.16, 0.18), "plant": Color(0.42, 0.56, 0.34),
+	"fridge": Color(0.9, 0.9, 0.88), "round": Color(0.66, 0.52, 0.36), "machine": Color(0.46, 0.5, 0.52),
+	"bed": Color(0.92, 0.9, 0.86), "shelf": Color(0.5, 0.42, 0.34), "tank": Color(0.5, 0.56, 0.58),
+	"box": Color(0.74, 0.6, 0.42), "bench": Color(0.6, 0.48, 0.36),
+	"stairs+": Color(0.7, 0.68, 0.64), "stairs-": Color(0.7, 0.68, 0.64), "lift": Color(0.66, 0.68, 0.7),
+	"car": Color(0.62, 0.22, 0.2), "car_top": Color(0.2, 0.22, 0.26),
+}
+## Unsearched rooms sit in shade; a cleared room opens up to the light.
+const DAY_SHADE := Color(0.5, 0.52, 0.6)
+
+
+func _warm(c: Color) -> Color:
+	return Color(c.r * 1.08, c.g * 0.98, c.b * 0.86, c.a)
+
+
+func _sync_rooms_day(delta: float) -> void:
+	for i in _rooms.size():
+		var r := _rooms[i]
+		var on: bool = _all_lit or i == FloorMap.START or battle.room_cleared(i)
+		var lv: float = move_toward(r["level"], 1.0 if on else 0.0, delta * 0.8)
+		if lv == r["level"] and r.has("day_set"):
+			continue
+		r["level"] = lv
+		r["day_set"] = true
+		var k := DAY_SHADE.lerp(Color.WHITE, lv)
+		for m in r["mats"]:
+			var sm := m as StandardMaterial3D
+			var base: Color = sm.get_meta("base", Color.WHITE)
+			sm.albedo_color = Color(base.r * k.r, base.g * k.g, base.b * k.b, sm.albedo_color.a)
+			sm.emission_energy_multiplier = 0.0
+
+
+## Ground around the building (dirt and weeds) and dust drifting in the sun.
+func _build_day_extras() -> void:
+	var dirt := StandardMaterial3D.new()
+	dirt.albedo_texture = _floor_texture("concrete")
+	dirt.albedo_color = Color(0.62, 0.58, 0.46)
+	dirt.roughness = 1.0
+	_floor_quad(Rect2(-1400, -1400, FloorMap.SIZE.x + 2800, FloorMap.SIZE.y + 2800), dirt, 2.4, _floor_root).position.y = -0.02
+	# Grime over every floor: dark blotches so nothing reads clean.
+	var gn := FastNoiseLite.new()
+	gn.frequency = 0.012
+	gn.fractal_octaves = 4
+	var gt := NoiseTexture2D.new()
+	gt.width = 256
+	gt.height = 256
+	gt.seamless = true
+	gt.noise = gn
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0.75))
+	ramp.set_color(1, Color(1, 1, 1, 0.0))
+	ramp.set_offset(1, 0.6)
+	gt.color_ramp = ramp
+	var gm := StandardMaterial3D.new()
+	gm.albedo_texture = gt
+	gm.albedo_color = Color(0.22, 0.17, 0.11, 0.8)
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.roughness = 1.0
+	var gq := _floor_quad(Rect2(Vector2.ZERO, FloorMap.SIZE), gm, 7.0, _floor_root)
+	gq.position.y = 0.012
+	gq.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var dust := CPUParticles3D.new()
+	dust.amount = 70
+	dust.lifetime = 7.0
+	dust.preprocess = 7.0
+	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	dust.emission_box_extents = Vector3(5.0, 9.0, 1.2)
+	dust.direction = Vector3(0.4, 0.1, 0.2)
+	dust.spread = 60.0
+	dust.initial_velocity_min = 0.05
+	dust.initial_velocity_max = 0.18
+	dust.gravity = Vector3.ZERO
+	dust.scale_amount_min = 0.6
+	dust.scale_amount_max = 1.4
+	var q := QuadMesh.new()
+	q.size = Vector2(0.06, 0.06)
+	var dm := StandardMaterial3D.new()
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.albedo_texture = _radial_texture()
+	dm.albedo_color = Color(1.0, 0.92, 0.75, 0.55)
+	dm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	dm.billboard_keep_scale = true
+	q.material = dm
+	dust.mesh = q
+	dust.position = Vector3(0, 0, -13.0)
+	camera.add_child(dust)
