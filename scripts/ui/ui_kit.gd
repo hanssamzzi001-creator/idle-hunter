@@ -55,6 +55,38 @@ const GUNS := {
 static var _cache := {}
 
 
+## Rendered armor picture for an item kind (helmet / armor / boots); the
+## look steps up every two grades (F-E, D-C, B-A, S and above).
+static func armor_art(kind: String, grade: int) -> Texture2D:
+	var file: String = {"helmet": "helmet", "armor": "vest", "boots": "boots"}.get(kind, "vest")
+	return load("res://assets/ui/armor/%s%d.png" % [file, armor_stage(grade)])
+
+
+## The same picture shrunk to px (for button icons, which keep the
+## texture's own size).
+static func armor_icon(kind: String, grade: int, px: int) -> Texture2D:
+	var key := "armor/%s/%d/%d" % [kind, armor_stage(grade), px]
+	if not _cache.has(key):
+		var img := armor_art(kind, grade).get_image()
+		img.resize(px, px, Image.INTERPOLATE_LANCZOS)
+		_cache[key] = ImageTexture.create_from_image(img)
+	return _cache[key]
+
+
+static func armor_stage(grade: int) -> int:
+	return clampi(grade / 2, 0, 3)
+
+
+static func art_rect(tex: Texture2D, px: float) -> TextureRect:
+	var tr := TextureRect.new()
+	tr.texture = tex
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.size = Vector2(px, px)
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return tr
+
+
 static func icon(name: String, px: int, color := WHITE, width := 1.8) -> Texture2D:
 	var key := "%s/%d/%s/%.1f" % [name, px, color.to_html(), width]
 	if _cache.has(key):

@@ -73,11 +73,11 @@ func setup(hp_value: float, boss: bool, shirt_index: int, kind_name := "") -> vo
 	if boss and kind_name == Balance.BOSS_TANK["name"]:
 		_size = 2.0
 		_shirt = Color("6b7a5a")
-		speed = 26.0
+		speed = 44.0  # 이드: bosses faster (was 26)
 	elif boss:
 		_size = 1.6
 		_shirt = Color("c0392b")
-		speed = 58.0
+		speed = 92.0  # was 58
 	if not boss and Balance.ZOMBIE_KINDS.has(kind_name):
 		kind = kind_name
 		var k: Dictionary = Balance.ZOMBIE_KINDS[kind]
@@ -131,7 +131,7 @@ func current_speed() -> float:
 		return 0.0
 	if state == State.WANDER:
 		return 0.0 if _pause > 0.0 or lurking else wander_speed
-	return speed * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0)
+	return speed * Balance.CHASE_MULT * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0)
 
 
 func _process(delta: float) -> void:

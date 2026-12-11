@@ -86,8 +86,6 @@ const WEAPONS := {
 }
 
 # --- Gun grades ----------------------------------------------------------------
-## Each gun has its own grade (0..4) and level (0..10 within the grade).
-## Level 10 is promoted to the next grade with gold and cores (보스 드롭).
 ## Letter grades F..SSS, shared by guns, parts and armor. Each grade has
 ## 10 steps; the colour (and from S a glow) shows on cards and the model.
 const GRADE_LETTERS: Array[String] = ["F", "E", "D", "C", "B", "A", "S", "SS", "SSS"]
@@ -99,8 +97,8 @@ const GUN_GRADE_COLORS := GRADE_COLORS
 const GUN_MAX_GRADE := 8
 const GUN_LEVELS_PER_GRADE := 10
 const GUN_GRADE_MULT := 1.18
-const GUN_LEVEL_BONUS := 0.03
-const GUN_PROMO_CORES: Array[int] = [3, 6, 12, 20, 35, 60, 100, 160]
+## Per item level (levels run 1..10 per grade: F 1-10, E up to 20, ...).
+const GUN_LEVEL_BONUS := 0.015
 ## A gun's own trait grows with its grade.
 const TRAIT_PER_GRADE := 0.12
 ## Parts and armor: level 1..10 is F, 11..20 E, ... up to SSS 10 (level 90).
@@ -126,8 +124,6 @@ static func equip_grade_label(level: int) -> String:
 	if level <= 0:
 		return "미장착"
 	return "%s등급 %d단계" % [GRADE_LETTERS[equip_grade(level)], equip_step(level)]
-## Gun parts and armor: every 10 levels the next step also needs cores.
-const PART_CORES_PER_TIER := 3
 ## Body armor: the vest cuts damage taken, the helmet cuts ambush hits.
 ## Both keep growing through every grade, closing in on the cap at SSS.
 const VEST_REDUCTION_CAP := 0.4
@@ -150,15 +146,99 @@ static func gun_mult(grade: int, level: int) -> float:
 	return pow(GUN_GRADE_MULT, grade) * (1.0 + GUN_LEVEL_BONUS * level)
 
 
-## Gold for the next gun level (or promotion when the grade is full).
-static func gun_cost(grade: int, level: int) -> float:
-	var c := 100.0 * pow(1.12, grade * GUN_LEVELS_PER_GRADE + level)
-	return c * 5.0 if level >= GUN_LEVELS_PER_GRADE else c
+# --- Gear items: random options, merge to grade up -------------------------
+## Guns and armor pieces drop as items with a grade (F..SSS) and random
+## options; the option lines grow with the grade. Three items of the same
+## grade merge into one of the next grade. Levels cost gold and scrap
+## (고철) and stop at a cap that rises by 10 with every grade.
+const ITEM_KINDS: Array[String] = ["gun", "helmet", "armor", "boots"]
+const ITEM_NAMES := {"helmet": "헬멧", "armor": "방탄조끼", "boots": "전투화"}
+const OPT_LINES: Array[int] = [1, 1, 2, 2, 3, 3, 4, 4, 5]
+const MERGE_COUNT := 3
+const BAG_MAX := 60
+## Option value at grade F; each option grade above adds 60% of it.
+const GUN_OPTS := {
+	"dmg": {"name": "공격력", "base": 4.0, "unit": "%"},
+	"crit": {"name": "헤드샷 확률", "base": 1.5, "unit": "%p"},
+	"rate": {"name": "연사 속도", "base": 3.0, "unit": "%"},
+	"reload": {"name": "재장전 속도", "base": 5.0, "unit": "%"},
+	"boss": {"name": "보스 피해", "base": 8.0, "unit": "%"},
+	"quiet_shot": {"name": "총소리 감소", "base": 5.0, "unit": "%"},
+}
+const ARMOR_OPTS := {
+	"hp": {"name": "체력", "base": 4.0, "unit": "%"},
+	"guard": {"name": "받는 피해 감소", "base": 2.0, "unit": "%"},
+	"ambush": {"name": "기습 피해 감소", "base": 5.0, "unit": "%"},
+	"regen": {"name": "체력 재생", "base": 0.05, "unit": "%/초"},
+	"quiet": {"name": "발소리 감소", "base": 4.0, "unit": "%"},
+	"speed": {"name": "이동 속도", "base": 2.5, "unit": "%"},
+}
+## Caps on summed options (fractions).
+const OPT_CAPS := {"guard": 0.5, "ambush": 0.7, "quiet": 0.6, "quiet_shot": 0.6, "speed": 0.4}
+## Drops: each zombie may leave scrap, rarely an item; the boss always
+## drops an item, a grade higher on average.
+## Gear (이드): zombies drop only scrap; bosses always drop an item; a
+## floor now and then has one item lying in a room to pick up.
+const MAP_LOOT_CHANCE := 0.12
+## A new floor starts quiet for this long: no zombie notices or wakes.
+const START_GRACE := 6.0
+const LOOT_PICKUP := 36.0
+const SCRAP_DROP_CHANCE := 0.35
+const GUN_DROP_SHARE := 0.4
 
 
-## Cores a boss drops: more on later floors.
-static func boss_cores(stage: int) -> int:
+static func opts_for(kind: String) -> Dictionary:
+	return GUN_OPTS if kind == "gun" else ARMOR_OPTS
+
+
+static func opt_value(kind: String, stat: String, grade: int) -> float:
+	return float(opts_for(kind)[stat]["base"]) * (1.0 + 0.6 * grade)
+
+
+static func opt_text(kind: String, stat: String, v: float) -> String:
+	var o: Dictionary = opts_for(kind)[stat]
+	var unit := str(o["unit"])
+	var num := ("%.2f" % v) if v < 1.0 else ("%.1f" % v)
+	if num.ends_with(".0"):
+		num = num.substr(0, num.length() - 2)
+	return "%s +%s%s" % [o["name"], num, unit.replace("%p", "%")]
+
+
+static func item_level_cap(grade: int) -> int:
+	return (grade + 1) * 10
+
+
+static func item_gold(kind: String, level: int) -> float:
+	return 100.0 * pow(1.12, level) if kind == "gun" else equip_cost(level)
+
+
+static func item_scrap(level: int) -> int:
+	return 1 + level / 4
+
+
+## Gun parts (총열·탄창·조준경·소음기) also take scrap.
+static func part_scrap(level: int) -> int:
+	return 1 + level / 5
+
+
+static func salvage_scrap(grade: int, level: int) -> int:
+	return 2 + grade * 3 + level / 3
+
+
+static func scrap_per_kill(stage: int) -> int:
 	return 1 + stage / 25
+
+
+## Grade of a dropped item around the floor's level: a new grade every
+## 15 stages; mostly that grade or one below, rarely one above (merging
+## three is the main way up). A boss adds a small extra chance.
+static func drop_grade(stage: int, boss: bool, r: float) -> int:
+	var base := clampi((stage - 1) / 15, 0, 6)
+	var up := 0.10 if boss else 0.04
+	var d := -1 if r < 0.45 else (1 if r >= 1.0 - up else 0)
+	return clampi(base + d, 0, GRADE_LETTERS.size() - 1)
+
+
 ## Suits change how the survivor plays (and looks): a light scout suit
 ## is quiet, heavy armor is tough but loud and slow.
 const SUIT_ORDER: Array[String] = ["assault", "scout", "heavy"]
@@ -176,8 +256,19 @@ const SUITS := {
 ## raised by mag_comp so a base magazine keeps the old sustained DPS.
 const MAGAZINE := {"pistol": [12, 1.4], "smg": [30, 2.0], "rifle": [24, 2.2], "shotgun": [8, 2.4]}
 const MAG_SIZE_PER_LEVEL := 0.01
-## Out of a fight this long with a part-empty magazine: reload anyway.
-const TACTICAL_RELOAD_AFTER := 1.2
+
+## Detection (이드): zombies see the survivor in plain sight within
+## SIGHT (farther while he runs), hear footsteps that carry farther the
+## faster he moves, and hear every shot (each gun its own loudness, cut by
+## the silencer part and quiet-shot options). Once alerted they run
+## (CHASE_MULT) and call the zombies near them (ALERT_SPREAD).
+const SIGHT := 360.0
+const SIGHT_RUNNING := 460.0
+const CHASE_MULT := 1.35
+const ALERT_SPREAD := 170.0
+const GUN_NOISE := {"pistol": 280.0, "smg": 260.0, "rifle": 340.0, "shotgun": 380.0}
+## Footstep reach grows as (speed / sneak speed) ^ STEP_NOISE_POWER.
+const STEP_NOISE_POWER := 1.3
 
 
 static func mag_size(gun: String, part_level: int) -> int:

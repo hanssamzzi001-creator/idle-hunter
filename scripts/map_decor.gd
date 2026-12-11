@@ -606,6 +606,18 @@ static func _strip_tagged(drop: Callable) -> void:
 static func _drop_buried() -> void:
 	var kept: Array = []
 	for f in FloorMap.FURNITURE:
-		if not _hits_solid(f[1], 12.0):
+		var fr: Rect2 = f[1]
+		var buried := false
+		for sr in FloorMap.SOLIDS:
+			if sr.grow(12.0).intersects(fr):
+				buried = true
+		if not buried:
+			var rp := PackedVector2Array([fr.position, Vector2(fr.end.x, fr.position.y), fr.end, Vector2(fr.position.x, fr.end.y)])
+			for pl in FloorMap.POLYS:
+				if _poly_box(pl[0]).grow(12.0).intersects(fr):
+					var g := Geometry2D.offset_polygon(pl[0], 8.0)
+					if not Geometry2D.intersect_polygons(g[0] if not g.is_empty() else pl[0], rp).is_empty():
+						buried = true
+		if not buried:
 			kept.append(f)
 	FloorMap.FURNITURE = kept

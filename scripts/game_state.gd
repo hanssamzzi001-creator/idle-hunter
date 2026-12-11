@@ -6,9 +6,11 @@ signal changed
 signal leveled_up(new_level: int)
 signal weapon_unlocked(key: String)
 signal offline_reward_ready(seconds: int, xp_gain: float, gold_gain: float)
+## A gun or armor piece dropped into the bag (or was scrapped: bag full).
+signal item_dropped(item: Dictionary, kept: bool)
 
 const SAVE_PATH := "user://save.json"
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
 const AUTOSAVE_SEC := 10.0
 
 var level := 1
@@ -22,10 +24,14 @@ var defenses := {"wall": 1, "turret": 0, "mine": 0, "wire": 0}
 ## Equipped weapon (Balance.WEAPONS key) and suit (Balance.SUITS key).
 var weapon := "pistol"
 var suit := "assault"
-## Each gun's grade and level: key -> [grade, level].
-var guns := {"pistol": [0, 0], "smg": [0, 0], "rifle": [0, 0], "shotgun": [0, 0]}
-## Cores (보스 드롭): needed to promote guns and to pass every 10 part levels.
-var cores := 0
+## Gear items in the bag: {id, kind, type, grade, level, opts: [[stat, grade, value]]}.
+## kind is "gun" (type = Balance.WEAPONS key) or an armor slot.
+var items: Array = []
+## Worn item id per slot ("gun", "helmet", "armor", "boots"); -1 = none.
+var worn := {"gun": -1, "helmet": -1, "armor": -1, "boots": -1}
+## Scrap (고철): zombies drop it; item and part levels cost it.
+var scrap := 0
+var _next_id := 1
 var stage := 1
 var max_stage := 1
 var kills_in_stage := 0
@@ -39,6 +45,10 @@ var retry_power := 0.0
 
 var pending_offline := {}
 var _autosave_timer := 0.0
+
+
+func _init() -> void:
+	_start_kit()
 
 
 func _ready() -> void:
@@ -69,21 +79,25 @@ func attack_power() -> float:
 	return Balance.base_attack(level) \
 		* (1.0 + Balance.STAT_BONUS_PER_POINT * int(stats["atk"])) \
 		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
-		* gun_power(weapon)
+		* gun_power(weapon) \
+		* (1.0 + opt("dmg"))
 
 
-## The gun's grade and level as a damage multiplier.
+## The worn gun's grade and level as a damage multiplier.
 func gun_power(key: String) -> float:
-	var g: Array = guns[key]
-	return Balance.gun_mult(int(g[0]), int(g[1]))
+	var it := _best_item_of(key)
+	return 1.0 if it.is_empty() else Balance.gun_mult(int(it["grade"]), int(it["level"]))
 
 
+## Grade of the worn gun of this type (else the best one owned).
 func gun_grade(key: String) -> int:
-	return int(guns[key][0])
+	var it := _best_item_of(key)
+	return 0 if it.is_empty() else int(it["grade"])
 
 
 func gun_level(key: String) -> int:
-	return int(guns[key][1])
+	var it := _best_item_of(key)
+	return 0 if it.is_empty() else int(it["level"])
 
 
 ## Strength of the equipped gun's own trait (grows with grade).
@@ -91,53 +105,311 @@ func trait_scale() -> float:
 	return 1.0 + Balance.TRAIT_PER_GRADE * gun_grade(weapon)
 
 
-func gun_maxed(key: String) -> bool:
-	return gun_grade(key) >= Balance.GUN_MAX_GRADE and gun_level(key) >= Balance.GUN_LEVELS_PER_GRADE
+## Damage per second this gun would give, for picking the best one.
+func weapon_rating(key: String) -> float:
+	return Balance.weapon_dps_mult(key) * gun_power(key)
 
 
-func gun_promoting(key: String) -> bool:
-	return gun_level(key) >= Balance.GUN_LEVELS_PER_GRADE
+func item_rating(it: Dictionary) -> float:
+	return Balance.weapon_dps_mult(str(it["type"])) * Balance.gun_mult(int(it["grade"]), int(it["level"]))
 
 
-func gun_cost(key: String) -> float:
-	return Balance.gun_cost(gun_grade(key), gun_level(key))
+## Relative firepower of a gun item with its own parts and damage
+## option (grade, level, gun type, attack parts, 공격력 option).
+func gun_item_power(it: Dictionary) -> float:
+	var parts := gun_parts(it)
+	var lv := 0
+	for s in Balance.ATTACK_SLOTS:
+		lv += int(parts.get(s, 0))
+	var dmg := 0.0
+	for o in it.get("opts", []):
+		if o[0] == "dmg":
+			dmg += float(o[2]) / 100.0
+	return item_rating(it) * (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * lv) * (1.0 + dmg)
 
 
-func gun_core_cost(key: String) -> int:
-	if not gun_promoting(key) or gun_maxed(key):
-		return 0
-	return Balance.GUN_PROMO_CORES[gun_grade(key)]
+func _best_item_of(key: String) -> Dictionary:
+	var w := worn_item("gun")
+	if not w.is_empty() and str(w["type"]) == key:
+		return w
+	var best := {}
+	for it in items:
+		if it["kind"] == "gun" and str(it["type"]) == key and (best.is_empty() or item_rating(it) > item_rating(best)):
+			best = it
+	return best
 
 
-func upgrade_gun(key: String) -> bool:
-	if not weapon_owned(key) or gun_maxed(key):
+# --- Gear items ------------------------------------------------------------
+
+## A new game starts with an F pistol in hand.
+func _start_kit() -> void:
+	items = []
+	worn = {"gun": -1, "helmet": -1, "armor": -1, "boots": -1}
+	_next_id = 1
+	var p := new_item("gun", "pistol", 0)
+	items.append(p)
+	worn["gun"] = int(p["id"])
+	_sync_equip()
+
+
+func new_item(kind: String, type: String, grade: int, lv := 1) -> Dictionary:
+	var it := {"id": _next_id, "kind": kind, "type": type, "grade": grade, "level": clampi(lv, 1, Balance.item_level_cap(grade)), "opts": []}
+	if kind == "gun":
+		it["parts"] = _no_parts()
+	_next_id += 1
+	for n in Balance.OPT_LINES[grade]:
+		_add_opt(it)
+	return it
+
+
+static func _no_parts() -> Dictionary:
+	var d := {}
+	for p in Balance.GUN_PARTS:
+		d[p] = 0
+	return d
+
+
+## Part levels of a gun item (each gun has its own barrel, magazine,
+## scope and silencer).
+static func gun_parts(it: Dictionary) -> Dictionary:
+	return it.get("parts", _no_parts()) if it.get("kind", "") == "gun" else _no_parts()
+
+
+## A random option the item does not have yet, its grade near the item's.
+func _add_opt(it: Dictionary) -> void:
+	var have := []
+	for o in it["opts"]:
+		have.append(o[0])
+	var pool := []
+	for k in Balance.opts_for(it["kind"]):
+		if not k in have:
+			pool.append(k)
+	if pool.is_empty():
+		return
+	var stat: String = pool[randi() % pool.size()]
+	var r := randf()
+	var d := -2 if r < 0.15 else -1 if r < 0.45 else 0 if r < 0.85 else 1 if r < 0.97 else 2
+	var og := clampi(int(it["grade"]) + d, 0, Balance.GRADE_LETTERS.size() - 1)
+	var v := Balance.opt_value(it["kind"], stat, og) * randf_range(0.8, 1.2)
+	it["opts"].append([stat, og, snappedf(v, 0.01 if v < 1.0 else 0.1)])
+
+
+func item_by_id(id: int) -> Dictionary:
+	for it in items:
+		if int(it["id"]) == id:
+			return it
+	return {}
+
+
+func worn_item(slot: String) -> Dictionary:
+	return item_by_id(int(worn.get(slot, -1)))
+
+
+func is_worn(id: int) -> bool:
+	return id in worn.values()
+
+
+static func item_name(it: Dictionary) -> String:
+	return str(Balance.WEAPONS[it["type"]]["name"]) if it["kind"] == "gun" else str(Balance.ITEM_NAMES[it["kind"]])
+
+
+## Put an item in the bag; a full bag turns it into scrap instead.
+func add_item(it: Dictionary) -> bool:
+	if items.size() >= Balance.BAG_MAX:
+		scrap += Balance.salvage_scrap(int(it["grade"]), int(it["level"]))
+		item_dropped.emit(it, false)
 		return false
-	var cost := gun_cost(key)
-	var need := gun_core_cost(key)
-	if gold < cost or cores < need:
+	items.append(it)
+	item_dropped.emit(it, true)
+	changed.emit()
+	return true
+
+
+func equip_item(id: int) -> void:
+	var it := item_by_id(id)
+	if it.is_empty():
+		return
+	worn[str(it["kind"])] = id
+	_sync_equip()
+	_check_retry()
+	changed.emit()
+
+
+## Armor levels feed the old per-slot formulas through equip[]; the gun
+## in hand sets the weapon and its own part levels.
+func _sync_equip() -> void:
+	for s in Balance.ARMOR_PARTS:
+		var it := worn_item(s)
+		equip[s] = 0 if it.is_empty() else int(it["level"])
+	var g := worn_item("gun")
+	var parts := gun_parts(g)
+	for p in Balance.GUN_PARTS:
+		equip[p] = int(parts[p])
+	if not g.is_empty():
+		weapon = str(g["type"])
+
+
+## Letter grade of the worn armor piece (-1 when none), for its look.
+func armor_grade(slot: String) -> int:
+	var it := worn_item(slot)
+	return -1 if it.is_empty() else int(it["grade"])
+
+
+func item_cap(it: Dictionary) -> int:
+	return Balance.item_level_cap(int(it["grade"]))
+
+
+func item_gold_cost(it: Dictionary) -> float:
+	return Balance.item_gold(str(it["kind"]), int(it["level"]))
+
+
+func item_scrap_cost(it: Dictionary) -> int:
+	return Balance.item_scrap(int(it["level"]))
+
+
+func level_item(id: int) -> bool:
+	var it := item_by_id(id)
+	if it.is_empty() or int(it["level"]) >= item_cap(it):
+		return false
+	var cost := item_gold_cost(it)
+	var need := item_scrap_cost(it)
+	if gold < cost or scrap < need:
 		return false
 	gold -= cost
-	cores -= need
-	if gun_promoting(key):
-		guns[key] = [gun_grade(key) + 1, 0]
-	else:
-		guns[key] = [gun_grade(key), gun_level(key) + 1]
+	scrap -= need
+	it["level"] = int(it["level"]) + 1
+	_sync_equip()
 	_check_retry()
 	changed.emit()
 	return true
 
 
-## Damage per second this gun would give, for picking the best one.
-func weapon_rating(key: String) -> float:
-	return Balance.weapon_dps_mult(key) * gun_power(key)
+static func item_group(it: Dictionary) -> String:
+	return "gun" if it["kind"] == "gun" else "armor"
+
+
+## Base plus two materials: same group (gun or armor), same grade, below
+## SSS, materials not worn.
+func can_merge(base_id: int, mats: Array) -> bool:
+	var base := item_by_id(base_id)
+	if base.is_empty() or mats.size() != Balance.MERGE_COUNT - 1 or int(base["grade"]) >= Balance.GRADE_LETTERS.size() - 1:
+		return false
+	var seen := [base_id]
+	for m in mats:
+		var it := item_by_id(int(m))
+		if it.is_empty() or int(m) in seen or is_worn(int(m)) or item_group(it) != item_group(base) or int(it["grade"]) != int(base["grade"]):
+			return false
+		seen.append(int(m))
+	return true
+
+
+## The base goes up a grade, keeping its options and level: a new option
+## line where the grade has room, otherwise one line grows a grade.
+func merge(base_id: int, mats: Array) -> Dictionary:
+	if not can_merge(base_id, mats):
+		return {}
+	var base := item_by_id(base_id)
+	for m in mats:
+		var mi := item_by_id(int(m))
+		if base["kind"] == "gun":
+			# The merged gun keeps the best of each part among the three.
+			var mp := gun_parts(mi)
+			for p in Balance.GUN_PARTS:
+				base["parts"][p] = maxi(int(base["parts"][p]), int(mp[p]))
+		items.erase(mi)
+	base["grade"] = int(base["grade"]) + 1
+	var g := int(base["grade"])
+	if base["opts"].size() < Balance.OPT_LINES[g]:
+		_add_opt(base)
+	elif not base["opts"].is_empty():
+		var o: Array = base["opts"][randi() % base["opts"].size()]
+		var og := mini(int(o[1]) + 1, Balance.GRADE_LETTERS.size() - 1)
+		var k := Balance.opt_value(base["kind"], o[0], og) / Balance.opt_value(base["kind"], o[0], int(o[1]))
+		o[1] = og
+		o[2] = snappedf(float(o[2]) * k, 0.01 if float(o[2]) * k < 1.0 else 0.1)
+	_sync_equip()
+	_check_retry()
+	changed.emit()
+	return base
+
+
+## Scrap back for a gun's upgraded parts when it is broken down.
+static func parts_salvage(it: Dictionary) -> int:
+	var t := 0
+	var parts := gun_parts(it)
+	for p in Balance.GUN_PARTS:
+		t += int(parts[p])
+	return t / 2
+
+
+func salvage(id: int) -> bool:
+	var it := item_by_id(id)
+	if it.is_empty() or is_worn(id):
+		return false
+	items.erase(it)
+	scrap += Balance.salvage_scrap(int(it["grade"]), int(it["level"])) + parts_salvage(it)
+	changed.emit()
+	return true
+
+
+## Summed option of everything worn, as a fraction (12.5% -> 0.125).
+func opt(stat: String) -> float:
+	var t := 0.0
+	for slot in worn:
+		var it := worn_item(slot)
+		if it.is_empty():
+			continue
+		for o in it["opts"]:
+			if o[0] == stat:
+				t += float(o[2]) / 100.0
+	return minf(t, float(Balance.OPT_CAPS.get(stat, 99.0)))
+
+
+func reload_mult() -> float:
+	return 1.0 / (1.0 + opt("reload"))
+
+
+func boss_damage_mult() -> float:
+	return 1.0 + opt("boss")
+
+
+func step_noise_mult() -> float:
+	return 1.0 - opt("quiet")
+
+
+func move_speed_mult() -> float:
+	return 1.0 + opt("speed")
+
+
+## A zombie fell: maybe scrap (items come from bosses and floor loot).
+## Returns the scrap gained.
+func zombie_drop(at_stage: int) -> int:
+	var got := 0
+	if randf() < Balance.SCRAP_DROP_CHANCE:
+		got = Balance.scrap_per_kill(at_stage)
+		scrap += got
+	return got
+
+
+func random_drop(at_stage: int, boss: bool) -> Dictionary:
+	var g := Balance.drop_grade(at_stage, boss, randf())
+	if randf() < Balance.GUN_DROP_SHARE:
+		var owned := []
+		for k in Balance.WEAPON_ORDER:
+			if max_stage >= int(Balance.WEAPONS[k]["unlock"]):
+				owned.append(k)
+		return new_item("gun", owned[randi() % owned.size()], g)
+	return new_item(Balance.ARMOR_PARTS[randi() % 3], "", g)
 
 
 ## Damage taken is cut by the vest, ambush hits also by the helmet.
 func damage_taken_mult(ambush: bool) -> float:
 	var m := 1.0 - Balance.vest_reduction(int(equip["armor"]))
 	m *= 1.0 - float(suit_info()["guard"])
+	m *= 1.0 - opt("guard")
 	if ambush:
 		m *= 1.0 - Balance.helmet_ambush(int(equip["helmet"]))
+		m *= 1.0 - opt("ambush")
 	return m
 
 
@@ -157,14 +429,15 @@ func max_hp() -> float:
 		* (1.0 + Balance.STAT_BONUS_PER_POINT * int(stats["hp"])) \
 		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
 		* (1.0 + Balance.ARMOR_SET_HP_PER_TIER * armor_set_tier()) \
-		* float(Balance.SUITS[suit]["hp"])
+		* float(Balance.SUITS[suit]["hp"]) \
+		* (1.0 + opt("hp"))
 
 
 func crit_chance() -> float:
 	var c := Balance.CRIT_BASE + Balance.CRIT_PER_POINT * int(stats["crit"]) + Balance.SCOPE_CRIT_PER_LEVEL * int(equip["ring"])
 	if weapon == "pistol":
 		c += 0.1 * trait_scale()
-	c += float(suit_info()["crit"])
+	c += float(suit_info()["crit"]) + opt("crit")
 	return minf(c, Balance.CRIT_CAP)
 
 
@@ -178,12 +451,12 @@ func crit_mult() -> float:
 ## Seconds between shots with the extended magazine.
 func fire_interval() -> float:
 	var faster := minf(Balance.MAG_RATE_PER_LEVEL * int(equip["gloves"]), Balance.MAG_RATE_CAP)
-	return float(weapon_info()["interval"]) * (1.0 - faster) / float(suit_info()["rate"])
+	return float(weapon_info()["interval"]) * (1.0 - faster) / float(suit_info()["rate"]) / (1.0 + opt("rate"))
 
 
 ## Gunshots carry this share of their normal distance.
 func shot_noise_mult() -> float:
-	return 1.0 - minf(Balance.SILENCER_PER_LEVEL * int(equip["silencer"]), Balance.SILENCER_CAP)
+	return (1.0 - minf(Balance.SILENCER_PER_LEVEL * int(equip["silencer"]), Balance.SILENCER_CAP)) * (1.0 - opt("quiet_shot"))
 
 
 func suit_info() -> Dictionary:
@@ -214,13 +487,21 @@ func weapon_info() -> Dictionary:
 
 
 func weapon_owned(key: String) -> bool:
-	return max_stage >= int(Balance.WEAPONS[key]["unlock"])
+	for it in items:
+		if it["kind"] == "gun" and it["type"] == key:
+			return true
+	return false
 
 
+## Hold the best gun of this type from the bag.
 func equip_weapon(key: String) -> void:
-	if weapon_owned(key) and key != weapon:
-		weapon = key
-		changed.emit()
+	if not weapon_owned(key) or key == weapon:
+		return
+	var best := {}
+	for it in items:
+		if it["kind"] == "gun" and it["type"] == key and (best.is_empty() or item_rating(it) > item_rating(best)):
+			best = it
+	equip_item(int(best["id"]))
 
 
 ## Survivor damage per second (the turret and wire scale with it).
@@ -270,16 +551,18 @@ func register_kill() -> void:
 
 
 func boss_cleared() -> void:
-	cores += Balance.boss_cores(stage)
+	add_item(random_drop(stage, true))
 	stage += 1
 	if stage > max_stage:
 		max_stage = stage
-		# A new gun is the chapter boss's drop; switch to it when it is
-		# already the stronger gun (an upgraded old gun may still be better).
+		# A new gun type is the chapter boss's drop (an F one); hold it
+		# when it is already stronger than the gun in hand.
 		for key in Balance.WEAPON_ORDER:
-			if int(Balance.WEAPONS[key]["unlock"]) == max_stage:
-				if weapon_rating(key) >= weapon_rating(weapon):
-					weapon = key
+			if int(Balance.WEAPONS[key]["unlock"]) == max_stage and not weapon_owned(key):
+				var it := new_item("gun", key, 0)
+				items.append(it)
+				if item_rating(it) >= item_rating(worn_item("gun")):
+					equip_item(int(it["id"]))
 				weapon_unlocked.emit(key)
 	kills_in_stage = 0
 	auto_boss = true
@@ -342,28 +625,48 @@ func spend_stat(key: String) -> bool:
 	return true
 
 
-func upgrade_cost(slot: String) -> float:
-	return Balance.equip_cost(int(equip[slot]))
+## Gold for the next level of a part (on the gun in hand, or gun item id).
+func upgrade_cost(slot: String, id := -1) -> float:
+	return Balance.equip_cost(_part_level(slot, id))
 
 
-## Cores the next level of a part or armor piece needs (every 10 levels).
-func upgrade_core_cost(slot: String) -> int:
-	var lv := int(equip[slot])
-	if lv > 0 and lv % 10 == 0:
-		return Balance.PART_CORES_PER_TIER * (lv / 10)
-	return 0
+## Scrap the next level of a gun part needs.
+func upgrade_scrap_cost(slot: String, id := -1) -> int:
+	return Balance.part_scrap(_part_level(slot, id))
 
 
+func _part_level(slot: String, id: int) -> int:
+	if slot in Balance.GUN_PARTS:
+		return int(gun_parts(item_by_id(id) if id >= 0 else worn_item("gun"))[slot])
+	return int(equip.get(slot, 0))
+
+
+## Gun parts level with gold and scrap, on the gun in hand; an armor slot
+## levels its worn item.
 func upgrade_equip(slot: String) -> bool:
-	if not equip.has(slot) or int(equip[slot]) >= Balance.EQUIP_MAX_LEVEL:
+	if slot in Balance.ARMOR_PARTS:
+		return level_item(int(worn[slot]))
+	return upgrade_part(int(worn["gun"]), slot)
+
+
+## One level of a part on this gun item (worn or in the bag).
+func upgrade_part(id: int, slot: String) -> bool:
+	var it := item_by_id(id)
+	if it.is_empty() or it["kind"] != "gun" or not slot in Balance.GUN_PARTS:
 		return false
-	var cost := upgrade_cost(slot)
-	var need := upgrade_core_cost(slot)
-	if gold < cost or cores < need:
+	var lv := int(gun_parts(it)[slot])
+	if lv >= Balance.EQUIP_MAX_LEVEL:
+		return false
+	var cost := upgrade_cost(slot, id)
+	var need := upgrade_scrap_cost(slot, id)
+	if gold < cost or scrap < need:
 		return false
 	gold -= cost
-	cores -= need
-	equip[slot] = int(equip[slot]) + 1
+	scrap -= need
+	if not it.has("parts"):
+		it["parts"] = _no_parts()
+	it["parts"][slot] = lv + 1
+	_sync_equip()
 	_check_retry()
 	changed.emit()
 	return true
@@ -378,6 +681,7 @@ func offline_reward(seconds: int) -> Dictionary:
 		"seconds": secs,
 		"xp": kills * Balance.kill_exp(stage),
 		"gold": kills * Balance.kill_gold(stage),
+		"scrap": int(kills * Balance.SCRAP_DROP_CHANCE * Balance.scrap_per_kill(stage)),
 	}
 
 
@@ -399,6 +703,7 @@ func claim_offline(multiplier: float) -> void:
 		return
 	var reward := pending_offline
 	pending_offline = {}
+	scrap += int(float(reward.get("scrap", 0)) * multiplier)
 	add_rewards(reward["xp"] * multiplier, reward["gold"] * multiplier)
 	save_game()
 
@@ -415,8 +720,10 @@ func to_dict() -> Dictionary:
 		"stats": stats,
 		"equip": equip,
 		"defenses": defenses,
-		"guns": guns,
-		"cores": cores,
+		"items": items,
+		"worn": worn,
+		"scrap": scrap,
+		"next_id": _next_id,
 		"weapon": weapon,
 		"suit": suit,
 		"stage": stage,
@@ -443,24 +750,89 @@ func from_dict(d: Dictionary) -> void:
 	for k in defenses.keys():
 		defenses[k] = int(saved_def.get(k, defenses[k]))
 	defenses["wall"] = maxi(1, int(defenses["wall"]))
-	var saved_guns: Dictionary = d.get("guns", {})
-	for k in guns.keys():
-		var g: Variant = saved_guns.get(k, [0, 0])
-		if g is Array and g.size() == 2:
-			guns[k] = [clampi(int(g[0]), 0, Balance.GUN_MAX_GRADE), clampi(int(g[1]), 0, Balance.GUN_LEVELS_PER_GRADE)]
-	cores = maxi(0, int(d.get("cores", 0)))
 	stage = maxi(1, int(d.get("stage", 1)))
 	max_stage = maxi(stage, int(d.get("max_stage", stage)))
+	scrap = maxi(0, int(d.get("scrap", int(d.get("cores", 0)) * 10)))
+	_load_items(d)
 	suit = str(d.get("suit", "assault"))
 	if not Balance.SUITS.has(suit) or not suit_owned(suit):
 		suit = "assault"
-	weapon = str(d.get("weapon", "pistol"))
-	if not Balance.WEAPONS.has(weapon) or not weapon_owned(weapon):
-		weapon = "pistol"
 	kills_in_stage = clampi(int(d.get("kills_in_stage", 0)), 0, Balance.KILLS_PER_STAGE)
 	auto_boss = bool(d.get("auto_boss", true))
 	retry_power = float(d.get("retry_power", 0.0))
 	last_save_unix = int(d.get("last_save_unix", 0))
+
+
+## Items from the save; an older save's guns and armor levels become items.
+func _load_items(d: Dictionary) -> void:
+	items = []
+	worn = {"gun": -1, "helmet": -1, "armor": -1, "boots": -1}
+	_next_id = maxi(1, int(d.get("next_id", 1)))
+	var top := Balance.GRADE_LETTERS.size() - 1
+	# Saves from before per-gun parts kept one shared set: every gun keeps it.
+	var shared := {}
+	for p in Balance.GUN_PARTS:
+		shared[p] = clampi(int(equip.get(p, 0)), 0, Balance.EQUIP_MAX_LEVEL)
+	var saved: Variant = d.get("items", null)
+	if saved is Array:
+		for raw in saved:
+			if not raw is Dictionary or not raw.get("kind", "") in Balance.ITEM_KINDS:
+				continue
+			var kind := str(raw["kind"])
+			if kind == "gun" and not Balance.WEAPONS.has(str(raw.get("type", ""))):
+				continue
+			var g := clampi(int(raw.get("grade", 0)), 0, top)
+			var it := {"id": int(raw.get("id", 0)), "kind": kind, "type": str(raw.get("type", "")), "grade": g,
+				"level": clampi(int(raw.get("level", 1)), 1, Balance.item_level_cap(g)), "opts": []}
+			for o in raw.get("opts", []):
+				if o is Array and o.size() == 3 and Balance.opts_for(kind).has(str(o[0])):
+					it["opts"].append([str(o[0]), clampi(int(o[1]), 0, top), float(o[2])])
+			if kind == "gun":
+				var rp: Variant = raw.get("parts", null)
+				it["parts"] = shared.duplicate()
+				if rp is Dictionary:
+					for p in Balance.GUN_PARTS:
+						it["parts"][p] = clampi(int(rp.get(p, 0)), 0, Balance.EQUIP_MAX_LEVEL)
+			items.append(it)
+			_next_id = maxi(_next_id, int(it["id"]) + 1)
+		var w: Dictionary = d.get("worn", {})
+		for slot in worn:
+			var id := int(w.get(slot, -1))
+			var it := item_by_id(id)
+			if not it.is_empty() and str(it["kind"]) == slot:
+				worn[slot] = id
+	else:
+		# Version 1: per-gun [grade, level] and armor slot levels.
+		var old_guns: Dictionary = d.get("guns", {})
+		for k in Balance.WEAPON_ORDER:
+			if max_stage >= int(Balance.WEAPONS[k]["unlock"]):
+				var g0: Variant = old_guns.get(k, [0, 0])
+				var gg := clampi(int(g0[0]) if g0 is Array and g0.size() == 2 else 0, 0, top)
+				var ll := int(g0[1]) if g0 is Array and g0.size() == 2 else 0
+				var it := new_item("gun", k, gg, gg * 10 + maxi(ll, 1))
+				it["parts"] = shared.duplicate()
+				items.append(it)
+				if k == str(d.get("weapon", "pistol")):
+					worn["gun"] = int(it["id"])
+		var old_equip: Dictionary = d.get("equip", {})
+		for slot in Balance.ARMOR_PARTS:
+			var lv := int(old_equip.get(slot, 0))
+			if lv > 0:
+				var it := new_item(slot, "", Balance.equip_grade(mini(lv, Balance.EQUIP_MAX_LEVEL)), lv)
+				items.append(it)
+				worn[slot] = int(it["id"])
+	if worn_item("gun").is_empty():
+		var any := {}
+		for it in items:
+			if it["kind"] == "gun":
+				any = it
+				break
+		if any.is_empty():
+			any = new_item("gun", "pistol", 0)
+			any["parts"] = shared.duplicate()
+			items.append(any)
+		worn["gun"] = int(any["id"])
+	_sync_equip()
 
 
 func save_game() -> void:

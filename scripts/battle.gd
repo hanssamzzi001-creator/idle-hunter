@@ -35,14 +35,12 @@ const STEP_NOISE := 95.0
 const SHOT_NOISE := 230.0
 ## Through a wall, sound carries only this share of the distance.
 const WALL_DAMPING := 0.5
-const SIGHT_RANGE := 320.0
 ## Direct control: a full push on the stick runs, which is fast but loud.
 const RUN_SPEED := 190.0
-const RUN_NOISE_MULT := 2.5
 const STICK_RADIUS := 70.0
 const STICK_RUN_FROM := 0.6
 ## After letting go, idle mode takes over again after this long.
-const MANUAL_TIMEOUT := 5.0
+const MANUAL_TIMEOUT := 10.0
 const FIGHT_COOLDOWN := 1.2
 
 
@@ -150,6 +148,7 @@ func _ready() -> void:
 	_sync_defenses()
 	wall.refill()
 	GameState.changed.connect(_sync_defenses)
+	GameState.item_dropped.connect(_on_item_dropped)
 	GameState.weapon_unlocked.connect(func(key: String) -> void:
 		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "새 무기 획득: " + str(Balance.WEAPONS[key]["name"]) + ("" if GameState.weapon == key else " (가방에서 장착)"), Color("ff5a60"), true))
 	_pack_gear()
@@ -250,6 +249,8 @@ func _new_floor() -> void:
 	_pack_gear()
 	_threat_dir = Vector2.UP
 	_wake_timer = 2.0
+	start_grace = 0.0 if in_boss else Balance.START_GRACE
+	_grace_shown = -1
 	if "tour" in OS.get_cmdline_user_args():
 		_wake_timer = 9999.0
 	_target = null
@@ -276,6 +277,7 @@ func _new_floor() -> void:
 		z.home_room = room
 		z.lurking = lurk or z.kind == "shadow"
 	_find_hide_spots()
+	_place_loot()
 	_build_camp()
 	_kind_tip()
 	queue_redraw()
@@ -360,12 +362,32 @@ func _process(delta: float) -> void:
 	if (wire.level > 0 and not wire.deployed) or (turret.level > 0 and not turret.deployed) \
 			or (int(GameState.defenses["mine"]) > 0 and _mine_spots.is_empty()):
 		_build_camp()
+	_process_grace(delta)
 	_process_hero(delta)
 	_process_reload(delta)
+	_process_loot()
+
+
+## Quiet seconds left at the start of a floor (countdown on screen).
+var start_grace := 0.0
+var _grace_shown := -1
+
+
+func _process_grace(delta: float) -> void:
+	if start_grace <= 0.0:
+		return
+	start_grace = maxf(start_grace - delta, 0.0)
+	var n := ceili(start_grace)
+	if n != _grace_shown and n > 0 and n <= 3:
+		_grace_shown = n
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 560)), str(n), Color("e8e8e8"), true)
+	elif n == 0 and _grace_shown != 0:
+		_grace_shown = 0
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 560)), "좀비가 깨어난다", Color("ff3a40"), true)
 
 
 func _wake_zombies(delta: float) -> void:
-	if manual or in_boss or _hide_left > 0.0:
+	if manual or in_boss or _hide_left > 0.0 or start_grace > 0.0:
 		return
 	var sleeping: Array[Zombie] = []
 	var awake := 0
@@ -493,11 +515,19 @@ func _heard(from: Vector2, to: Vector2, loudness: float) -> bool:
 
 ## Quieter with better boots (전투화).
 func step_noise() -> float:
-	return STEP_NOISE / (1.0 + 0.03 * int(GameState.equip["boots"])) * float(GameState.suit_info()["noise"])
+	return STEP_NOISE / (1.0 + 0.03 * int(GameState.equip["boots"])) * float(GameState.suit_info()["noise"]) * GameState.step_noise_mult()
+
+
+var _hero_last := Vector2.INF
+var hero_speed := 0.0
 
 
 func _process_zombies(delta: float) -> void:
-	var moving := hero.running
+	if _hero_last != Vector2.INF and delta > 0.0:
+		hero_speed = lerpf(hero_speed, hero.position.distance_to(_hero_last) / delta, minf(delta * 8.0, 1.0))
+	_hero_last = hero.position
+	var moving := hero_speed > 8.0
+	var sight := Balance.SIGHT_RUNNING if hero_speed > (SNEAK_SPEED + RUN_SPEED) / 2.0 else Balance.SIGHT
 	for z in _zombies():
 		z.target_hint = hero.position
 		if _hide_left > 0.0 and not z.is_boss:
@@ -514,10 +544,15 @@ func _process_zombies(delta: float) -> void:
 				z.goal = lure[1]
 			continue
 		if not z.is_alert():
+			if start_grace > 0.0:
+				continue
 			if z.lurking and z.position.distance_to(hero.position) < AMBUSH_RANGE \
 					and (FloorMap.room_of(z.position) == FloorMap.room_of(hero.position) or z.position.distance_to(hero.position) < 80.0):
 				_alert(z)
 			elif moving and _heard(hero.position, z.position, _footstep_noise()):
+				_alert(z)
+			elif not z.lurking and z.position.distance_to(hero.position) <= sight \
+					and FloorMap.line_clear(z.position, hero.position):
 				_alert(z)
 			else:
 				continue
@@ -564,11 +599,18 @@ func _separate_zombies(delta: float) -> void:
 				b.position = pb
 
 
-func _alert(z: Zombie) -> void:
+func _alert(z: Zombie, spread := true) -> void:
 	if z.is_alert():
 		return
 	var ambush := z.lurking
 	z.alert()
+	# It calls the ones near it (they don't call further: no chain across
+	# the whole floor).
+	if spread:
+		for o in _zombies():
+			if o != z and not o.is_alert() and not o.lurking and o.position.distance_to(z.position) <= Balance.ALERT_SPREAD \
+					and FloorMap.line_clear(o.position, z.position):
+				_alert(o, false)
 	if ambush:
 		DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -60), "크아악!", Color("ff3a40"), true)
 		if z.position.distance_to(hero.position) < 400.0:
@@ -878,15 +920,21 @@ func mag_size() -> int:
 	return Balance.mag_size(GameState.weapon, int(GameState.equip["gloves"]))
 
 
+## Reload button: top up a part-empty magazine (not while hiding).
+func reload_now() -> void:
+	if ammo < mag_size() and reload_left <= 0.0 and not hiding():
+		_start_reload()
+
+
 func _start_reload() -> void:
 	if reload_left > 0.0:
 		return
-	reload_left = Balance.reload_time(GameState.weapon)
+	reload_left = Balance.reload_time(GameState.weapon) * GameState.reload_mult()
 	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87), true)
 
 
-## Empty magazine: reload. A part-empty one is topped up once the fight
-## has been quiet a moment. A new gun or a bigger magazine starts full.
+## Empty magazine: reload by itself. A part-empty one only on the
+## reload button (reload_now). A new gun or a bigger magazine starts full.
 func _process_reload(delta: float) -> void:
 	var key := GameState.weapon + str(GameState.equip["gloves"])
 	if key != _mag_key:
@@ -898,9 +946,7 @@ func _process_reload(delta: float) -> void:
 		if reload_left <= 0.0:
 			reload_left = 0.0
 			ammo = mag_size()
-	elif ammo < mag_size() and _target == null and _calm >= Balance.TACTICAL_RELOAD_AFTER and not hiding():
-		_start_reload()
-	var r := 1.0 - reload_left / Balance.reload_time(GameState.weapon) if reload_left > 0.0 else 0.0
+	var r := 1.0 - reload_left / (Balance.reload_time(GameState.weapon) * GameState.reload_mult()) if reload_left > 0.0 else 0.0
 	var a := float(ammo) / float(maxi(mag_size(), 1))
 	if not is_equal_approx(r, hero.reload_ratio) or not is_equal_approx(a, hero.ammo_ratio):
 		hero.reload_ratio = r
@@ -1058,6 +1104,35 @@ func _decoy_ring() -> void:
 ## Room corners and the sides of big furniture: where a survivor can
 ## press into the dark.
 var _hide_spots: Array[Vector2] = []
+
+
+## Now and then an item lies in one of the floor's rooms (not the
+## entrance): walk over it to pick it up.
+var loot_pos := Vector2.INF
+
+
+func _place_loot() -> void:
+	loot_pos = Vector2.INF
+	if in_boss or randf() >= Balance.MAP_LOOT_CHANCE or FloorMap.ROOMS.size() < 2:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var rooms := []
+	for i in FloorMap.ROOMS.size():
+		if i != FloorMap.START and i != FloorMap.HALL:
+			rooms.append(i)
+	if rooms.is_empty():
+		return
+	var p := FloorMap.random_spot(rooms[rng.randi() % rooms.size()], rng)
+	if FloorMap.walkable(p):
+		loot_pos = p
+
+
+func _process_loot() -> void:
+	if loot_pos == Vector2.INF or hero.position.distance_to(loot_pos) > Balance.LOOT_PICKUP:
+		return
+	loot_pos = Vector2.INF
+	GameState.add_item(GameState.random_drop(GameState.stage, false))
 
 
 func _find_hide_spots() -> void:
@@ -1390,6 +1465,15 @@ func _draw_stick() -> void:
 	_stick_draw.draw_circle(o + stick * STICK_RADIUS, 36.0, knob)
 
 
+## A gun or armor piece dropped: name it in its grade colour.
+func _on_item_dropped(it: Dictionary, kept: bool) -> void:
+	var g := int(it["grade"])
+	var t := "%s등급 %s 획득" % [Balance.GRADE_LETTERS[g], GameState.item_name(it)]
+	if not kept:
+		t += " (가방 가득: 고철로)"
+	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), t, Balance.grade_color(g), true)
+
+
 ## Steer by the stick, sliding along walls. Returns true while moving.
 func _move_manual(delta: float) -> bool:
 	var amount := stick.length()
@@ -1398,7 +1482,7 @@ func _move_manual(delta: float) -> bool:
 		return false
 	var run := amount >= STICK_RUN_FROM or not _tour.is_empty()
 	var speed := RUN_SPEED if run else SNEAK_SPEED * clampf(amount / STICK_RUN_FROM, 0.4, 1.0)
-	speed *= float(GameState.suit_info()["speed"]) * FloorMap.speed_at(hero.position)
+	speed *= float(GameState.suit_info()["speed"]) * FloorMap.speed_at(hero.position) * GameState.move_speed_mult()
 	var step := stick.normalized() * speed * delta
 	var p := hero.position
 	if FloorMap.walkable(p + step):
@@ -1419,13 +1503,15 @@ var _running := false
 
 ## How far the survivor's steps carry right now.
 func _footstep_noise() -> float:
-	return step_noise() * (RUN_NOISE_MULT if manual and _running else 1.0)
+	return step_noise() * pow(maxf(hero_speed, 1.0) / SNEAK_SPEED, Balance.STEP_NOISE_POWER)
 
 
 # --- Survivor --------------------------------------------------------------
 
 ## A loud sound: every zombie that hears it charges.
 func _noise(at: Vector2, loudness: float) -> void:
+	if start_grace > 0.0:
+		return
 	for z in _zombies():
 		if _heard(at, z.position, loudness):
 			_alert(z)
@@ -1483,7 +1569,7 @@ func _process_hero(delta: float) -> void:
 	aim_subject = null
 	if _nearest_charger() == null and not in_boss:
 		wall.repair(delta)
-	_hero_hp = minf(_hero_hp + _hero_hp_max * Balance.HERO_REGEN_PER_SEC * delta, _hero_hp_max)
+	_hero_hp = minf(_hero_hp + _hero_hp_max * (Balance.HERO_REGEN_PER_SEC + GameState.opt("regen")) * delta, _hero_hp_max)
 	hero.hp_ratio = _hero_hp / _hero_hp_max
 	visited[FloorMap.room_of(hero.position)] = true
 	if _target == null or not is_instance_valid(_target) or not _target.alive or not _can_see(_target):
@@ -1646,12 +1732,14 @@ func _fire_at(z: Zombie) -> void:
 		var crit := randf() < GameState.crit_chance()
 		var dmg := GameState.attack_power() * float(w["dmg"]) * Balance.mag_comp(GameState.weapon) * randf_range(0.9, 1.1) * (GameState.crit_mult() if crit else 1.0)
 		dmg *= _trait_mult(t)
+		if t.is_boss:
+			dmg *= GameState.boss_damage_mult()
 		var to := _aim_point(t)
 		if pellets > 1:
 			to += Vector2(randf_range(-10, 10), randf_range(-8, 8))
 		Bullet.fire(_fx_layer, from, to, _on_bullet_hit.bind(t, dmg, crit, true))
 	_shake = maxf(_shake, 2.0 if pellets == 1 else 5.0)
-	_noise(hero.position, SHOT_NOISE * GameState.shot_noise_mult())
+	_noise(hero.position, float(Balance.GUN_NOISE[GameState.weapon]) * GameState.shot_noise_mult())
 
 
 ## The equipped gun's trait against this zombie.
@@ -1713,10 +1801,13 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		_target = null
 	if was_boss:
 		_end_boss(true)
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "층 클리어!  코어 +%d" % Balance.boss_cores(stage), Color("e8e8e8"), true)
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "층 클리어!", Color("e8e8e8"), true)
 		_reset_delay = 1.6
 	else:
 		GameState.register_kill()
+		var got := GameState.zombie_drop(stage)
+		if got > 0:
+			DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -44), "고철 +%d" % got, Color("b8bcc4"))
 		_reinforce()
 
 

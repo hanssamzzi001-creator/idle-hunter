@@ -83,14 +83,15 @@ func _init() -> void:
 	add_child(close)
 
 
-func open(key: String) -> void:
+## parts: that gun's own part levels (default: the gun in hand).
+func open(key: String, parts := {}) -> void:
 	var gs := GameState
 	var info: Dictionary = Balance.WEAPONS[key]
 	_name.text = str(info["name"])
 	_sub.text = "%s · 사거리 %d" % [info["desc"], int(info["range"])]
 	var lv := {}
 	for slot in Balance.GUN_PARTS:
-		lv[slot] = int(gs.equip[slot])
+		lv[slot] = int(parts.get(slot, gs.equip[slot]))
 	_view.show_gun(key, lv)
 	for slot in _rows:
 		var r: Array = _rows[slot]

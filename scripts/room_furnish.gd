@@ -63,17 +63,35 @@ static func _has(name: String, keys: Array) -> bool:
 	return false
 
 
-## The wall facing the room's own door (0 left, 1 right, 2 top, 3 bottom).
+## The wall to furnish against: the one facing the room's own door, or
+## if another door (a room behind) is on it, a side wall without doors.
 static func _back_wall(rooms: Array, i: int) -> int:
 	var r: Rect2 = rooms[i][0]
 	var d: Vector2 = rooms[i][3]
+	var own := 3
 	if is_equal_approx(d.x, r.position.x):
-		return 1
-	if is_equal_approx(d.x, r.end.x):
-		return 0
-	if is_equal_approx(d.y, r.position.y):
-		return 3
-	return 2
+		own = 0
+	elif is_equal_approx(d.x, r.end.x):
+		own = 1
+	elif is_equal_approx(d.y, r.position.y):
+		own = 2
+	var busy := [false, false, false, false]
+	for q in MapGen._doors_of(rooms, i):
+		if is_equal_approx(q.x, r.position.x):
+			busy[0] = true
+		elif is_equal_approx(q.x, r.end.x):
+			busy[1] = true
+		elif is_equal_approx(q.y, r.position.y):
+			busy[2] = true
+		elif is_equal_approx(q.y, r.end.y):
+			busy[3] = true
+	var opp: int = [1, 0, 3, 2][own]
+	if not busy[opp]:
+		return opp
+	for w in _side_walls(opp):
+		if not busy[w]:
+			return w
+	return opp
 
 
 static func _opposite(w: int) -> int:
@@ -261,7 +279,7 @@ static func _kitchen(ctx: Dictionary) -> void:
 	# A round table with four chairs.
 	var c := r.get_center() + Vector2(ctx["rng"].randf_range(-20, 20), ctx["rng"].randf_range(-20, 20))
 	var t := Rect2(c - Vector2(42, 42), Vector2(84, 84))
-	if _put(ctx, t, 0.45, "round", 60.0):
+	if _put(ctx, t, 0.45, "round", 40.0):
 		for d in [Vector2(0, -62), Vector2(0, 62), Vector2(-62, 0), Vector2(62, 0)]:
 			_put(ctx, Rect2(c + d - Vector2(13, 13), Vector2(26, 26)), 0.35, "chair", 2.0)
 
@@ -283,7 +301,7 @@ static func _bedroom(ctx: Dictionary) -> void:
 		_put(ctx, _strip(r, back, 36.0, a + 120.0, 36.0), 0.5, "", 4.0)
 	var side: int = _side_walls(back)[ctx["rng"].randi() % 2]
 	var sl := _wall_len(r, side)
-	_put(ctx, _strip(r, side, 52.0, sl * 0.15, minf(150.0, sl * 0.4)), 1.0, "shelf", 20.0)
+	_put(ctx, _strip(r, side, 52.0, sl * 0.5, minf(150.0, sl * 0.4)), 1.0, "shelf", 20.0) or _put(ctx, _strip(r, _opposite(side), 52.0, sl * 0.5, minf(150.0, sl * 0.4)), 1.0, "shelf", 20.0)
 	_put(ctx, Rect2(r.get_center() + Vector2(-60, -45), Vector2(120, 90)), 0.01, "rug", 0.0)
 
 

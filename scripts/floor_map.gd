@@ -604,6 +604,17 @@ static func random_spot(room: int, rng: RandomNumberGenerator) -> Vector2:
 		p = Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
 		if is_free(p):
 			return p
+	# Crowded room: any free cell of it.
+	var cells: Array[Vector2] = []
+	var c0 := _cell(ROOMS[room].position)
+	var c1 := _cell(ROOMS[room].end)
+	for y in range(c0.y, c1.y + 1):
+		for x in range(c0.x, c1.x + 1):
+			var q := (Vector2(x, y) + Vector2(0.5, 0.5)) * CELL
+			if _cell_free(Vector2i(x, y)) and room_of(q) == room and walkable(q):
+				cells.append(q)
+	if not cells.is_empty():
+		return cells[rng.randi() % cells.size()]
 	return _nearest_free(p)
 
 

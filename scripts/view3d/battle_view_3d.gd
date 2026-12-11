@@ -28,6 +28,7 @@ var hero3d: Character3D
 var _zombies := {}
 var _dying: Array[Dictionary] = []
 var _mines := {}
+var _loot: Node3D
 var _time := 0.0
 var _last_hp := 1.0
 var _hero_dead := 0.0
@@ -338,7 +339,7 @@ func _room_mat(tex: Texture2D, color := Color.WHITE) -> StandardMaterial3D:
 
 ## Ground quad under a rectangle of the battle field; UVs follow world
 ## meters so tiles keep one size.
-func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) -> void:
+func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) -> MeshInstance3D:
 	var pts: Array[Vector3] = [ground(r.position), ground(Vector2(r.end.x, r.position.y)), ground(r.end), ground(Vector2(r.position.x, r.end.y))]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -351,6 +352,7 @@ func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) ->
 	mi.mesh = st.commit()
 	mi.material_override = mat
 	(parent if parent else world).add_child(mi)
+	return mi
 
 
 ## A wall along the floor between two field points: black block with a
@@ -417,13 +419,13 @@ func _build_floor() -> void:
 		if not textures.has(kind):
 			textures[kind] = _floor_texture(kind)
 		var m := _room_mat(textures[kind])
-		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root)
+		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root).layers = room_layer(i)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
 	if FloorMap.YARD.has_area():
 		# The street outside: dark asphalt in a dim street light.
 		var street := _room_mat(_floor_texture("concrete"), Color("6a6a70"))
 		street.emission_energy_multiplier = 0.12
-		_floor_quad(FloorMap.YARD, street, 1.6, _floor_root)
+		_floor_quad(FloorMap.YARD, street, 1.6, _floor_root).layers = room_layer(FloorMap.START)
 	var wall_boxes := {"rim": [], "top": [], "shadow": []}
 	for seg in FloorMap.walls():
 		_wall(seg[0], seg[1], wall_boxes)
@@ -432,6 +434,25 @@ func _build_floor() -> void:
 	var sc := _merged(wall_boxes["shadow"], _wall_top, _floor_root)
 	if sc:
 		sc.set_meta("shadow_only", true)
+	# Door frames: a light post across the wall at each side of every
+	# doorway, so an open door reads as a gap (light through it is real).
+	var jambs := {"rim": [], "top": [], "shadow": []}
+	var gaps: Array = []
+	for i in FloorMap.DOORS.size():
+		if i != FloorMap.HALL:
+			gaps.append([FloorMap.DOORS[i], FloorMap.door_vertical(i)])
+	if FloorMap.ENTRANCE != Vector2.INF:
+		gaps.append([FloorMap.ENTRANCE, false])
+	for g in gaps:
+		var along := Vector2(0, 1) if g[1] else Vector2(1, 0)
+		var across := Vector2(along.y, along.x)
+		for sgn in [-1.0, 1.0]:
+			var e: Vector2 = g[0] + along * sgn * (FloorMap.DOOR_WIDTH / 2.0 - 3.0)
+			_wall(e - across * 16.0, e + across * 16.0, jambs)
+	var jamb_mat := StandardMaterial3D.new()
+	jamb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	jamb_mat.albedo_color = Color("b4b4ba")
+	_merged(jambs["rim"], jamb_mat, _floor_root)
 	# Solid wall blocks inside rooms (L-shapes, pillars, half walls).
 	var solid := {"rim": [], "top": [], "shadow": []}
 	for r in FloorMap.SOLIDS:
@@ -487,11 +508,11 @@ func _build_floor() -> void:
 		var b := Basis(Vector3.UP, ang) * Basis.from_scale(Vector3(fit, 1.0, fit))
 		if look in ["round", "tank", "plant"]:
 			per_room[k].append([Vector3(w, h, d), Transform3D(Basis(), c), true])
-			outline.append([Vector3(w + 0.07, 0.012, d + 0.07), Transform3D(Basis(), Vector3(c.x, 0.006, c.z)), true])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z)), true])
 			continue
 		per_room[k].append([Vector3(w, h, d), Transform3D(b, c)])
 		# Dark contact edge under the piece: outlines it on a light floor.
-		outline.append([Vector3(w + 0.07, 0.012, d + 0.07), Transform3D(b, Vector3(c.x, 0.006, c.z))])
+		outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(b, Vector3(c.x, 0.006, c.z))])
 		if look == "bed":
 			# Pillow and blanket fold, so a bed reads as a bed.
 			var long_x := w > d
@@ -527,7 +548,7 @@ func _build_floor() -> void:
 		var look: String = k[1]
 		var m := _room_mat(rug if look == "rug" else grey, looks.get(look, looks[""]))
 		_rooms[k[0]]["mats"].append(m)
-		_merged(per_room[k], m, _floor_root)
+		_merged(per_room[k], m, _floor_root).layers = room_layer(k[0])
 	var om := StandardMaterial3D.new()
 	om.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	om.albedo_color = Color("141416")
@@ -615,6 +636,7 @@ func _build_polys() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = (low[room] as SurfaceTool).commit()
 		mi.material_override = m
+		mi.layers = room_layer(room)
 		_floor_root.add_child(mi)
 
 ## A heap of fallen ceiling: chunks piled inside the rect.
@@ -647,7 +669,7 @@ func _build_rubble() -> void:
 	for room in per:
 		var m := _room_mat(grey, Color(0.5, 0.5, 0.52))
 		_rooms[room]["mats"].append(m)
-		_merged(per[room], m, _floor_root)
+		_merged(per[room], m, _floor_root).layers = room_layer(room)
 
 
 ## Soft irregular blot (stains, blood, dust).
@@ -737,6 +759,7 @@ func _build_decals() -> void:
 		mi.mesh = st.commit()
 		mi.material_override = m
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.layers = room_layer(k[0])
 		_floor_root.add_child(mi)
 
 
@@ -1074,9 +1097,39 @@ func _sync_defenses(delta: float) -> void:
 		_turret_head.rotation.y = _heading(_turret_root.position, target) + PI
 		_turret_head.get_child(0).position.z = tu.recoil * 12.0
 	_turret_light.light_energy = tu.flash * 3.0
+	_turret_light.light_cull_mask = _room_mask(_turret_root.global_position)
 	if _turret_head:
 		_turret_light.position = Vector3(0, 0.5, 0) + Vector3(0, 0, -0.8).rotated(Vector3.UP, _turret_head.rotation.y)
 
+	# Floor loot: a small grey case with a white glowing band, bobbing.
+	if battle.loot_pos != Vector2.INF:
+		if _loot == null:
+			_loot = Node3D.new()
+			var box := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.42, 0.22, 0.3)
+			box.mesh = bm
+			var m := StandardMaterial3D.new()
+			m.albedo_color = Color("6c6c72")
+			box.material_override = m
+			box.position.y = 0.11
+			_loot.add_child(box)
+			var band := MeshInstance3D.new()
+			var bb := BoxMesh.new()
+			bb.size = Vector3(0.44, 0.05, 0.32)
+			band.mesh = bb
+			var bmat := StandardMaterial3D.new()
+			bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			bmat.albedo_color = Color("f2f2f2")
+			band.material_override = bmat
+			band.position.y = 0.16
+			_loot.add_child(band)
+			world.add_child(_loot)
+		_loot.visible = true
+		_loot.position = ground(battle.loot_pos) + Vector3(0, 0.04 + 0.04 * sin(_time * 3.0), 0)
+		_loot.rotation.y = _time * 0.8
+	elif _loot:
+		_loot.visible = false
 	# Mines.
 	var lv := int(GameState.defenses["mine"])
 	var seen := {}
@@ -1107,8 +1160,22 @@ func _place(root: Node3D, n: Node2D, on: bool, delta: float) -> void:
 	root.visible = k > 0.01
 
 
+## Render layer of a room's floor and furniture. Lights without shadows
+## (muzzle flash, halo, turret, blasts) light only their own room's layer
+## plus layer 1 (characters, walls), so they never shine through a wall.
+static func room_layer(room: int) -> int:
+	if room < 0:
+		room = FloorMap.START
+	return 1 << (1 + room % 19)
+
+
+func _room_mask(p: Vector3) -> int:
+	return 1 | room_layer(FloorMap.room_of(to_floor(p)))
+
+
 func _flash_at(pos: Vector3, color: Color, energy: float, radius: float, time: float) -> void:
 	var l := OmniLight3D.new()
+	l.light_cull_mask = _room_mask(pos)
 	l.light_color = color
 	l.light_energy = energy
 	l.omni_range = radius
@@ -1244,8 +1311,8 @@ func _gun_signature() -> String:
 func _on_gear_changed() -> void:
 	if _gun_signature() != _gun_kind:
 		_build_gun_mesh()
-	if Balance.equip_grade(GameState.equip["helmet"]) != _helmet_tier or Balance.equip_grade(GameState.equip["armor"]) != _vest_tier \
-			or Balance.equip_grade(GameState.equip["boots"]) != _boots_grade or GameState.suit != _suit:
+	if GameState.armor_grade("helmet") != _helmet_tier or GameState.armor_grade("armor") != _vest_tier \
+			or GameState.armor_grade("boots") != _boots_grade or GameState.suit != _suit:
 		_build_armor()
 
 
@@ -1336,9 +1403,9 @@ func _build_armor() -> void:
 	for n in _armor_nodes:
 		n.queue_free()
 	_armor_nodes.clear()
-	_helmet_tier = Balance.equip_grade(GameState.equip["helmet"])
-	_vest_tier = Balance.equip_grade(GameState.equip["armor"])
-	_boots_grade = Balance.equip_grade(GameState.equip["boots"])
+	_helmet_tier = GameState.armor_grade("helmet")
+	_vest_tier = GameState.armor_grade("armor")
+	_boots_grade = GameState.armor_grade("boots")
 	_suit = GameState.suit
 	var k := (HERO_HEIGHT / 1.85) / hero3d.model_scale
 	# The suit sets the outline seen from above: a dark slim scout, the
@@ -1526,16 +1593,22 @@ func _make_muzzle_flash() -> MeshInstance3D:
 
 
 ## Floor point (world px) under a 3D point.
-## base + offset on the floor, pulled back to stay 12 px short of the
-## first wall between them.
+## Lights stay this far (px) from a wall in front: closer, the wall's
+## shadow caster no longer catches the light and it leaks through.
+const WALL_GAP := 34.0
+
+
+## base + offset on the floor, pulled back (behind base if need be) to
+## stay WALL_GAP short of the first wall ahead.
 func _short_of_wall(base: Vector3, offset: Vector3) -> Vector3:
 	var a := to_floor(base)
 	var b := to_floor(base + offset)
-	var hit := FloorMap.clip(a, b)
-	if hit == b:
+	var probe := b + (b - a).normalized() * WALL_GAP
+	var hit := FloorMap.clip(a, probe)
+	if hit == probe:
 		return base + offset
 	var want := a.distance_to(b)
-	var room := maxf(a.distance_to(hit) - 12.0, -10.0)
+	var room := a.distance_to(hit) - WALL_GAP
 	return base + offset * (room / maxf(want, 0.001))
 
 
@@ -1654,6 +1727,8 @@ func _sync_hero(delta: float) -> void:
 	_hero_light.light_energy = move_toward(_hero_light.light_energy, 0.0, delta * 14.0)
 	_hero_light.position = _short_of_wall(hero3d.position, Vector3(0, 0, 0.6).rotated(Vector3.UP, hero3d.rotation.y)) + Vector3(0, 0.8, 0)
 	_halo.position = hero3d.position + Vector3(0, HERO_HEIGHT * 1.8, 0.3)
+	_halo.light_cull_mask = _room_mask(hero3d.position)
+	_hero_light.light_cull_mask = _halo.light_cull_mask
 	var yaw := hero3d.rotation.y
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	# The lamp sits a little ahead of the survivor, but never past a wall
