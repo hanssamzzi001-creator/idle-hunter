@@ -8,6 +8,7 @@ signal weapon_unlocked(key: String)
 signal offline_reward_ready(seconds: int, xp_gain: float, gold_gain: float)
 ## A gun or armor piece dropped into the bag (or was scrapped: bag full).
 signal item_dropped(item: Dictionary, kept: bool)
+signal record_changed
 
 const SAVE_PATH := "user://save.json"
 const SAVE_VERSION := 2
@@ -42,6 +43,10 @@ var last_save_unix := 0
 ## survivor has grown stronger than this (attack x health), so the run
 ## does not loop dying to the same boss.
 var retry_power := 0.0
+## Lifetime record, kept apart from the run so a future rebirth can keep
+## it: kills per codex entry, best grade per gear entry, counters, and
+## the achievement tiers already paid out.
+var record := _new_record()
 
 var pending_offline := {}
 var _autosave_timer := 0.0
@@ -80,7 +85,8 @@ func attack_power() -> float:
 		* (1.0 + Balance.STAT_BONUS_PER_POINT * int(stats["atk"])) \
 		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
 		* gun_power(weapon) \
-		* (1.0 + opt("dmg"))
+		* (1.0 + opt("dmg")) \
+		* (1.0 + codex_atk_bonus())
 
 
 ## The worn gun's grade and level as a damage multiplier.
@@ -149,6 +155,7 @@ func _start_kit() -> void:
 	var p := new_item("gun", "pistol", 0)
 	items.append(p)
 	worn["gun"] = int(p["id"])
+	note_gear(p, false)
 	_sync_equip()
 
 
@@ -220,6 +227,7 @@ func add_item(it: Dictionary) -> bool:
 		item_dropped.emit(it, false)
 		return false
 	items.append(it)
+	note_gear(it)
 	item_dropped.emit(it, true)
 	changed.emit()
 	return true
@@ -319,6 +327,8 @@ func merge(base_id: int, mats: Array) -> Dictionary:
 		items.erase(mi)
 	base["grade"] = int(base["grade"]) + 1
 	var g := int(base["grade"])
+	note_gear(base)
+	bump("merges")
 	if base["opts"].size() < Balance.OPT_LINES[g]:
 		_add_opt(base)
 	elif not base["opts"].is_empty():
@@ -430,7 +440,8 @@ func max_hp() -> float:
 		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
 		* (1.0 + Balance.ARMOR_SET_HP_PER_TIER * armor_set_tier()) \
 		* float(Balance.SUITS[suit]["hp"]) \
-		* (1.0 + opt("hp"))
+		* (1.0 + opt("hp")) \
+		* (1.0 + codex_hp_bonus())
 
 
 func crit_chance() -> float:
@@ -561,6 +572,7 @@ func boss_cleared() -> void:
 			if int(Balance.WEAPONS[key]["unlock"]) == max_stage and not weapon_owned(key):
 				var it := new_item("gun", key, 0)
 				items.append(it)
+				note_gear(it)
 				if item_rating(it) >= item_rating(worn_item("gun")):
 					equip_item(int(it["id"]))
 				weapon_unlocked.emit(key)
@@ -578,6 +590,7 @@ func boss_failed() -> void:
 
 ## The survivor died: fall back one stage and start its kill count over.
 func retreat_stage() -> void:
+	bump("deaths")
 	stage = maxi(1, stage - 1)
 	kills_in_stage = 0
 	auto_boss = false
@@ -672,6 +685,170 @@ func upgrade_part(id: int, slot: String) -> bool:
 	return true
 
 
+# --- Record: codex and achievements -----------------------------------------
+
+static func _new_record() -> Dictionary:
+	return {"kills": {}, "gear": {}, "count": {}, "claimed": {}}
+
+
+func _load_record(raw: Variant) -> void:
+	record = _new_record()
+	if raw is Dictionary:
+		for sec in ["kills", "count", "claimed"]:
+			var src: Variant = raw.get(sec, {})
+			if src is Dictionary:
+				for k in src:
+					record[sec][str(k)] = maxi(0, int(src[k]))
+		var gsrc: Variant = raw.get("gear", {})
+		if gsrc is Dictionary:
+			for k in gsrc:
+				if str(k) in Balance.CODEX_GEAR:
+					record["gear"][str(k)] = clampi(int(gsrc[k]), 0, Balance.GRADE_LETTERS.size() - 1)
+	# Gear already in the bag counts as found (saves from before the codex).
+	for it in items:
+		note_gear(it, false)
+
+
+## A kill for the codex: a floor zombie kind, or a boss.
+func record_kill(entry: String) -> void:
+	var before := found_zombies()
+	record["kills"][entry] = int(record["kills"].get(entry, 0)) + 1
+	if entry.begins_with("boss_"):
+		bump("bosses", false)
+	else:
+		bump("kills", false)
+	if found_zombies() != before:
+		changed.emit()
+	record_changed.emit()
+
+
+func bump(counter: String, notify := true) -> void:
+	record["count"][counter] = int(record["count"].get(counter, 0)) + 1
+	if notify:
+		record_changed.emit()
+
+
+func count(counter: String) -> int:
+	return int(record["count"].get(counter, 0))
+
+
+static func gear_entry(it: Dictionary) -> String:
+	return "gun:" + str(it["type"]) if it.get("kind", "") == "gun" else str(it.get("kind", ""))
+
+
+## Remember the best grade seen for this item's codex entry.
+func note_gear(it: Dictionary, notify := true) -> void:
+	var e := gear_entry(it)
+	if not e in Balance.CODEX_GEAR:
+		return
+	var g := int(it["grade"])
+	if not record["gear"].has(e) or int(record["gear"][e]) < g:
+		record["gear"][e] = g
+		if notify:
+			record_changed.emit()
+
+
+func codex_kills(entry: String) -> int:
+	return int(record["kills"].get(entry, 0))
+
+
+func found_zombies() -> int:
+	var n := 0
+	for e in Balance.CODEX_ZOMBIES:
+		if codex_kills(e) > 0:
+			n += 1
+	return n
+
+
+func codex_stars_total() -> int:
+	var n := 0
+	for e in Balance.CODEX_ZOMBIES:
+		n += Balance.codex_stars(e, codex_kills(e))
+	return n
+
+
+func codex_grade_steps() -> int:
+	var n := 0
+	for e in record["gear"]:
+		n += int(record["gear"][e]) + 1
+	return n
+
+
+func codex_atk_bonus() -> float:
+	return Balance.CODEX_ATK_PER_STAR * codex_stars_total()
+
+
+func codex_hp_bonus() -> float:
+	return Balance.CODEX_HP_PER_GRADE * codex_grade_steps()
+
+
+func best_grade_found() -> int:
+	var g := -1
+	for e in record["gear"]:
+		g = maxi(g, int(record["gear"][e]))
+	return g
+
+
+## Where an achievement's stat stands now.
+func achievement_value(a: Dictionary) -> int:
+	match str(a["stat"]):
+		"stage":
+			return max_stage
+		"level":
+			return level
+		"grade":
+			return best_grade_found()
+		"found":
+			return found_zombies()
+		_:
+			return count(str(a["stat"]))
+
+
+func achievement_claimed(a: Dictionary) -> int:
+	return int(record["claimed"].get(str(a["id"]), 0))
+
+
+## Tiers reached but not paid out yet.
+func achievement_ready(a: Dictionary) -> int:
+	var v := achievement_value(a)
+	var n := 0
+	for t in a["tiers"]:
+		if v >= int(t):
+			n += 1
+	return maxi(0, n - achievement_claimed(a))
+
+
+func achievements_ready() -> int:
+	var n := 0
+	for a in Balance.ACHIEVEMENTS:
+		n += achievement_ready(a)
+	return n
+
+
+## Pay out every reached tier of one achievement; returns the scrap paid.
+func claim_achievement(id: String) -> int:
+	var paid := 0
+	for a in Balance.ACHIEVEMENTS:
+		if a["id"] != id:
+			continue
+		while achievement_ready(a) > 0:
+			var t := achievement_claimed(a)
+			paid += int(a["scrap"][t])
+			record["claimed"][id] = t + 1
+	if paid > 0:
+		scrap += paid
+		changed.emit()
+		save_game()
+	return paid
+
+
+func claim_all_achievements() -> int:
+	var paid := 0
+	for a in Balance.ACHIEVEMENTS:
+		paid += claim_achievement(str(a["id"]))
+	return paid
+
+
 # --- Offline rewards -------------------------------------------------------
 
 func offline_reward(seconds: int) -> Dictionary:
@@ -732,6 +909,7 @@ func to_dict() -> Dictionary:
 		"auto_boss": auto_boss,
 		"retry_power": retry_power,
 		"last_save_unix": last_save_unix,
+		"record": record,
 	}
 
 
@@ -761,6 +939,7 @@ func from_dict(d: Dictionary) -> void:
 	auto_boss = bool(d.get("auto_boss", true))
 	retry_power = float(d.get("retry_power", 0.0))
 	last_save_unix = int(d.get("last_save_unix", 0))
+	_load_record(d.get("record", {}))
 
 
 ## Items from the save; an older save's guns and armor levels become items.

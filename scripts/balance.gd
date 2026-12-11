@@ -540,3 +540,58 @@ static func wire_slow(level: int) -> float:
 ## Wire damage per second as a share of the survivor's damage per second.
 static func wire_ratio(level: int) -> float:
 	return 0.25 + 0.01 * level
+
+
+# --- Codex and achievements (the survivor's lifetime record) ------------------
+## Codex entries for zombies: the floor kinds, then the two boss types.
+const CODEX_ZOMBIES: Array[String] = ["walker", "runner", "brute", "shadow", "bloater", "burner", "boss_tank", "boss_charger"]
+const CODEX_BOSS_NAMES := {"boss_tank": "탱커형 보스", "boss_charger": "돌격형 보스"}
+## Kills for each star of a zombie entry (the first star = found).
+const CODEX_KILL_STARS: Array[int] = [1, 50, 500, 5000]
+const CODEX_BOSS_STARS: Array[int] = [1, 10, 50, 200]
+## Each zombie star adds this much 화력, for good.
+const CODEX_ATK_PER_STAR := 0.005
+## Gear entries: each gun type and armor piece, by the best grade found.
+const CODEX_GEAR: Array[String] = ["gun:pistol", "gun:smg", "gun:rifle", "gun:shotgun", "helmet", "armor", "boots"]
+## Each grade step found (F counts 1 .. SSS 9) adds this much 체력.
+const CODEX_HP_PER_GRADE := 0.003
+
+## Achievements: a stat climbs through tiers; each tier pays scrap once.
+## stat: kills / bosses / merges / level / stage / grade (best gear grade
+## index) / found (zombie kinds found).
+const ACHIEVEMENTS := [
+	{"id": "kills", "name": "좀비 사냥꾼", "desc": "좀비 %s마리 처치", "stat": "kills",
+		"tiers": [100, 1000, 5000, 20000, 100000], "scrap": [10, 30, 80, 200, 500]},
+	{"id": "stage", "name": "더 깊이", "desc": "스테이지 %s 도달", "stat": "stage",
+		"tiers": [5, 11, 21, 36, 51, 76, 100], "scrap": [10, 20, 40, 80, 150, 250, 400]},
+	{"id": "bosses", "name": "보스 사냥", "desc": "보스 %s번 처치", "stat": "bosses",
+		"tiers": [1, 10, 30, 60, 100], "scrap": [10, 30, 60, 120, 250]},
+	{"id": "level", "name": "베테랑 요원", "desc": "레벨 %s 달성", "stat": "level",
+		"tiers": [10, 20, 30, 50, 80], "scrap": [10, 30, 60, 120, 250]},
+	{"id": "merges", "name": "합성 장인", "desc": "장비 합성 %s번", "stat": "merges",
+		"tiers": [1, 5, 20, 50], "scrap": [10, 30, 80, 200]},
+	{"id": "grade", "name": "명품 수집가", "desc": "%s등급 장비 얻기", "stat": "grade",
+		"tiers": [2, 4, 6, 8], "scrap": [20, 60, 150, 400]},
+	{"id": "found", "name": "좀비 연구가", "desc": "도감 좀비 %s종 발견", "stat": "found",
+		"tiers": [3, 6, 8], "scrap": [20, 60, 150]},
+]
+
+
+static func codex_stars(entry: String, kills: int) -> int:
+	var steps: Array[int] = CODEX_BOSS_STARS if entry.begins_with("boss_") else CODEX_KILL_STARS
+	var n := 0
+	for t in steps:
+		if kills >= t:
+			n += 1
+	return n
+
+
+static func codex_name(entry: String) -> String:
+	if CODEX_BOSS_NAMES.has(entry):
+		return CODEX_BOSS_NAMES[entry]
+	if entry.begins_with("gun:"):
+		return str(WEAPONS[entry.substr(4)]["name"])
+	if ZOMBIE_KINDS.has(entry):
+		return str(ZOMBIE_KINDS[entry]["name"])
+	return str(ITEM_NAMES.get(entry, entry))
+

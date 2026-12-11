@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_test_layouts()
 	_test_gun_grades()
 	_test_gun_parts()
+	_test_record()
 	_test_zone_specials()
 	_test_agent_skills()
 	_test_magazine()
@@ -403,6 +404,8 @@ func _test_gun_grades() -> void:
 		st.items.append(st.new_item("boots", "", 0))
 	s0 = st.scrap
 	check(not st.add_item(st.new_item("boots", "", 0)) and st.scrap > s0, "full bag scraps the drop")
+	for it in st.items:
+		st.note_gear(it)  # items appended by hand above skip the codex
 	var b2 := _new_state()
 	b2.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b2.items.size() == st.items.size() and b2.worn["gun"] == st.worn["gun"] and b2.scrap == st.scrap, "items, worn and scrap saved")
@@ -476,6 +479,41 @@ func _test_gun_parts() -> void:
 	st.free()
 	st2.free()
 	st3.free()
+
+
+func _test_record() -> void:
+	var st := _new_state()
+	var atk0: float = st.attack_power()
+	check(st.found_zombies() == 0 and st.codex_atk_bonus() == 0.0, "codex starts empty")
+	st.record_kill("walker")
+	check(st.found_zombies() == 1 and Balance.codex_stars("walker", 1) == 1, "first kill finds the kind")
+	check(st.attack_power() > atk0, "codex stars raise firepower")
+	for i in 49:
+		st.record_kill("walker")
+	check(Balance.codex_stars("walker", st.codex_kills("walker")) == 2, "50 kills = second star")
+	st.record_kill("boss_tank")
+	check(st.count("bosses") == 1 and st.count("kills") == 50, "boss and zombie kills counted apart")
+	# Gear entries keep the best grade, even after the item is gone.
+	var hp0: float = st.max_hp()
+	var it: Dictionary = st.new_item("gun", "smg", 3)
+	st.add_item(it)
+	check(int(st.record["gear"]["gun:smg"]) == 3 and st.max_hp() > hp0, "found gear grade raises health")
+	st.salvage(int(it["id"]))
+	check(int(st.record["gear"]["gun:smg"]) == 3, "codex keeps gear after salvage")
+	# Achievements: tiers pay scrap once.
+	var a: Dictionary = Balance.ACHIEVEMENTS[0]
+	for i in 50:
+		st.record_kill("runner")
+	check(st.achievement_ready(a) == 1, "100 kills reaches the first tier")
+	var s0: int = st.scrap
+	check(st.claim_achievement("kills") == int(a["scrap"][0]) and st.scrap == s0 + int(a["scrap"][0]), "claim pays scrap")
+	check(st.achievement_ready(a) == 0 and st.claim_achievement("kills") == 0, "a tier pays once")
+	# The record survives a save.
+	var b := _new_state()
+	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(b.codex_kills("runner") == 50 and b.achievement_claimed(a) == 1 and is_equal_approx(b.attack_power(), st.attack_power()), "record saved")
+	st.free()
+	b.free()
 
 
 func _test_one_hand_layout() -> void:
