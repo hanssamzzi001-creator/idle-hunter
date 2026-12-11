@@ -374,6 +374,17 @@ func _merged(boxes: Array, mat: Material, parent: Node3D) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for bx in boxes:
+		if bx.size() > 2:
+			# Round piece: a cylinder (table, tank, plant pot).
+			var cm := CylinderMesh.new()
+			var sz: Vector3 = bx[0]
+			cm.top_radius = minf(sz.x, sz.z) / 2.0
+			cm.bottom_radius = cm.top_radius
+			cm.height = sz.y
+			cm.radial_segments = 20
+			cm.rings = 1
+			st.append_from(cm, 0, bx[1])
+			continue
 		var bm := BoxMesh.new()
 		bm.size = bx[0]
 		st.append_from(bm, 0, bx[1])
@@ -436,16 +447,20 @@ func _build_floor() -> void:
 	var ssc := _merged(solid["shadow"], _wall_top, _floor_root)
 	if ssc:
 		ssc.set_meta("shadow_only", true)
+	_build_polys()
 	_build_decals()
 	# Furniture, grey, part of its room's light: one mesh per room and look.
 	var grey := _floor_texture("concrete")
 	var rug := _floor_texture("check")
 	var per_room := {}
+	var outline: Array = []
 	var ruin := "B" in MapDecor.style
 	for f in FloorMap.FURNITURE:
 		var rr: Rect2 = f[1]
 		var h: float = f[2]
-		var look: String = f[3] if f.size() > 3 else ("rug" if h < 0.05 else "")
+		var look: String = f[3] if f.size() > 3 else ""
+		if h < 0.05:
+			look = "rug"
 		var p := ground(rr.position)
 		var q := ground(rr.end)
 		var k := [int(f[0]), "" if look == "tilt" else look]
@@ -470,7 +485,23 @@ func _build_floor() -> void:
 			var sn := absf(sin(ang))
 			fit = minf(1.0, minf(w / (w * cs + d * sn), d / (w * sn + d * cs)))
 		var b := Basis(Vector3.UP, ang) * Basis.from_scale(Vector3(fit, 1.0, fit))
+		if look in ["round", "tank", "plant"]:
+			per_room[k].append([Vector3(w, h, d), Transform3D(Basis(), c), true])
+			outline.append([Vector3(w + 0.07, 0.012, d + 0.07), Transform3D(Basis(), Vector3(c.x, 0.006, c.z)), true])
+			continue
 		per_room[k].append([Vector3(w, h, d), Transform3D(b, c)])
+		# Dark contact edge under the piece: outlines it on a light floor.
+		outline.append([Vector3(w + 0.07, 0.012, d + 0.07), Transform3D(b, Vector3(c.x, 0.006, c.z))])
+		if look == "bed":
+			# Pillow and blanket fold, so a bed reads as a bed.
+			var long_x := w > d
+			var pil := Vector3(w * 0.22, 0.06, d * 0.8) if long_x else Vector3(w * 0.8, 0.06, d * 0.22)
+			var head := Vector3(-w * 0.36, 0, 0) if long_x else Vector3(0, 0, -d * 0.36)
+			if absi(hash(rr.position)) % 2 == 0:
+				head = -head
+			per_room[k].append([pil, Transform3D(Basis(), c + head + Vector3(0, h / 2.0 + 0.03, 0))])
+		elif look == "chair":
+			per_room[k].append([Vector3(w, h * 1.6, d * 0.25), Transform3D(Basis(), c + Vector3(0, h * 0.3, d * 0.38))])
 		if look == "container":
 			# Ribbed sides: thin slats across the long side.
 			var along_x := w >= d
@@ -479,17 +510,30 @@ func _build_floor() -> void:
 				var o := (float(j) + 0.5) / float(n) - 0.5
 				var off := Vector3(o * w, 0.02, 0) if along_x else Vector3(0, 0.02, o * d)
 				per_room[k].append([Vector3(0.05, h + 0.02, d + 0.04) if along_x else Vector3(w + 0.04, h + 0.02, 0.05), Transform3D(Basis(), c + off)])
+	# Furniture reads darker than the floor (beds, fixtures and fridges
+	# lighter), so pieces stand out once a room is lit.
 	var looks := {
-		"": Color(0.8, 0.8, 0.82), "tilt": Color(0.8, 0.8, 0.82), "rug": Color(0.5, 0.5, 0.54),
-		"rubble": Color(0.55, 0.54, 0.52), "container": Color(0.42, 0.44, 0.48), "pallet": Color(0.62, 0.58, 0.52),
-		"sofa": Color(0.45, 0.45, 0.5), "counter": Color(0.92, 0.92, 0.94), "gurney": Color(0.95, 0.95, 0.97),
-		"curtain": Color(0.75, 0.8, 0.82), "locker": Color(0.6, 0.62, 0.66), "desk": Color(0.72, 0.68, 0.62),
+		"": Color(0.5, 0.5, 0.53), "tilt": Color(0.5, 0.5, 0.53), "rug": Color(0.5, 0.5, 0.54),
+		"rubble": Color(0.5, 0.49, 0.47), "container": Color(0.36, 0.38, 0.42), "pallet": Color(0.55, 0.5, 0.42),
+		"sofa": Color(0.3, 0.3, 0.34), "counter": Color(0.42, 0.43, 0.46), "gurney": Color(0.92, 0.92, 0.95),
+		"curtain": Color(0.72, 0.8, 0.84), "locker": Color(0.4, 0.42, 0.46), "desk": Color(0.5, 0.46, 0.4),
+		"chair": Color(0.24, 0.24, 0.27), "table": Color(0.52, 0.47, 0.4), "partition": Color(0.3, 0.31, 0.35),
+		"fixture": Color(0.95, 0.95, 0.97), "screen": Color(0.14, 0.14, 0.16), "plant": Color(0.36, 0.44, 0.36),
+		"fridge": Color(0.86, 0.86, 0.88), "round": Color(0.5, 0.46, 0.4), "machine": Color(0.32, 0.34, 0.37),
+		"bed": Color(0.95, 0.95, 0.97), "shelf": Color(0.36, 0.35, 0.33), "tank": Color(0.4, 0.42, 0.44),
+		"box": Color(0.56, 0.5, 0.4), "bench": Color(0.44, 0.4, 0.36),
 	}
 	for k in per_room:
 		var look: String = k[1]
 		var m := _room_mat(rug if look == "rug" else grey, looks.get(look, looks[""]))
 		_rooms[k[0]]["mats"].append(m)
 		_merged(per_room[k], m, _floor_root)
+	var om := StandardMaterial3D.new()
+	om.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	om.albedo_color = Color("141416")
+	var omi := _merged(outline, om, _floor_root)
+	if omi:
+		omi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_build_rubble()
 	for n in _floor_root.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
@@ -498,6 +542,80 @@ func _build_floor() -> void:
 
 
 # --- Map look (MapDecor): floor marks, rubble ----------------------------------
+
+## Extruded field polygon from y0 to y1 (sides and top) into st.
+func _extrude(st: SurfaceTool, pts: PackedVector2Array, y0: float, y1: float) -> void:
+	var g: Array[Vector3] = []
+	for q in pts:
+		g.append(ground(q))
+	var n := g.size()
+	var cx := Vector3.ZERO
+	for v in g:
+		cx += v
+	cx /= float(n)
+	for k in n:
+		var a := g[k]
+		var b := g[(k + 1) % n]
+		var nrm := Vector3(b.z - a.z, 0, a.x - b.x).normalized()
+		if nrm.dot((a + b) / 2.0 - cx) < 0.0:
+			nrm = -nrm
+		for v in [Vector3(a.x, y0, a.z), Vector3(b.x, y0, b.z), Vector3(b.x, y1, b.z), Vector3(a.x, y0, a.z), Vector3(b.x, y1, b.z), Vector3(a.x, y1, a.z)]:
+			st.set_normal(nrm)
+			st.set_uv(Vector2(v.x, v.z))
+			st.add_vertex(v)
+	var tri := Geometry2D.triangulate_polygon(pts)
+	for idx in tri:
+		var v := g[idx]
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(v.x, v.z) / 1.6)
+		st.add_vertex(Vector3(v.x, y1, v.z))
+
+
+## Shaped blocks: rounded and cut corners, round pillars (wall look), and
+## curved counters (furniture look, lit with their room).
+func _build_polys() -> void:
+	if FloorMap.POLYS.is_empty():
+		return
+	var rim := SurfaceTool.new()
+	rim.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := SurfaceTool.new()
+	top.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sh := SurfaceTool.new()
+	sh.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var low := {}
+	var any_wall := false
+	for pl in FloorMap.POLYS:
+		var pts: PackedVector2Array = pl[0]
+		var h: float = pl[1]
+		if h >= 2.0:
+			any_wall = true
+			var grown := Geometry2D.offset_polygon(pts, 5.0, Geometry2D.JOIN_MITER)
+			_extrude(rim, grown[0] if not grown.is_empty() else pts, 0.0, 0.5)
+			_extrude(top, pts, 0.0, 0.505)
+			_extrude(sh, pts, 0.0, 3.0)
+		else:
+			var room: int = pl[2]
+			if not low.has(room):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				low[room] = st
+			_extrude(low[room], pts, 0.0, h)
+	if any_wall:
+		for pair in [[rim, _wall_rim], [top, _wall_top], [sh, _wall_top]]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = (pair[0] as SurfaceTool).commit()
+			mi.material_override = pair[1]
+			if pair[0] == sh:
+				mi.set_meta("shadow_only", true)
+			_floor_root.add_child(mi)
+	var grey := _floor_texture("concrete")
+	for room in low:
+		var m := _room_mat(grey, Color(0.92, 0.92, 0.94))
+		_rooms[room]["mats"].append(m)
+		var mi := MeshInstance3D.new()
+		mi.mesh = (low[room] as SurfaceTool).commit()
+		mi.material_override = m
+		_floor_root.add_child(mi)
 
 ## A heap of fallen ceiling: chunks piled inside the rect.
 func _heap(out: Array, r: Rect2, h: float) -> void:

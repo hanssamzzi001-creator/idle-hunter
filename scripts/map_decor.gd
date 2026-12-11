@@ -25,11 +25,12 @@ const DOOR_CLEAR := 95.0
 
 static func decorate(theme: int, seed_value: int) -> void:
 	FloorMap.SOLIDS.clear()
+	FloorMap.POLYS.clear()
 	_links = FloorMap.BREACHES.size()
 	FloorMap.DECALS.clear()
 	FloorMap.RUBBLE.clear()
 	# Hand-made layouts share their furniture list with the layout table.
-	FloorMap.FURNITURE = FloorMap.FURNITURE.duplicate()
+	FloorMap.FURNITURE = FloorMap.FURNITURE.duplicate(true)
 	if style == "":
 		return
 	# Rooms already cut off by furniture (generated floors fix those
@@ -99,6 +100,9 @@ static func _hits_solid(r: Rect2, margin: float) -> bool:
 	for s in FloorMap.SOLIDS:
 		if s.grow(margin).intersects(r):
 			return true
+	for pl in FloorMap.POLYS:
+		if _poly_box(pl[0]).grow(margin).intersects(r):
+			return true
 	return false
 
 
@@ -142,18 +146,18 @@ static func _shapes(rng: RandomNumberGenerator) -> void:
 	for i in _decor_rooms():
 		var r: Rect2 = FloorMap.ROOMS[i]
 		var keep := _keep(i)
-		# L-shape: fill one corner of the room with wall.
-		if r.size.x >= 240.0 and r.size.y >= 240.0 and rng.randf() < (0.5 if i == FloorMap.HALL else 0.85):
-			var corners := _shuffled([0, 1, 2, 3], rng)
-			for k in corners:
-				var w := snappedf(clampf(r.size.x * rng.randf_range(0.3, 0.48), 90.0, 300.0), 10.0)
-				var h := snappedf(clampf(r.size.y * rng.randf_range(0.3, 0.48), 90.0, 300.0), 10.0)
-				var x := r.position.x if k % 2 == 0 else r.end.x - w
-				var y := r.position.y if k < 2 else r.end.y - h
-				var n := Rect2(x, y, w, h)
-				if _clear_of(n, keep, DOOR_CLEAR + 10.0) and not _hits_furniture(n, 10.0):
-					FloorMap.SOLIDS.append(n)
-					break
+		# Room outline: rounded corners, a round end, cut corners or an L.
+		if r.size.x >= 240.0 and r.size.y >= 240.0 and rng.randf() < (0.6 if i == FloorMap.HALL else 0.9):
+			match rng.randi() % 5:
+				0, 1:
+					_round_corners(i, r, keep, rng)
+				2:
+					if not _apse(i, r, keep, rng):
+						_round_corners(i, r, keep, rng)
+				3:
+					_cut_corners(i, r, keep, rng)
+				_:
+					_notch(r, keep, rng)
 		# Half wall from a long side: splits the room into two nooks.
 		var long_x := r.size.x >= r.size.y
 		var longside := maxf(r.size.x, r.size.y)
@@ -180,9 +184,125 @@ static func _shapes(rng: RandomNumberGenerator) -> void:
 				while x < r.end.x - 150.0:
 					var p := Rect2(x - 18.0, y - 18.0, 36.0, 36.0)
 					if rng.randf() < 0.75 and _clear_of(p, keep, 110.0) and not _hits_furniture(p, 45.0) and not _hits_solid(p, 70.0):
-						FloorMap.SOLIDS.append(p)
+						FloorMap.POLYS.append([_circle(Vector2(x, y), 20.0, 14), 3.0, i])
 					x += step
 				y += step
+
+
+## Corner shapes. Each is a wall block filling a room corner: the
+## quarter between the corner and an arc (rounded), a triangle (cut), or
+## a rectangle (L-shaped room).
+static func _corner_box(r: Rect2, k: int, size: Vector2) -> Rect2:
+	var x := r.position.x if k % 2 == 0 else r.end.x - size.x
+	var y := r.position.y if k < 2 else r.end.y - size.y
+	return Rect2(x, y, size.x, size.y)
+
+
+static func _corner_of(r: Rect2, k: int) -> Vector2:
+	return Vector2(r.position.x if k % 2 == 0 else r.end.x, r.position.y if k < 2 else r.end.y)
+
+
+## Quarter-round filler: corner c, radius rad, pointing into the room
+## along (sx, sy).
+static func _fillet(c: Vector2, rad: float, sx: float, sy: float) -> PackedVector2Array:
+	var pts := PackedVector2Array([c, c + Vector2(sx * rad, 0)])
+	var centre := c + Vector2(sx * rad, sy * rad)
+	var a0 := atan2(-sy, 0.0)
+	var a1 := atan2(0.0, -sx)
+	var d := wrapf(a1 - a0, -PI, PI)
+	for j in range(1, 8):
+		var a := a0 + d * j / 8.0
+		pts.append(centre + Vector2(cos(a), sin(a)) * rad)
+	pts.append(c + Vector2(0, sy * rad))
+	return pts
+
+
+static func _round_corners(i: int, r: Rect2, keep: Array[Vector2], rng: RandomNumberGenerator) -> void:
+	var rad0 := snappedf(clampf(minf(r.size.x, r.size.y) * rng.randf_range(0.22, 0.38), 70.0, 220.0), 10.0)
+	for k in 4:
+		# Smaller where furniture stands in the corner.
+		for rad in [rad0, snappedf(rad0 * 0.6, 10.0), 50.0]:
+			if not _clear_of(_corner_box(r, k, Vector2(rad, rad)), keep, DOOR_CLEAR):
+				continue
+			var pts := _fillet(_corner_of(r, k), rad, 1.0 if k % 2 == 0 else -1.0, 1.0 if k < 2 else -1.0)
+			if not _poly_hits_furniture(pts):
+				FloorMap.POLYS.append([pts, 3.0, i])
+				break
+
+
+static func _cut_corners(i: int, r: Rect2, keep: Array[Vector2], rng: RandomNumberGenerator) -> void:
+	var cut := snappedf(clampf(minf(r.size.x, r.size.y) * rng.randf_range(0.2, 0.32), 60.0, 180.0), 10.0)
+	for k in 4:
+		if rng.randf() < 0.3 or not _clear_of(_corner_box(r, k, Vector2(cut, cut)), keep, DOOR_CLEAR):
+			continue
+		var c := _corner_of(r, k)
+		var sx := 1.0 if k % 2 == 0 else -1.0
+		var sy := 1.0 if k < 2 else -1.0
+		var tri := PackedVector2Array([c, c + Vector2(sx * cut, 0), c + Vector2(0, sy * cut)])
+		if not _poly_hits_furniture(tri):
+			FloorMap.POLYS.append([tri, 3.0, i])
+
+
+## One end of the room becomes a half circle (two big rounded corners).
+static func _apse(i: int, r: Rect2, keep: Array[Vector2], rng: RandomNumberGenerator) -> bool:
+	var ends := _shuffled([0, 1, 2, 3], rng)  # 0 top, 1 bottom, 2 left, 3 right
+	for e in ends:
+		var across := r.size.x if e < 2 else r.size.y
+		var along := r.size.y if e < 2 else r.size.x
+		if across > 520.0 or along < across * 0.75:
+			continue
+		var rad := across / 2.0
+		var ks: Array = [[0, 1], [2, 3], [0, 2], [1, 3]][e]
+		var ok := true
+		for k in ks:
+			if not _clear_of(_corner_box(r, k, Vector2(rad, rad)), keep, DOOR_CLEAR - 20.0):
+				ok = false
+			elif _poly_hits_furniture(_fillet(_corner_of(r, k), rad, 1.0 if k % 2 == 0 else -1.0, 1.0 if k < 2 else -1.0)):
+				ok = false
+		if not ok:
+			continue
+		for k in ks:
+			FloorMap.POLYS.append([_fillet(_corner_of(r, k), rad, 1.0 if k % 2 == 0 else -1.0, 1.0 if k < 2 else -1.0), 3.0, i])
+		return true
+	return false
+
+
+static func _notch(r: Rect2, keep: Array[Vector2], rng: RandomNumberGenerator) -> void:
+	for k in _shuffled([0, 1, 2, 3], rng):
+		var w := snappedf(clampf(r.size.x * rng.randf_range(0.3, 0.48), 90.0, 300.0), 10.0)
+		var h := snappedf(clampf(r.size.y * rng.randf_range(0.3, 0.48), 90.0, 300.0), 10.0)
+		var n := _corner_box(r, k, Vector2(w, h))
+		if _clear_of(n, keep, DOOR_CLEAR + 10.0) and not _hits_furniture(n, 10.0):
+			FloorMap.SOLIDS.append(n)
+			return
+
+
+## True when a shaped block would overlap any furniture (exact shape).
+static func _poly_hits_furniture(pts: PackedVector2Array, pad := 8.0) -> bool:
+	var bb := _poly_box(pts).grow(pad)
+	for f in FloorMap.FURNITURE:
+		var fr: Rect2 = (f[1] as Rect2).grow(pad)
+		if not fr.intersects(bb):
+			continue
+		var rp := PackedVector2Array([fr.position, Vector2(fr.end.x, fr.position.y), fr.end, Vector2(fr.position.x, fr.end.y)])
+		if not Geometry2D.intersect_polygons(pts, rp).is_empty():
+			return true
+	return false
+
+
+static func _circle(c: Vector2, rad: float, n: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for j in n:
+		var a := TAU * j / n
+		pts.append(c + Vector2(cos(a), sin(a)) * rad)
+	return pts
+
+
+static func _poly_box(pts: PackedVector2Array) -> Rect2:
+	var bb := Rect2(pts[0], Vector2.ZERO)
+	for q in pts:
+		bb = bb.expand(q)
+	return bb
 
 
 # --- B: ruins ---------------------------------------------------------------------
@@ -273,7 +393,7 @@ static func _ruin(rng: RandomNumberGenerator) -> void:
 		if rng.randf() < 0.45 and area > 90000.0:
 			var heap := _find_spot(i, Vector2(snappedf(rng.randf_range(80, 130), 10.0), snappedf(rng.randf_range(60, 100), 10.0)), rng, 50.0)
 			if heap.has_area():
-				FloorMap.FURNITURE.append([i, heap, 0.3, "rubble"])
+				_furn([i, heap, 0.3, "rubble"])
 				FloorMap.DECALS.append([i, heap.grow(40.0), "dust", rng.randf_range(0, TAU)])
 		# Stains and blood.
 		for k in rng.randi_range(1, 2 + int(area / 250000.0)):
@@ -287,8 +407,11 @@ static func _ruin(rng: RandomNumberGenerator) -> void:
 				FloorMap.RUBBLE.append([i, at, Vector2(rng.randf_range(6, 16), rng.randf_range(5, 12)), rng.randf_range(0.03, 0.1), rng.randf_range(-1.5, 1.5)])
 	# Knocked-over furniture: some pieces drawn turned (view only).
 	for f in FloorMap.FURNITURE:
-		if f.size() < 4 and int(f[0]) != FloorMap.START and float(f[2]) >= 0.05 and rng.randf() < 0.35:
-			f.append("tilt")
+		if (f.size() < 4 or f[3] == "") and f.size() < 5 and int(f[0]) != FloorMap.START and float(f[2]) >= 0.05 and rng.randf() < 0.35:
+			if f.size() < 4:
+				f.append("tilt")
+			else:
+				f[3] = "tilt"
 
 
 # --- C: landmarks per building --------------------------------------------------
@@ -302,10 +425,10 @@ static func _landmarks(theme: int, rng: RandomNumberGenerator) -> void:
 			if spot.has_area():
 				var p := spot.position
 				FloorMap.DECALS.append([hall, Rect2(p + Vector2(20, 20), Vector2(260, 200)), "rug", 0.0])
-				FloorMap.FURNITURE.append([hall, Rect2(p + Vector2(10, 10), Vector2(200, 50)), 0.42, "sofa"])
-				FloorMap.FURNITURE.append([hall, Rect2(p + Vector2(10, 60), Vector2(50, 120)), 0.42, "sofa"])
-				FloorMap.FURNITURE.append([hall, Rect2(p + Vector2(110, 100), Vector2(90, 50)), 0.3])
-				FloorMap.FURNITURE.append([hall, Rect2(p + Vector2(250, 60), Vector2(30, 140)), 0.55])
+				_furn([hall, Rect2(p + Vector2(10, 10), Vector2(200, 50)), 0.42, "sofa"])
+				_furn([hall, Rect2(p + Vector2(10, 60), Vector2(50, 120)), 0.42, "sofa"])
+				_furn([hall, Rect2(p + Vector2(110, 100), Vector2(90, 50)), 0.3])
+				_furn([hall, Rect2(p + Vector2(250, 60), Vector2(30, 140)), 0.55])
 			for i in _decor_rooms():
 				if i != hall and FloorMap.FLOORS[i] == "wood" and rng.randf() < 0.6:
 					var rr: Rect2 = FloorMap.ROOMS[i].grow(-70.0)
@@ -316,8 +439,8 @@ static func _landmarks(theme: int, rng: RandomNumberGenerator) -> void:
 			var spot := _find_spot(hall, Vector2(220, 110), rng, 40.0, lobby)
 			if spot.has_area():
 				var p := spot.position
-				FloorMap.FURNITURE.append([hall, Rect2(p + Vector2(0, 0), Vector2(220, 40)), 0.55, "counter"])
-				FloorMap.FURNITURE.append([hall, Rect2(p + Vector2(0, 40), Vector2(40, 70)), 0.55, "counter"])
+				_furn([hall, Rect2(p + Vector2(0, 0), Vector2(220, 40)), 0.55, "counter"])
+				_furn([hall, Rect2(p + Vector2(0, 40), Vector2(40, 70)), 0.55, "counter"])
 				FloorMap.DECALS.append([hall, Rect2(p + Vector2(-30, -60), Vector2(280, 50)), "carpet", 0.0])
 			for i in _decor_rooms():
 				var rr: Rect2 = FloorMap.ROOMS[i].grow(-24.0)
@@ -334,12 +457,12 @@ static func _landmarks(theme: int, rng: RandomNumberGenerator) -> void:
 			for k in 2 + int(h.size.y / 900.0):
 				var c := _find_spot(hall, Vector2(240, 90) if rng.randf() < 0.5 else Vector2(90, 240), rng, 60.0)
 				if c.has_area():
-					FloorMap.FURNITURE.append([hall, c, 1.3, "container"])
+					_furn([hall, c, 1.3, "container"])
 			for i in _decor_rooms():
 				for k in rng.randi_range(1, 3):
 					var pl := _find_spot(i, Vector2(60, 60), rng, 30.0)
 					if pl.has_area():
-						FloorMap.FURNITURE.append([i, pl, 0.15, "pallet"])
+						_furn([i, pl, 0.15, "pallet"])
 		3:  # Hospital: guide lines down the corridor, a nurse station, gurneys.
 			var cx := h.get_center().x
 			FloorMap.DECALS.append([hall, Rect2(cx - 30.0, h.position.y + 30.0, 6.0, h.size.y - 60.0), "paint", 0.0])
@@ -347,21 +470,21 @@ static func _landmarks(theme: int, rng: RandomNumberGenerator) -> void:
 			var st := _find_spot(hall, Vector2(170, 130), rng, 40.0)
 			if st.has_area():
 				var p := st.position
-				FloorMap.FURNITURE.append([hall, Rect2(p, Vector2(170, 34)), 0.6, "counter"])
-				FloorMap.FURNITURE.append([hall, Rect2(p + Vector2(0, 34), Vector2(34, 96)), 0.6, "counter"])
-				FloorMap.FURNITURE.append([hall, Rect2(p + Vector2(136, 34), Vector2(34, 96)), 0.6, "counter"])
+				_furn([hall, Rect2(p, Vector2(170, 34)), 0.6, "counter"])
+				_furn([hall, Rect2(p + Vector2(0, 34), Vector2(34, 96)), 0.6, "counter"])
+				_furn([hall, Rect2(p + Vector2(136, 34), Vector2(34, 96)), 0.6, "counter"])
 				FloorMap.DECALS.append([hall, Rect2(p + Vector2(50, 60), Vector2(70, 70)), "cross", 0.0])
 			for k in 2 + int(h.size.y / 700.0):
 				var g := _find_spot(hall, Vector2(50, 110), rng, 35.0)
 				if g.has_area():
-					FloorMap.FURNITURE.append([hall, g, 0.5, "gurney"])
+					_furn([hall, g, 0.5, "gurney"])
 			for i in _decor_rooms():
 				var nm: String = FloorMap.ROOM_NAMES[i]
 				if i != hall and ("병실" in nm or "회복" in nm or "중환자" in nm):
 					var rr: Rect2 = FloorMap.ROOMS[i]
 					var c := _find_spot(i, Vector2(10, 130), rng, 30.0)
 					if c.has_area():
-						FloorMap.FURNITURE.append([i, c, 1.0, "curtain"])
+						_furn([i, c, 1.0, "curtain"])
 					if rr.size.x > 200:
 						FloorMap.DECALS.append([i, Rect2(rr.position + Vector2(20, 20), Vector2(rr.size.x - 40, 6)), "paint", 0.0])
 		4:  # School: lockers along the corridor, desk rows, a court in the hall.
@@ -371,7 +494,7 @@ static func _landmarks(theme: int, rng: RandomNumberGenerator) -> void:
 				while y < h.end.y - 100.0:
 					var l := Rect2(side, y, 26.0, 70.0)
 					if _clear_of(l, keep, DOOR_CLEAR) and not _hits_furniture(l, 20.0) and not _hits_solid(l, 20.0):
-						FloorMap.FURNITURE.append([hall, l, 0.95, "locker"])
+						_furn([hall, l, 0.95, "locker"])
 					y += 74.0
 			for i in _decor_rooms():
 				var nm: String = FloorMap.ROOM_NAMES[i]
@@ -385,7 +508,7 @@ static func _landmarks(theme: int, rng: RandomNumberGenerator) -> void:
 						while x < rr.end.x - 50.0:
 							var d := Rect2(x, y, 50.0, 30.0)
 							if _clear_of(d, _keep(i), DOOR_CLEAR) and not _hits_furniture(d, 24.0) and not _hits_solid(d, 30.0):
-								FloorMap.FURNITURE.append([i, d, 0.42, "desk"])
+								_furn([i, d, 0.42, "desk"])
 							x += 95.0
 						y += 85.0
 				elif "강당" in nm or "체육" in nm:
@@ -433,6 +556,7 @@ static func _settle() -> void:
 			_strip_tagged(func(_f: Array) -> bool: return true)
 		elif pass_i == 2:
 			FloorMap.SOLIDS.clear()
+			FloorMap.POLYS.clear()
 			FloorMap.BREACHES = FloorMap.BREACHES.slice(0, _links)
 		else:
 			var keep_solids: Array[Rect2] = []
@@ -447,14 +571,33 @@ static func _settle() -> void:
 				if not near_bad:
 					keep_solids.append(s)
 			FloorMap.SOLIDS = keep_solids
+			var keep_polys: Array = []
+			for pl in FloorMap.POLYS:
+				var room: int = pl[2]
+				var bb := _poly_box(pl[0])
+				var drop := room in way or (pass_i == 1 and room == FloorMap.HALL) or (not boss_ok and bb.grow(150.0).has_point(FloorMap.BOSS_SPAWN))
+				for k in bad:
+					if bb.grow(160.0).has_point(FloorMap.DOORS[k]):
+						drop = true
+				if not drop:
+					keep_polys.append(pl)
+			FloorMap.POLYS = keep_polys
 			_strip_tagged(func(f: Array) -> bool: return int(f[0]) in way or (pass_i == 1 and int(f[0]) == FloorMap.HALL))
 		FloorMap._build_grid()
+
+
+## Furniture added by the decor carries a fifth "decor" field.
+static func _furn(f: Array) -> void:
+	if f.size() < 4:
+		f.append("")
+	f.append("decor")
+	FloorMap.FURNITURE.append(f)
 
 
 static func _strip_tagged(drop: Callable) -> void:
 	var kept: Array = []
 	for f in FloorMap.FURNITURE:
-		if f.size() >= 4 and f[3] != "tilt" and drop.call(f):
+		if f.size() >= 5 and drop.call(f):
 			continue
 		kept.append(f)
 	FloorMap.FURNITURE = kept

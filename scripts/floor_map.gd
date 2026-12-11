@@ -54,6 +54,11 @@ static var FURNITURE: Array = []
 ## ([centre, vertical, width]), floor marks ([room, rect, kind, angle])
 ## and loose debris ([room, pos, size px, height m, angle]) for the view.
 static var SOLIDS: Array[Rect2] = []
+## Shaped blocks (curves): [points, height m, room]. Height >= 2 is wall
+## (stops sight and shots, drawn black); lower ones are furniture-like
+## (curved counters) and only stop walking.
+static var POLYS: Array = []
+static var _poly_grown: Array = []  # [grown points, bbox] per POLYS entry
 static var BREACHES: Array = []
 static var DECALS: Array = []
 static var RUBBLE: Array = []
@@ -509,6 +514,8 @@ static func _apply(l: Dictionary, theme: int) -> void:
 				kept.append(f)
 		FURNITURE = kept
 	SOLIDS.clear()
+	POLYS.clear()
+	_poly_grown.clear()
 	# Wide openings between corridor pieces of a generated plan.
 	BREACHES = (l.get("links", []) as Array).duplicate(true)
 	_build_grid()
@@ -709,6 +716,11 @@ static func _build_walls() -> Array[PackedVector2Array]:
 				gaps.append(Vector2(b[0].y - b[2] / 2.0, b[0].y + b[2] / 2.0))
 		for s in _cut(_union(ver[x]), gaps):
 			out.append(PackedVector2Array([Vector2(x, s.x), Vector2(x, s.y)]))
+	for pl in POLYS:
+		if float(pl[1]) >= 2.0:
+			var pts: PackedVector2Array = pl[0]
+			for k in pts.size():
+				out.append(PackedVector2Array([pts[k], pts[(k + 1) % pts.size()]]))
 	# Solid blocks inside rooms stop shots and sight on all four sides.
 	for r in SOLIDS:
 		var c := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
@@ -764,6 +776,8 @@ static func _open(p: Vector2) -> bool:
 	for r in SOLIDS:
 		if r.grow(16.0).has_point(p):
 			return false
+	if _in_poly(p):
+		return false
 	for b in BREACHES:
 		if _breach_rect(b).has_point(p):
 			return true
@@ -778,6 +792,25 @@ static func _open(p: Vector2) -> bool:
 		var d := DOORS[i]
 		var half := Vector2(24, DOOR_WIDTH / 2.0 - 12.0) if door_vertical(i) else Vector2(DOOR_WIDTH / 2.0 - 12.0, 24)
 		if Rect2(d - half, half * 2.0).has_point(p):
+			return true
+	return false
+
+
+## Grown outlines of the shaped blocks (16 px margin like walls).
+static func refresh_polys() -> void:
+	_poly_grown.clear()
+	for pl in POLYS:
+		var g := Geometry2D.offset_polygon(pl[0], 16.0, Geometry2D.JOIN_MITER)
+		var pts: PackedVector2Array = g[0] if not g.is_empty() else pl[0]
+		var bb := Rect2(pts[0], Vector2.ZERO)
+		for q in pts:
+			bb = bb.expand(q)
+		_poly_grown.append([pts, bb])
+
+
+static func _in_poly(p: Vector2) -> bool:
+	for g in _poly_grown:
+		if (g[1] as Rect2).has_point(p) and Geometry2D.is_point_in_polygon(p, g[0]):
 			return true
 	return false
 
@@ -820,6 +853,7 @@ static var pocket_cells := 0
 
 
 static func _build_grid() -> void:
+	refresh_polys()
 	_cols = ceili(SIZE.x / CELL)
 	_rows = ceili(SIZE.y / CELL)
 	_grid = AStarGrid2D.new()
@@ -859,6 +893,14 @@ static func _build_grid() -> void:
 	for r in SOLIDS:
 		_raster(corners, cw, _rows + 1, r.grow(16.0), 0.0, 0)
 		_raster(centres, _cols, _rows, r.grow(16.0), 0.5, 0)
+	for g in _poly_grown:
+		var bb: Rect2 = g[1]
+		for y in range(maxi(floori(bb.position.y / CELL), 0), mini(ceili(bb.end.y / CELL) + 1, _rows + 1)):
+			for x in range(maxi(floori(bb.position.x / CELL), 0), mini(ceili(bb.end.x / CELL) + 1, cw)):
+				if Geometry2D.is_point_in_polygon(Vector2(x, y) * CELL, g[0]):
+					corners[y * cw + x] = 0
+				if x < _cols and y < _rows and Geometry2D.is_point_in_polygon((Vector2(x, y) + Vector2(0.5, 0.5)) * CELL, g[0]):
+					centres[y * _cols + x] = 0
 	for f in FURNITURE:
 		if float(f[2]) < 0.05:
 			continue
