@@ -318,8 +318,10 @@ func _gear_card(e: String) -> Panel:
 	var p := _card(150, gc)
 	var art: Control
 	if e.begins_with("gun:"):
-		art = UiKit.gun_shape(e.substr(4), 120, true, Color(1, 1, 1, 0.9) if known else Color(0, 0, 0, 0.9))
-		art.position = Vector2((162 - art.size.x) / 2.0, 34)
+		art = UiKit.art_rect(UiKit.gun_art(e.substr(4), g), 136)
+		art.position = Vector2(13, -10)
+		if not known:
+			art.modulate = Color(0, 0, 0, 0.9)
 	else:
 		art = UiKit.art_rect(UiKit.armor_art(e, g), 84)
 		art.position = Vector2(39, 10)

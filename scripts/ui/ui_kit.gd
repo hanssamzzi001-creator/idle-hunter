@@ -55,17 +55,24 @@ const GUNS := {
 static var _cache := {}
 
 
-## Rendered armor picture for an item kind (helmet / armor / boots); the
-## look steps up every two grades (F-E, D-C, B-A, S and above).
+## Rendered armor picture for an item kind (helmet / armor / boots): every
+## grade has its own look (work gear -> police -> army -> special forces ->
+## exosuit -> future suit), pre-rendered from CC0 models.
 static func armor_art(kind: String, grade: int) -> Texture2D:
 	var file: String = {"helmet": "helmet", "armor": "vest", "boots": "boots"}.get(kind, "vest")
-	return load("res://assets/ui/armor/%s%d.png" % [file, armor_stage(grade)])
+	return load("res://assets/ui/gear/%s_g%d.png" % [file, clampi(grade, 0, 8)])
+
+
+## Rendered gun picture for a gun type and grade (a different gun per grade
+## band, with scopes / silencers on the higher ones). 640 x 256, transparent.
+static func gun_art(key: String, grade: int) -> Texture2D:
+	return load("res://assets/ui/gear/%s_g%d.png" % [key, clampi(grade, 0, 8)])
 
 
 ## The same picture shrunk to px (for button icons, which keep the
 ## texture's own size).
 static func armor_icon(kind: String, grade: int, px: int) -> Texture2D:
-	var key := "armor/%s/%d/%d" % [kind, armor_stage(grade), px]
+	var key := "armor/%s/%d/%d" % [kind, grade, px]
 	if not _cache.has(key):
 		var img := armor_art(kind, grade).get_image()
 		img.resize(px, px, Image.INTERPOLATE_LANCZOS)
