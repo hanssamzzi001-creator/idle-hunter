@@ -328,6 +328,16 @@ func _floor_texture(kind: String) -> ImageTexture:
 						v = 0.32
 				"check":
 					v = 0.78 if ((x / 8) + (y / 8)) % 2 == 0 else 0.22
+				"paving":
+					# Interlocking blocks in a running bond.
+					var row := y / 10
+					v = 0.6 + float((row * 7 + (x + row * 10) / 20) % 3) * 0.03
+					if y % 10 == 0 or (x + (row % 2) * 10) % 20 == 0:
+						v = 0.38
+				"asphalt":
+					v = 0.5
+				"dirt":
+					v = 0.68 + sin(float(x) * 0.7 + float(y) * 0.3) * 0.02 + (0.06 if (x * 7 + y * 13) % 29 == 0 else 0.0)
 				_:
 					v = 0.45
 			v += rng.randf_range(-0.03, 0.03)
@@ -454,6 +464,9 @@ func _build_floor() -> void:
 		_floor_quad(FloorMap.YARD, street, 1.6, _floor_root).layers = room_layer(FloorMap.START)
 	var wall_boxes := {"rim": [], "top": [], "shadow": []}
 	for seg in FloorMap.walls():
+		# A complex's yard walls are fences (SiteBuilder draws them).
+		if SiteBuilder.wall_kind(seg) == 2:
+			continue
 		_wall(seg[0], seg[1], wall_boxes)
 	_merged(wall_boxes["rim"], _wall_rim, _floor_root)
 	_merged(wall_boxes["top"], _wall_top, _floor_root)
@@ -532,8 +545,41 @@ func _build_floor() -> void:
 				per_room[k].append([sz, Transform3D(Basis(), c + off)])
 			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z))])
 			continue
-		if look == "car":
-			# Body with a cabin on top, the long side along the bay.
+		if look == "steps":
+			# Three treads, the highest by the door (the rect's top edge).
+			for j in 3:
+				var o := (float(j) + 0.5) / 3.0 - 0.5
+				var sh := 0.016 * float(3 - j)
+				var sz := Vector3(w / 3.0 * 0.96, sh, d) if w < d else Vector3(w, sh, d / 3.0 * 0.96)
+				var off := Vector3(o * w, sh / 2.0 - h / 2.0, 0) if w < d else Vector3(0, sh / 2.0 - h / 2.0, o * d)
+				per_room[k].append([sz, Transform3D(Basis(), c + off)])
+			continue
+		if look == "goal":
+			# Two posts and the crossbar, a low net frame behind.
+			var long_x := w > d
+			var ln := w if long_x else d
+			for sgn in [-0.5, 0.5]:
+				var off := Vector3(ln * sgn, 0, 0) if long_x else Vector3(0, 0, ln * sgn)
+				per_room[k].append([Vector3(0.06, h, 0.06), Transform3D(Basis(), c + off)])
+			per_room[k].append([Vector3(ln, 0.06, 0.06) if long_x else Vector3(0.06, 0.06, ln), Transform3D(Basis(), c + Vector3(0, h / 2.0, 0))])
+			per_room[k].append([Vector3(ln, 0.03, d * 0.9) if long_x else Vector3(w * 0.9, 0.03, ln), Transform3D(Basis(), Vector3(c.x, 0.02, c.z))])
+			continue
+		if look == "fountain":
+			per_room[k].append([Vector3(w, h, d), Transform3D(Basis(), c), true])
+			var kw := [int(f[0]), "water_f"]
+			if not per_room.has(kw):
+				per_room[kw] = []
+			per_room[kw].append([Vector3(w * 0.86, 0.04, d * 0.86), Transform3D(Basis(), Vector3(c.x, h + 0.01, c.z)), true])
+			per_room[k].append([Vector3(w * 0.16, h * 2.2, d * 0.16), Transform3D(Basis(), Vector3(c.x, h * 1.1, c.z)), true])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z)), true])
+			continue
+		if look == "car" or look == "ambulance":
+			# Body with a cabin on top, the long side along the bay; cars
+			# in a few paint colours.
+			if look == "car":
+				k = [int(f[0]), "car%d" % (absi(hash(rr.position)) % 4)]
+				if not per_room.has(k):
+					per_room[k] = []
 			var long_x := w > d
 			per_room[k].append([Vector3(w, h * 0.55, d), Transform3D(Basis(), Vector3(c.x, h * 0.275, c.z))])
 			var cab := Vector3(w * 0.5, h * 0.45, d * 0.84) if long_x else Vector3(w * 0.84, h * 0.45, d * 0.5)
@@ -544,6 +590,13 @@ func _build_floor() -> void:
 			if not per_room.has(kt):
 				per_room[kt] = []
 			per_room[kt].append([cab, Transform3D(Basis(), Vector3(c.x, h * 0.55 + cab.y / 2.0, c.z) + shift)])
+			if look == "ambulance":
+				# Box body behind a short cab, a light bar on the cab.
+				var kb := [int(f[0]), "amb_bar"]
+				if not per_room.has(kb):
+					per_room[kb] = []
+				var bar := Vector3(w * 0.14, 0.05, d * 0.7) if long_x else Vector3(w * 0.7, 0.05, d * 0.14)
+				per_room[kb].append([bar, Transform3D(Basis(), Vector3(c.x, h * 0.55 + cab.y + 0.03, c.z) + shift * 2.0)])
 			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z))])
 			continue
 		# Turned a little (or knocked askew), shrunk to stay in its box.
@@ -598,8 +651,14 @@ func _build_floor() -> void:
 		"box": Color(0.56, 0.5, 0.4), "bench": Color(0.44, 0.4, 0.36),
 		"stairs+": Color(0.46, 0.46, 0.48), "stairs-": Color(0.46, 0.46, 0.48), "lift": Color(0.62, 0.64, 0.68),
 		"car": Color(0.56, 0.58, 0.62), "car_top": Color(0.16, 0.17, 0.2),
+		"car0": Color(0.7, 0.7, 0.72), "car1": Color(0.5, 0.52, 0.55), "car2": Color(0.32, 0.34, 0.38), "car3": Color(0.4, 0.4, 0.42),
+		"steps": Color(0.62, 0.62, 0.64), "cheek": Color(0.5, 0.5, 0.52), "tree": Color(0.46, 0.46, 0.48),
+		"fountain": Color(0.6, 0.6, 0.62), "water_f": Color(0.3, 0.34, 0.38), "goal": Color(0.92, 0.92, 0.94),
+		"hoop": Color(0.4, 0.42, 0.45), "ambulance": Color(0.9, 0.9, 0.92), "amb_bar": Color(0.7, 0.7, 0.74),
 	}
 	for k in per_room:
+		if (per_room[k] as Array).is_empty():
+			continue
 		var look: String = k[1]
 		var col: Color = looks.get(look, looks[""])
 		if _day:
@@ -616,9 +675,12 @@ func _build_floor() -> void:
 	if omi:
 		omi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_build_rubble()
+	SiteBuilder.new(self).build()
 	for n in _floor_root.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 				if n.has_meta("shadow_only") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if n.has_meta("flat"):
+			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if _day and n.has_meta("shadow_only"):
 			# Sun shadows of walls about a storey's height, not 3 m.
 			(n as MeshInstance3D).scale.y = 0.5
@@ -923,6 +985,7 @@ func _build_site() -> void:
 	t_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var trees := 0
 	var area := out.grow(-500.0)
+	var street := SiteBuilder.street_band()
 	for k in 110:
 		var p := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
 		var clear := true
@@ -930,7 +993,7 @@ func _build_site() -> void:
 			if r.grow(80.0).has_point(p):
 				clear = false
 				break
-		if not clear or (FloorMap.YARD.has_area() and FloorMap.YARD.grow(120.0).has_point(p)):
+		if not clear or (FloorMap.YARD.has_area() and FloorMap.YARD.grow(120.0).has_point(p)) or street.grow(90.0).has_point(p):
 			continue
 		var sz := rng.randf_range(90.0, 200.0)
 		_quad(g_st, Rect2(p - Vector2(sz, sz) / 2.0, Vector2(sz, sz * rng.randf_range(0.6, 1.0))), rng.randf() * TAU, -0.01, 0.0)
@@ -2177,6 +2240,7 @@ func _overview() -> void:
 const DAY_FLOORS := {
 	"wood": Color(0.72, 0.58, 0.44), "tile": Color(0.8, 0.78, 0.72),
 	"check": Color(0.74, 0.72, 0.66), "concrete": Color(0.82, 0.79, 0.73),
+	"paving": Color(0.84, 0.78, 0.7), "asphalt": Color(0.7, 0.7, 0.7), "dirt": Color(0.8, 0.66, 0.5),
 }
 const DAY_LOOKS := {
 	"": Color(0.62, 0.52, 0.4), "rug": Color(0.55, 0.36, 0.3),
@@ -2190,6 +2254,10 @@ const DAY_LOOKS := {
 	"box": Color(0.74, 0.6, 0.42), "bench": Color(0.6, 0.48, 0.36),
 	"stairs+": Color(0.7, 0.68, 0.64), "stairs-": Color(0.7, 0.68, 0.64), "lift": Color(0.66, 0.68, 0.7),
 	"car": Color(0.62, 0.22, 0.2), "car_top": Color(0.2, 0.22, 0.26),
+	"car0": Color(0.84, 0.83, 0.8), "car1": Color(0.56, 0.59, 0.62), "car2": Color(0.24, 0.3, 0.4), "car3": Color(0.48, 0.2, 0.2),
+	"steps": Color(0.8, 0.77, 0.71), "cheek": Color(0.66, 0.62, 0.56), "tree": Color(0.62, 0.58, 0.52),
+	"fountain": Color(0.72, 0.68, 0.62), "water_f": Color(0.34, 0.46, 0.5), "goal": Color(0.95, 0.95, 0.93),
+	"hoop": Color(0.5, 0.52, 0.55), "ambulance": Color(0.93, 0.93, 0.9), "amb_bar": Color(0.86, 0.5, 0.2),
 }
 ## Unsearched rooms sit in shade; a cleared room opens up to the light.
 const DAY_SHADE := Color(0.5, 0.52, 0.6)
@@ -2202,7 +2270,7 @@ func _warm(c: Color) -> Color:
 func _sync_rooms_day(delta: float) -> void:
 	for i in _rooms.size():
 		var r := _rooms[i]
-		var on: bool = _all_lit or i == FloorMap.START or battle.room_cleared(i)
+		var on: bool = _all_lit or i == FloorMap.START or battle.room_cleared(i) or i in FloorMap.OUTDOOR
 		var lv: float = move_toward(r["level"], 1.0 if on else 0.0, delta * 0.8)
 		if lv == r["level"] and r.has("day_set"):
 			continue

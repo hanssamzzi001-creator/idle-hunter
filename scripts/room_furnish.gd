@@ -38,6 +38,8 @@ static func furnish(rooms: Array, i: int, furniture: Array, rng: RandomNumberGen
 		return furniture.size() > before
 	if _has(name, ["간호사 스테이션"]):
 		_station(ctx)
+	elif _has(name, ["카페"]):
+		_cafe(ctx)
 	elif _has(name, ["거실"]):
 		_living(ctx)
 	elif _has(name, ["학년", "교실", "음악실", "컴퓨터실"]):
@@ -52,13 +54,13 @@ static func furnish(rooms: Array, i: int, furniture: Array, rng: RandomNumberGen
 		_boss_office(ctx)
 	elif _has(name, ["업무", "사무", "교무실", "행정실", "경비실", "인쇄실", "사무소"]):
 		_desks(ctx)
-	elif _has(name, ["탕비실", "주방", "휴게실"]):
+	elif _has(name, ["탕비실", "주방", "휴게실", "경로당"]):
 		_kitchen(ctx)
 	elif _has(name, ["세탁실", "다용도실"]):
 		_laundry(ctx)
 	elif _has(name, ["침실", "아이방", "손님방", "작은방", "안방"]):
 		_bedroom(ctx)
-	elif _has(name, ["병실", "회복실", "중환자실", "격리실", "1인실"]):
+	elif _has(name, ["병실", "회복실", "중환자실", "격리실", "1인실", "응급"]):
 		_ward(ctx)
 	elif _has(name, ["수술실"]):
 		_surgery(ctx)
@@ -68,11 +70,11 @@ static func furnish(rooms: Array, i: int, furniture: Array, rng: RandomNumberGen
 		_lab(ctx)
 	elif _has(name, ["서버실"]):
 		_server(ctx)
-	elif _has(name, ["기계실", "발전기실", "보일러실", "전기실", "물탱크실"]):
+	elif _has(name, ["기계실", "발전기실", "보일러실", "전기실", "물탱크실", "정비실"]):
 		_machines(ctx)
 	elif _has(name, ["도서실", "서재"]):
 		_library(ctx)
-	elif _has(name, ["창고", "비품", "부품", "공구", "반품", "냉장", "냉동", "자료실", "기록실", "포장실", "검수실", "금고", "영안실", "린넨실", "오물실"]):
+	elif _has(name, ["창고", "비품", "부품", "공구", "반품", "냉장", "냉동", "자료실", "기록실", "포장실", "검수실", "금고", "영안실", "린넨실", "오물실", "편의점"]):
 		_storage(ctx)
 	else:
 		return false
@@ -411,6 +413,20 @@ static func _machines(ctx: Dictionary) -> void:
 		else:
 			_put(ctx, Rect2(p, sz), 1.0, "machine", 60.0)
 	_run(ctx, ctx["back"], 30.0, 80.0, 0.7, "", 30.0)
+
+
+## Counter along the back wall, small round tables with two chairs.
+static func _cafe(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var back: int = ctx["back"]
+	_put(ctx, _strip(r, back, 50.0, 40.0, _wall_len(r, back) - 80.0), 0.9, "counter")
+	var rng: RandomNumberGenerator = ctx["rng"]
+	for k in 10:
+		var p := Vector2(rng.randf_range(r.position.x + 60, r.end.x - 120), rng.randf_range(r.position.y + 60, r.end.y - 120))
+		var t := Rect2(p.snapped(Vector2(10, 10)), Vector2(56, 56))
+		if _put(ctx, t, 0.6, "round", 70.0):
+			_put(ctx, Rect2(t.position.x - 34.0, t.position.y + 15.0, 26, 26), 0.35, "chair", 4.0)
+			_put(ctx, Rect2(t.end.x + 8.0, t.position.y + 15.0, 26, 26), 0.35, "chair", 4.0)
 
 
 static func _library(ctx: Dictionary) -> void:

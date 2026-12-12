@@ -34,6 +34,10 @@ const SCALE := 0.75
 ## Ground around the building (before SCALE).
 const MARGIN := 160.0
 const PARKING := 7
+## Several buildings around an outdoor yard (단지).
+const COMPLEX := 8
+## Less bare ground round a complex: its fence is the edge of the site.
+const MARGIN_COMPLEX := 100.0
 
 ## Variant names, for debug output.
 const VARIANTS := {
@@ -45,15 +49,10 @@ const VARIANTS := {
 static var force_variant := -1
 
 
-static func generate(theme: int, g: float, seed_value: int, parking := false) -> Dictionary:
+static func generate(theme: int, g: float, seed_value: int, parking := false, complex := false) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
-	var t: Dictionary = MapGen.THEMES[theme]
-	var b := {
-		"rooms": [], "kinds": [], "links": [], "rng": rng, "t": t,
-		"counts": {"_i": 0}, "furn": [], "solids": [], "polys": [], "decals": [],
-		"boss": [], "name": t["name"],
-	}
+	var b := _blank(theme, rng)
 	g = clampf(g, 0.0, 1.0)
 	if parking:
 		_parking(b, g)
@@ -61,6 +60,34 @@ static func generate(theme: int, g: float, seed_value: int, parking := false) ->
 	var vs: Array = VARIANTS[theme]
 	var v := force_variant if force_variant >= 0 else rng.randi() % vs.size()
 	v = clampi(v, 0, vs.size() - 1)
+	if complex:
+		# The main building small, so the yard and a second building fit;
+		# a few tries, as outlines vary.
+		for k in 8:
+			rng.seed = seed_value + k * 1013
+			b = _blank(theme, rng)
+			_main(b, theme, v, g * 0.2)
+			if _complex(b, theme, v, g):
+				b["margin"] = MARGIN_COMPLEX
+				return _finish(b, COMPLEX)
+		# No fit: the plain plan instead.
+		rng.seed = seed_value
+		b = _blank(theme, rng)
+	_main(b, theme, v, g)
+	return _finish(b, 6)
+
+
+static func _blank(theme: int, rng: RandomNumberGenerator) -> Dictionary:
+	var t: Dictionary = MapGen.THEMES[theme]
+	return {
+		"rooms": [], "kinds": [], "links": [], "rng": rng, "t": t,
+		"counts": {"_i": 0}, "furn": [], "solids": [], "polys": [], "decals": [],
+		"boss": [], "name": t["name"], "outdoor": [],
+	}
+
+
+static func _main(b: Dictionary, theme: int, v: int, g: float) -> void:
+	var vs: Array = VARIANTS[theme]
 	b["variant"] = vs[v]
 	match theme:
 		0:
@@ -80,7 +107,6 @@ static func generate(theme: int, g: float, seed_value: int, parking := false) ->
 				_mart(b, g)
 		3: _hospital(b, g)
 		_: _school(b, g)
-	return _finish(b, 6)
 
 
 # --- Helpers -------------------------------------------------------------------
@@ -721,6 +747,261 @@ static func _parking(b: Dictionary, g: float) -> void:
 			ax += _m(6.0)
 
 
+# --- Complex (단지) -----------------------------------------------------------------
+# Several buildings around an outdoor yard, as real sites are: an
+# apartment block with its car park and management building, an office
+# on a plaza with a row of shops, a school on its playground with the
+# gym, a hospital with its ambulance bay and emergency wing, a logistics
+# centre with its truck yard. The yard is a room of its own (fenced, a
+# gate at the bottom); the main building's entrance opens onto it.
+
+## Yard per theme (and variant): [yard name, floor, gate name, annex name, annex rooms].
+const YARDS := {
+	"0": [["단지 주차장", "asphalt", "단지 정문", "관리동", ["관리사무소", "경로당"]],
+			["단지 주차장", "asphalt", "단지 정문", "상가동", ["편의점", "세탁실"]]],
+	"1": [["앞 광장", "paving", "광장 입구", "상가동", ["카페", "편의점"]]],
+	"2": [["트럭 야드", "concrete", "출입 게이트", "정비동", ["경비실", "정비실"]]],
+	"2m": [["마트 주차장", "asphalt", "주차장 입구", "상가동", ["카페", "세탁실"]]],
+	"3": [["응급차 진입로", "asphalt", "병원 정문", "응급센터", ["응급 병상", "처치실"]]],
+	"4": [["운동장", "dirt", "교문", "체육관", []]],
+}
+
+
+static func _complex(b: Dictionary, theme: int, v: int, g: float) -> bool:
+	var rng: RandomNumberGenerator = b["rng"]
+	var rooms: Array = b["rooms"]
+	var ent: Rect2 = rooms[0][0]
+	var bounds: Rect2 = ent
+	for r in rooms:
+		bounds = bounds.merge(r[0])
+	# The yard runs along the front; nothing may hang below the entrance.
+	if bounds.end.y > ent.end.y + 1.0:
+		return false
+	var key := str(theme) + ("m" if theme == 2 and v == 1 else "")
+	var opts: Array = YARDS[key]
+	var y: Array = opts[rng.randi() % opts.size()]
+	var gym: bool = (y[4] as Array).is_empty()
+	var top := ent.end.y
+	# Annex: the smallest bounding box wins, so it tucks into a notch of
+	# the main building's outline when there is one (T and L shapes),
+	# otherwise it stands beside it. Sizes shrink until the whole site
+	# fits the screen budget.
+	var sizes: Array = [[12.0, 9.0], [10.0, 8.0], [8.0, 7.0]] if gym else [[9.0, 8.0], [7.5, 7.0], [6.5, 6.5]]
+	var best := Rect2()
+	var best_area := INF
+	var pd := 0.0
+	for depth in [_q(9.5 + 1.5 * g), 8.5, 7.5]:
+		for sz in sizes:
+			var aw := _m(float(sz[0]))
+			var ah := _m(float(sz[1]))
+			var x := MapGen._snap(bounds.position.x - aw)
+			while x <= bounds.end.x:
+				var cand := Rect2(x, top - ah, aw, ah)
+				var ok := true
+				for r in rooms:
+					if (r[0] as Rect2).intersects(cand):
+						ok = false
+						break
+				if ok:
+					var all := bounds.merge(cand)
+					all.size.y += _m(depth + 2.6 + 3.0)
+					var px := all.size * SCALE + Vector2(MARGIN_COMPLEX, MARGIN_COMPLEX) * (1.0 + SCALE)
+					var area := px.x * px.y
+					# Prefer a notch or right against the building.
+					var touch := absf(cand.end.x - bounds.position.x) < 1.0 or absf(cand.position.x - bounds.end.x) < 1.0 or bounds.intersects(cand)
+					if not touch:
+						area += 1e6
+					if area < best_area:
+						best_area = area
+						best = cand
+						pd = depth
+				x += 40.0
+		if best_area <= FloorMap.MAX_SCREENS * 720.0 * 1280.0:
+			break
+	if best_area > FloorMap.MAX_SCREENS * 720.0 * 1280.0:
+		return false
+	var x0 := minf(bounds.position.x, best.position.x)
+	var x1 := maxf(bounds.end.x, best.end.x)
+	var yard := Rect2(x0, top, x1 - x0, _m(pd))
+	# The gate somewhere along the bottom fence, away from the main door
+	# so the way in crosses the yard.
+	var gw := _m(4.0)
+	var gx := MapGen._snap(rng.randf_range(x0 + _m(1.5), x1 - _m(1.5) - gw))
+	for k in 8:
+		if absf(gx + gw / 2.0 - ent.get_center().x) > _m(6.0):
+			break
+		gx = MapGen._snap(rng.randf_range(x0 + _m(1.5), x1 - _m(1.5) - gw))
+	var gate := Rect2(gx, yard.end.y, gw, _m(2.6))
+	# New tree: gate (0) -> yard (1, root) -> old entrance (2) -> old hall (3).
+	var out: Array = []
+	var gs := MapPlans._shared(gate, yard)
+	out.append([gate, y[2], "paving", Vector2(MapGen._snap((gs[2] + gs[3]) / 2.0), gs[1]), 1])
+	out.append([yard, y[0], y[1], Vector2(-1, -1), -1])
+	for r in rooms:
+		var nr: Array = (r as Array).duplicate()
+		nr[4] = int(nr[4]) + 2 if int(nr[4]) >= 0 else -1
+		out.append(nr)
+	out[3][3] = rooms[0][3]
+	out[3][4] = 2
+	out[2][3] = Vector2(MapGen._snap(ent.get_center().x), ent.end.y)
+	out[2][4] = 1
+	b["rooms"] = out
+	var kinds: Array = ["gate", "yard"]
+	kinds.append_array(b["kinds"])
+	b["kinds"] = kinds
+	for f in b["furn"]:
+		f[0] = int(f[0]) + 2
+	for d in b["decals"]:
+		d[0] = int(d[0]) + 2
+	for pl in b["polys"]:
+		pl[2] = int(pl[2]) + 2
+	var boss: Array = []
+	for i in b["boss"]:
+		boss.append(int(i) + 2)
+	b["boss"] = boss
+	b["outdoor"] = [0, 1]
+	b["variant"] = "%s 단지" % b.get("variant", b["name"])
+	# The second building on the yard, beside the main one.
+	var annex := best
+	var ax := annex.position.x
+	var aw_m := annex.size.x / M
+	var annex_door := Vector2.INF
+	if gym:
+		var gi := _room(b, annex, y[3], "wood", 1, "gym")
+		annex_door = b["rooms"][gi][3]
+		_gym(b, gi)
+	else:
+		var lob := _room(b, Rect2(ax, top - _m(2.2), annex.size.x, _m(2.2)), "%s 복도" % y[3], "tile", 1, "small")
+		annex_door = b["rooms"][lob][3]
+		var specs: Array = [[y[4][0], aw_m / 2.0, "tile"], [y[4][1], aw_m / 2.0, "tile"]]
+		_fill(specs, aw_m)
+		_strip_rooms(b, lob, specs, ax, func(p: float, l: float) -> Rect2: return Rect2(p, annex.position.y, l, annex.size.y - _m(2.2)))
+	_yard_props(b, theme, key, yard, [out[0][3], out[2][3], annex_door])
+	return true
+
+
+## Lines of a court on the gym floor, a hoop at each end.
+static func _gym(b: Dictionary, i: int) -> void:
+	var r: Rect2 = b["rooms"][i][0]
+	var c := r.grow(-_m(1.2))
+	for e in [Rect2(c.position, Vector2(c.size.x, 6)), Rect2(Vector2(c.position.x, c.end.y - 6), Vector2(c.size.x, 6)),
+			Rect2(c.position, Vector2(6, c.size.y)), Rect2(Vector2(c.end.x - 6, c.position.y), Vector2(6, c.size.y)),
+			Rect2(Vector2(c.get_center().x - 3, c.position.y), Vector2(6, c.size.y))]:
+		_decal(b, i, e, "paint")
+	var mid := c.get_center()
+	_decal(b, i, Rect2(mid - Vector2(_m(1.8), _m(1.8)), Vector2(_m(3.6), _m(3.6))), "ring")
+	for sx in [c.position.x + 20.0, c.end.x - 20.0 - _m(0.5)]:
+		_furn(b, i, Rect2(sx, mid.y - _m(0.9), _m(0.5), _m(1.8)), 1.2, "hoop")
+
+
+## Cars, planters, benches, trucks or goals on the yard, leaving a lane
+## in front of every door and a drive aisle through the middle.
+static func _yard_props(b: Dictionary, theme: int, key: String, yard: Rect2, doors: Array) -> void:
+	var rng: RandomNumberGenerator = b["rng"]
+	var furn: Array = b["furn"]
+	var lanes: Array = []
+	for d in doors:
+		lanes.append(Rect2((d as Vector2) - Vector2(_m(1.8), _m(3.4)), Vector2(_m(3.6), _m(6.8))))
+	var free := func(r: Rect2) -> bool:
+		for l in lanes:
+			if (l as Rect2).intersects(r):
+				return false
+		for f in furn:
+			if int(f[0]) == 1 and (f[1] as Rect2).grow(30.0).intersects(r):
+				return false
+		return yard.grow(-24.0).encloses(r)
+	# Entrance steps in front of the main door and the annex door: three
+	# treads and low side walls (the building sits a little higher).
+	for d in doors.slice(1):
+		var dv: Vector2 = d
+		var sw := _m(3.0)
+		_furn(b, 1, Rect2(dv.x - sw / 2.0, dv.y + 4.0, sw, _m(1.1)), 0.03, "steps")
+		_furn(b, 1, Rect2(dv.x - sw / 2.0 - _m(0.4), dv.y + 4.0, _m(0.4), _m(1.1)), 0.45, "cheek")
+		_furn(b, 1, Rect2(dv.x + sw / 2.0, dv.y + 4.0, _m(0.4), _m(1.1)), 0.45, "cheek")
+	var row_bottom := Rect2(yard.position.x, yard.end.y - _m(5.4), yard.size.x, _m(5.4))
+	# A shallow yard keeps only the fence row, so the aisle stays open.
+	var row_top := Rect2(yard.position.x, yard.position.y, yard.size.x, _m(2.2) if yard.size.y >= _m(9.0) else 0.0)
+	match key:
+		"0", "2m", "3":
+			# Bays along the fence: 2.5 m wide, 5 m deep, lines painted.
+			var amb := key == "3"
+			var bay := 3.2 if amb else 2.5
+			var x := row_bottom.position.x + _m(1.0)
+			while x + _m(bay) < row_bottom.end.x - _m(1.0):
+				var cell := Rect2(x, row_bottom.position.y, _m(bay), _m(5.0))
+				var ok := true
+				for l in lanes:
+					if (l as Rect2).intersects(cell):
+						ok = false
+				if ok:
+					_decal(b, 1, Rect2(x - 3.0, cell.position.y + 10.0, 6.0, cell.size.y - 20.0), "paint")
+					_decal(b, 1, Rect2(x + _m(bay) - 3.0, cell.position.y + 10.0, 6.0, cell.size.y - 20.0), "paint")
+					if rng.randf() < (0.8 if amb else 0.6):
+						var cs := Vector2(150.0, 360.0) if amb else Vector2(120.0, 300.0)
+						var car := Rect2(cell.get_center() - cs / 2.0 + Vector2(0, 8), cs)
+						if free.call(car):
+							_furn(b, 1, car, 0.75 if amb else 0.6, "ambulance" if amb else "car")
+				x += _m(bay)
+			if amb:
+				_decal(b, 1, Rect2(doors[1].x - _m(3.0), yard.position.y + _m(1.4), _m(6.0), _m(3.0)), "hatch")
+		"1":
+			# A fountain and benches on the plaza.
+			var fc := Vector2(yard.get_center().x, row_bottom.get_center().y)
+			for k in 6:
+				var fr := Rect2(fc - Vector2(_m(1.7), _m(1.7)), Vector2(_m(3.4), _m(3.4)))
+				if free.call(fr):
+					_furn(b, 1, fr, 0.45, "fountain")
+					break
+				fc.x = rng.randf_range(yard.position.x + _m(3.0), yard.end.x - _m(3.0))
+			var x := row_bottom.position.x + _m(1.2)
+			while x < row_bottom.end.x - _m(2.0):
+				var bench := Rect2(x, row_bottom.end.y - _m(1.2), _m(1.8), _m(0.6))
+				if free.call(bench):
+					_furn(b, 1, bench, 0.45, "bench")
+				x += _m(4.5)
+		"2":
+			# Trailers parked along the fence, pallets by them.
+			var x := row_bottom.position.x + _m(1.0)
+			while x + _m(9.0) < row_bottom.end.x:
+				var tr := Rect2(x, row_bottom.position.y + _m(1.2), _m(9.0), _m(2.5))
+				if free.call(tr) and rng.randf() < 0.85:
+					_furn(b, 1, tr, 1.1, "container")
+					x += _m(10.5)
+				else:
+					var pal := Rect2(x + _m(0.4), row_bottom.position.y + _m(2.0), _m(1.2), _m(1.0))
+					if free.call(pal):
+						_furn(b, 1, pal, 0.5, "pallet")
+					x += _m(2.0)
+		"4":
+			# Field lines, a goal at each end, a stand of steps by the school.
+			var f := yard.grow(-_m(1.2))
+			for e in [Rect2(f.position, Vector2(f.size.x, 6)), Rect2(Vector2(f.position.x, f.end.y - 6), Vector2(f.size.x, 6)),
+					Rect2(f.position, Vector2(6, f.size.y)), Rect2(Vector2(f.end.x - 6, f.position.y), Vector2(6, f.size.y))]:
+				_decal(b, 1, e, "paint")
+			_decal(b, 1, Rect2(f.get_center() - Vector2(_m(2.0), _m(2.0)), Vector2(_m(4.0), _m(4.0))), "ring")
+			_decal(b, 1, Rect2(Vector2(f.get_center().x - 3, f.position.y), Vector2(6, f.size.y)), "paint")
+			for gx in [f.position.x + _m(0.6), f.end.x - _m(1.2)]:
+				var goal := Rect2(gx, f.get_center().y - _m(1.6), _m(0.6), _m(3.2))
+				if free.call(goal):
+					_furn(b, 1, goal, 1.0, "goal")
+			var x := row_top.position.x + _m(1.0)
+			while row_top.size.y > 0.0 and x + _m(4.0) < row_top.end.x - _m(1.0):
+				var st := Rect2(x, row_top.position.y + 6.0, _m(4.0), _m(1.6))
+				if free.call(st) and rng.randf() < 0.7:
+					_furn(b, 1, st, 0.6, "stairs-")
+				x += _m(4.6)
+	# Planters with a tree along the building front and the fence.
+	for k in 14:
+		var top_row := k % 2 == 0
+		if top_row and row_top.size.y <= 0.0:
+			continue
+		var band := row_top if top_row else row_bottom
+		var p := Vector2(rng.randf_range(band.position.x + _m(1.0), band.end.x - _m(2.4)), band.position.y + (_m(0.6) if top_row else band.size.y - _m(2.0)))
+		var pr := Rect2(p.snapped(Vector2(10, 10)), Vector2(_m(1.4), _m(1.4)))
+		if free.call(pr):
+			_furn(b, 1, pr, 0.5, "tree")
+
+
 # --- Finish ----------------------------------------------------------------------
 
 static func _finish(b: Dictionary, plan: int) -> Dictionary:
@@ -753,7 +1034,7 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 		match kinds[i]:
 			"racks":
 				MapPlans._rack_rows(b, i, furniture)
-			"hall", "store", "parking", "ramp":
+			"hall", "store", "parking", "ramp", "yard", "gate", "gym":
 				pass
 			"dock":
 				_dock_props(b, i, furniture)
@@ -765,7 +1046,8 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 	var bounds: Rect2 = rooms[0][0]
 	for r in rooms:
 		bounds = bounds.merge(r[0])
-	var shift := -bounds.position + Vector2(MARGIN, MARGIN)
+	var mg: float = b.get("margin", MARGIN)
+	var shift := -bounds.position + Vector2(mg, mg)
 	for r in rooms:
 		r[0] = Rect2((r[0] as Rect2).position + shift, (r[0] as Rect2).size)
 		if r[3] != Vector2(-1, -1):
@@ -793,12 +1075,12 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 		var wgt := 1
 		if i == 0 or i == boss or kinds[i] in ["stairs", "lift", "small", "ramp"] or a < 60000.0:
 			wgt = 0
-		elif kinds[i] in ["hall", "open", "racks", "store", "parking", "dock"]:
+		elif kinds[i] in ["hall", "open", "racks", "store", "parking", "dock", "yard", "gym"]:
 			wgt = 2
 		weights.append(wgt)
 	# Plans are laid out at M px per meter so the furniture fits, then the
 	# whole floor shrinks to the game's scale next to the survivor.
-	_scale_all(rooms, furniture, out_links, solids, polys, decals, SCALE)
+	_scale_all(rooms, furniture, out_links, solids, polys, decals, SCALE, mg)
 	bounds = Rect2(bounds.position * SCALE, bounds.size * SCALE)
 	var br: Rect2 = rooms[boss][0]
 	var boss_at := _clear_spot(br, boss, furniture, solids)
@@ -806,7 +1088,7 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 	return {
 		"name": name,
 		"variant": b.get("variant", "지하주차장"),
-		"size": ((bounds.size + Vector2(MARGIN, MARGIN) * 2.0 * SCALE) / 10.0).ceil() * 10.0,
+		"size": ((bounds.size + Vector2(mg, mg) * 2.0 * SCALE) / 10.0).ceil() * 10.0,
 		"rooms": rooms,
 		"weights": weights,
 		"boss": boss_at,
@@ -818,6 +1100,7 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 		"decals": decals,
 		"plan": plan,
 		"real": true,
+		"outdoor": b.get("outdoor", []),
 	}
 
 
@@ -834,8 +1117,8 @@ static func _sc_free(r: Rect2, k: float) -> Rect2:
 	return Rect2((r.position * k).snapped(Vector2(2, 2)), (r.size * k).snapped(Vector2(2, 2)))
 
 
-static func _scale_all(rooms: Array, furniture: Array, links: Array, solids: Array, polys: Array, decals: Array, k: float) -> void:
-	var off := Vector2(MARGIN, MARGIN)
+static func _scale_all(rooms: Array, furniture: Array, links: Array, solids: Array, polys: Array, decals: Array, k: float, mg := MARGIN) -> void:
+	var off := Vector2(mg, mg)
 	for r in rooms:
 		r[0] = _sc_rect(r[0], k)
 		if r[3] != Vector2(-1, -1):
@@ -922,7 +1205,7 @@ static func _corner_cuts(b: Dictionary, furniture: Array) -> void:
 		if made >= 7:
 			break
 		var r: Rect2 = rooms[i][0]
-		if b["kinds"][i] in ["stairs", "lift", "small"]:
+		if b["kinds"][i] in ["stairs", "lift", "small", "yard", "gate"]:
 			continue
 		var keep: Array = MapGen._doors_of(rooms, i)
 		keep.append_array(_link_points(b["links"], r))

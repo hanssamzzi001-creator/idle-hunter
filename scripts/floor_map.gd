@@ -65,6 +65,8 @@ static var RUBBLE: Array = []
 ## The floor follows a real building's plan (RealPlans): decor keeps to
 ## wear and tear instead of reshaping rooms.
 static var REAL := false
+## Rooms that are open ground (a complex's yard and gate): fenced, no roof.
+static var OUTDOOR: Array = []
 ## POLYS height that marks a corner cut off the building's outline:
 ## outside ground, a wall along its slanted or curved side.
 const CUT_H := 4.0
@@ -528,6 +530,7 @@ static func _apply(l: Dictionary, theme: int) -> void:
 	DECALS = (l.get("decals", []) as Array).duplicate(true)
 	RUBBLE.clear()
 	REAL = bool(l.get("real", false))
+	OUTDOOR = (l.get("outdoor", []) as Array).duplicate()
 	_poly_grown.clear()
 	# Wide openings between corridor pieces of a generated plan.
 	BREACHES = (l.get("links", []) as Array).duplicate(true)

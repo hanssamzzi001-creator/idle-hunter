@@ -345,7 +345,7 @@ func _follow(delta: float, snap := false) -> void:
 	var want := hero.position - Vector2(360, 640)
 	want.x = clampf(want.x, -20.0, FloorMap.SIZE.x - 700.0)
 	# Extra room past the bottom edge so the yard clears the bottom buttons.
-	want.y = clampf(want.y, -AREA_TOP - 20.0, FloorMap.SIZE.y - AREA_BOTTOM + 260.0)
+	want.y = clampf(want.y, -AREA_TOP - 20.0, FloorMap.SIZE.y - AREA_BOTTOM + 420.0)
 	scroll = want if snap else scroll.lerp(want, minf(delta * 4.0, 1.0))
 	_world2d.position = -scroll
 
