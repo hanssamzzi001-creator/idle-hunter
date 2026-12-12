@@ -33,7 +33,11 @@ func _on_pressed() -> void:
 
 
 func _process(_delta: float) -> void:
-	var st := "%s/%.2f/%s" % [battle.skill_unlocked(key), battle.skill_cooldown_ratio(key), battle.skill_active(key)]
+	# Redraw on every pie step and every whole second left, and once more
+	# when the cooldown ends (a ratio rounded to 0.00 used to leave the
+	# last "1" on the button).
+	var left: float = battle.skill_cd[key]
+	var st := "%s/%.2f/%d/%s/%s" % [battle.skill_unlocked(key), battle.skill_cooldown_ratio(key), ceili(left), left > 0.0, battle.skill_active(key)]
 	if st != _state:
 		_state = st
 		queue_redraw()
@@ -63,7 +67,7 @@ func _draw() -> void:
 			pts.append(c + Vector2(cos(a), sin(a)) * (r - 4.0))
 		if pts.size() >= 3:
 			draw_colored_polygon(pts, Color(0, 0, 0, 0.72))
-		var secs := ceili(cd * float(info["cd"]))
+		var secs := ceili(float(battle.skill_cd[key]))
 		_text(str(secs), c + Vector2(0, -6), 32, UiKit.WHITE)
 	var caption := str(info["name"]) if built else Balance.stage_label(int(info["unlock"]))
 	_text(caption, c + Vector2(0, r * 0.62), 15, UiKit.WHITE if built else Color(1, 1, 1, 0.5))
