@@ -2,8 +2,9 @@ class_name BagScreen
 extends MenuScreen
 ## 가방: the worn gun (or armor piece) on a card with its random options,
 ## the bag of dropped items below. Tap a bag item to look at it and wear
-## it; 합성 merges three of the same grade into the next grade. Gun parts
-## (총열·탄창·조준경·소음기) sit between the card and the bag.
+## it. Gun parts (총열·탄창·조준경·소음기) sit under the card; then the
+## merge banner: 한 번에 합성 merges every three identical items of a grade
+## (best one kept) and the 자동 합성 switch does it while hunting.
 
 const CARD_Y := 196.0
 const ARMOR_CARD_Y := 304.0
@@ -14,6 +15,7 @@ const ARMOR_ART := 124.0
 const ARMOR_OPTS_Y := 56.0 + ARMOR_ART + 6.0
 ## The bag fills down to just above the big button.
 const GRID_BOTTOM := 1136.0
+const BANNER_H := 96.0
 
 var _tab := 0
 ## Item on the card (-1 = the worn one) and the armor slot shown.
@@ -40,7 +42,8 @@ var _scroll: ScrollContainer
 var _note := ""
 var _note_t := 0.0
 var detail := WeaponDetail.new()
-var merger := MergeScreen.new()
+var result := MergeResult.new()
+var _banner: PanelContainer
 
 
 func _init() -> void:
@@ -63,6 +66,8 @@ func _init() -> void:
 	_info = UiKit.label("", 20, UiKit.DIM)
 	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(_info)
+	_banner = PanelContainer.new()
+	add_child(_banner)
 	_chips = Control.new()
 	_chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_chips)
@@ -78,19 +83,13 @@ func _init() -> void:
 	action.pressed.connect(_act)
 	detail.position = Vector2.ZERO
 	add_child(detail)
-	add_child(merger)
-	merger.merged.connect(func(id: int) -> void:
-		var it := GameState.item_by_id(id)
-		_view = id
-		_note = "%s등급 %s 합성 완료!" % [Balance.GRADE_LETTERS[int(it["grade"])], GameState.item_name(it)]
-		_note_t = 2.5
-		refresh())
+	add_child(result)
 
 
 func open() -> void:
 	_view = -1
 	_part = ""
-	merger.visible = false
+	result.visible = false
 	refresh()
 
 
@@ -182,8 +181,6 @@ func _process(delta: float) -> void:
 func refresh() -> void:
 	var gs := GameState
 	style_tabs(_tabs, _tab)
-	if merger.visible:
-		merger.refresh()
 	_info.text = _note if _note_t > 0.0 else "고철 %d  ·  가방 %d / %d" % [gs.scrap, gs.items.size(), Balance.BAG_MAX]
 	_info.add_theme_color_override("font_color", UiKit.GOLD if _note_t > 0.0 else UiKit.DIM)
 	var it := _shown()
@@ -196,6 +193,8 @@ func refresh() -> void:
 	_build_row(y)
 	if _tab == 0:
 		y += 102.0
+	_build_banner(y)
+	y += BANNER_H + 10.0
 	UiKit.place(_grid_title, at(28, y + 2), Vector2(420, 30))
 	UiKit.place(_info, at(376, y + 4), Vector2(320, 30))
 	_build_chips(y + 40)
@@ -250,13 +249,6 @@ func _build_card(it: Dictionary) -> void:
 		sal.position = Vector2(bx, 20)
 		sal.pressed.connect(_salvage.bind(int(it["id"])))
 		_body.add_child(sal)
-		bx -= 10.0
-	var mg := _small_button("합성", Color("2a2a30"), gc)
-	bx -= 96.0
-	mg.position = Vector2(bx, 20)
-	mg.disabled = g >= Balance.GRADE_LETTERS.size() - 1
-	mg.pressed.connect(func() -> void: merger.open(int(it["id"])))
-	_body.add_child(mg)
 
 	var y := 88.0
 	if it["kind"] == "gun":
@@ -306,12 +298,109 @@ func _build_card(it: Dictionary) -> void:
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_body.add_child(col)
 	for o in it["opts"]:
-		col.add_child(MergeScreen._opt_row(str(it["kind"]), o, ""))
+		col.add_child(opt_row(str(it["kind"]), o, ""))
 	# The next grade that opens one more line.
 	for ng in range(g + 1, Balance.OPT_LINES.size()):
 		if Balance.OPT_LINES[ng] > it["opts"].size():
 			col.add_child(UiKit.label("□  %s등급이 되면 %d번째 옵션이 열려요" % [Balance.GRADE_LETTERS[ng], it["opts"].size() + 1], 19, Color(1, 1, 1, 0.38)))
 			break
+
+
+## The merge banner: how many sets can merge, 한 번에 합성, and the
+## 자동 합성 switch.
+func _build_banner(y: float) -> void:
+	var gs := GameState
+	for c in _banner.get_children():
+		c.queue_free()
+	var sets := gs.merge_sets()
+	var on := sets > 0
+	_banner.add_theme_stylebox_override("panel", UiKit.box(Color("221c10") if on else UiKit.TILE, 18, 0, 2, UiKit.GOLD if on else UiKit.LINE))
+	UiKit.place(_banner, at(24, y), Vector2(672, BANNER_H))
+	var box := Control.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner.add_child(box)
+	var t := UiKit.label("합성할 수 있는 장비 %d묶음" % sets if on else "합성할 장비 없음", 23, UiKit.GOLD if on else Color("c8c8d0"))
+	t.position = Vector2(18, 8)
+	box.add_child(t)
+	var sub := UiKit.label("같은 장비 3개 → 한 등급 위, 좋은 것이 남아요" if on else "같은 장비·같은 등급 3개를 모으면 합성돼요", 17, UiKit.DIM)
+	sub.position = Vector2(18, 38)
+	box.add_child(sub)
+	var al := UiKit.label("자동 합성", 19, Color("e0e0e6"))
+	al.position = Vector2(18, 63)
+	box.add_child(al)
+	var sw := _switch(gs.auto_merge)
+	sw.position = Vector2(112, 62)
+	sw.pressed.connect(func() -> void:
+		gs.auto_merge = not gs.auto_merge
+		if gs.auto_merge:
+			_merge_now()
+		else:
+			refresh())
+	box.add_child(sw)
+	var b := Button.new()
+	b.text = "한 번에 합성"
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 25)
+	UiKit.style_button(b, UiKit.GOLD if on else Color("2a2a30"), 32)
+	b.add_theme_color_override("font_color", Color("111114"))
+	b.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.35))
+	b.disabled = not on
+	UiKit.place(b, Vector2(672 - 16 - 214, 16), Vector2(214, 64))
+	b.pressed.connect(_merge_now)
+	box.add_child(b)
+
+
+## 자동 합성 while the bag is open: a line on the info text, no popup.
+func note_auto(res: Array) -> void:
+	var it: Dictionary = res[-1]["item"]
+	_note = "자동 합성 · %s등급 %s!" % [Balance.GRADE_LETTERS[int(it["grade"])], GameState.item_name(it)]
+	_note_t = 2.5
+	refresh()
+
+
+func _merge_now() -> void:
+	var res := GameState.merge_all()
+	_view = -1
+	refresh()
+	if not res.is_empty():
+		result.show_results(res)
+
+
+## A small on/off pill (green when on).
+func _switch(on: bool) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.size = Vector2(58, 30)
+	for st in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(st, UiKit.box(Color("34c759") if on else Color("3a3a42"), 15, 0))
+	var knob := Panel.new()
+	knob.add_theme_stylebox_override("panel", UiKit.box(Color.WHITE, 12, 0))
+	knob.size = Vector2(24, 24)
+	knob.position = Vector2(31 if on else 3, 3)
+	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(knob)
+	var st := UiKit.label("켜짐" if on else "꺼짐", 16, Color("8fe0a6") if on else UiKit.DIM)
+	st.position = Vector2(66, 3)
+	b.add_child(st)
+	return b
+
+
+static func opt_row(kind: String, o: Array, tail: String) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.custom_minimum_size = Vector2(0, 29)
+	var gc := Balance.grade_color(int(o[1]))
+	var letter := UiKit.label(Balance.GRADE_LETTERS[int(o[1])], 18, Color("111114"))
+	letter.add_theme_stylebox_override("normal", UiKit.box(gc, 7, 0))
+	letter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	letter.custom_minimum_size = Vector2(38, 28)
+	row.add_child(letter)
+	var t := UiKit.label(Balance.opt_text(kind, o[0], float(o[2])), 22, gc)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(t)
+	if tail != "":
+		row.add_child(UiKit.label(tail, 18, UiKit.DIM))
+	return row
 
 
 func _gun_input(e: InputEvent, id: int) -> void:
@@ -393,11 +482,10 @@ func _build_grid() -> void:
 	for c in _grid.get_children():
 		c.queue_free()
 	var mine := []
-	var count := {}
+	var count := gs.merge_counts()
 	for it in gs.items:
 		if (gs.item_group(it) == "gun") == (_tab == 0):
 			mine.append(it)
-			count[int(it["grade"])] = int(count.get(int(it["grade"]), 0)) + 1
 	var total := mine.size()
 	var f: String = _filter[_tab]
 	if f != "all":
@@ -413,15 +501,12 @@ func _build_grid() -> void:
 	for c in _grid_title.get_children():
 		c.queue_free()
 	_grid_title.text = "가방 · %s %d개" % ["총" if _tab == 0 else "방어구", total]
-	var hint := UiKit.label("● 3개 모이면 합성", 17, UiKit.GOLD)
-	hint.position = Vector2(_grid_title.get_theme_font("font").get_string_size(_grid_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x + 14, 5)
-	_grid_title.add_child(hint)
 	var shown := _shown()
 	for it in mine:
 		var id := int(it["id"])
 		var sel := not shown.is_empty() and id == int(shown["id"]) and _part == ""
-		var can := int(count[int(it["grade"])]) >= Balance.MERGE_COUNT and int(it["grade"]) < Balance.GRADE_LETTERS.size() - 1
-		var cell := ItemCell.new(it, sel, gs.is_worn(id), can)
+		var same: int = count[gs.gear_entry(it) + "|" + str(it["grade"])].size() if gs.grade_can_rise(int(it["grade"])) else 0
+		var cell := ItemCell.new(it, sel, gs.is_worn(id), same)
 		cell.pressed.connect(_pick_item.bind(id))
 		_grid.add_child(cell)
 
