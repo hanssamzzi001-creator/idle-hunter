@@ -446,6 +446,7 @@ func _build_floor() -> void:
 		var m := _room_mat(textures[kind], DAY_FLOORS.get(kind, Color(0.8, 0.77, 0.72)) if _day else Color.WHITE)
 		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root).layers = room_layer(i)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
+	_build_site()
 	if FloorMap.YARD.has_area():
 		# The street outside: dark asphalt in a dim street light.
 		var street := _room_mat(_floor_texture("concrete"), Color("8a8478") if _day else Color("6a6a70"))
@@ -672,6 +673,8 @@ func _build_polys() -> void:
 	for pl in FloorMap.POLYS:
 		var pts: PackedVector2Array = pl[0]
 		var h: float = pl[1]
+		if is_equal_approx(h, FloorMap.CUT_H):
+			continue  # drawn as outside ground (_build_site); its wall comes from FloorMap.walls()
 		if h >= 2.0:
 			any_wall = true
 			var grown := Geometry2D.offset_polygon(pts, 5.0, Geometry2D.JOIN_MITER)
@@ -870,6 +873,87 @@ var _lamp_mat: StandardMaterial3D
 
 
 ## Flat quads over the floor at height y (field rects), merged in one mesh.
+## The ground around the building, so its outline reads: bare earth,
+## a paved strip hugging the walls (it follows every wing, notch and cut
+## corner), patches of grass and tree tops in the open. All flat quads
+## in three meshes, no lights.
+func _build_site() -> void:
+	var site := _room_mat(_floor_texture("concrete"), Color("7f7564") if _day else Color("1e1e22"))
+	site.emission_energy_multiplier = 0.1
+	var out := Rect2(Vector2.ZERO, FloorMap.SIZE).grow(900.0)
+	_flat([out], -0.03, site, 2.4).layers = room_layer(FloorMap.START)
+	var pave := _room_mat(_floor_texture("tile"), Color("a59d8c") if _day else Color("2c2c31"))
+	pave.emission_energy_multiplier = 0.1
+	var strips: Array = []
+	for r in FloorMap.ROOMS:
+		strips.append(r.grow(44.0))
+	_flat(strips, -0.02, pave, 1.2).layers = room_layer(FloorMap.START)
+	# Cut corners show the paving.
+	var cut_st := SurfaceTool.new()
+	cut_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var any_cut := false
+	for pl in FloorMap.POLYS:
+		if is_equal_approx(float(pl[1]), FloorMap.CUT_H):
+			any_cut = true
+			var pts: PackedVector2Array = pl[0]
+			var tri := Geometry2D.triangulate_polygon(pts)
+			for k in tri:
+				var g := ground(pts[k])
+				cut_st.set_normal(Vector3.UP)
+				cut_st.set_uv(Vector2(g.x, g.z) / 1.2)
+				cut_st.add_vertex(Vector3(g.x, 0.012, g.z))
+	if any_cut:
+		var mi := MeshInstance3D.new()
+		mi.mesh = cut_st.commit()
+		mi.material_override = pave
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.layers = room_layer(FloorMap.START)
+		_floor_root.add_child(mi)
+	# Grass and tree tops in the open, away from the walls and the street.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([FloorMap.NAME, FloorMap.SIZE])
+	var blot := _blot_texture()
+	var grass := _room_mat(blot, Color("626a48") if _day else Color("1c2119"))
+	grass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var crown := _room_mat(blot, Color("3c4a2c") if _day else Color("141912"))
+	crown.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var g_st := SurfaceTool.new()
+	g_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var t_st := SurfaceTool.new()
+	t_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var trees := 0
+	var area := out.grow(-500.0)
+	for k in 110:
+		var p := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
+		var clear := true
+		for r in FloorMap.ROOMS:
+			if r.grow(80.0).has_point(p):
+				clear = false
+				break
+		if not clear or (FloorMap.YARD.has_area() and FloorMap.YARD.grow(120.0).has_point(p)):
+			continue
+		var sz := rng.randf_range(90.0, 200.0)
+		_quad(g_st, Rect2(p - Vector2(sz, sz) / 2.0, Vector2(sz, sz * rng.randf_range(0.6, 1.0))), rng.randf() * TAU, -0.01, 0.0)
+		if trees < 24 and rng.randf() < 0.45:
+			var far := true
+			for r in FloorMap.ROOMS:
+				if r.grow(170.0).has_point(p):
+					far = false
+					break
+			if far:
+				var cs := rng.randf_range(130.0, 190.0)
+				_quad(t_st, Rect2(p - Vector2(cs, cs) / 2.0, Vector2(cs, cs)), rng.randf() * TAU, 2.2, 0.0)
+				_quad(t_st, Rect2(p - Vector2(cs, cs) * 0.3 + Vector2(20, -15), Vector2(cs, cs) * 0.6), rng.randf() * TAU, 2.3, 0.0)
+				trees += 1
+	for pair in [[g_st, grass], [t_st, crown]]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = (pair[0] as SurfaceTool).commit()
+		mi.material_override = pair[1]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.layers = room_layer(FloorMap.START)
+		_floor_root.add_child(mi)
+
+
 func _flat(rects: Array, y: float, mat: Material, tile := 1.0) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

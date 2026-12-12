@@ -31,11 +31,13 @@ const M := 80.0  # px per meter while laying out
 ## rooms and cars in step with them, with doors a bit wider than real as
 ## games usually make them.
 const SCALE := 0.75
+## Ground around the building (before SCALE).
+const MARGIN := 160.0
 const PARKING := 7
 
 ## Variant names, for debug output.
 const VARIANTS := {
-	0: ["복도식 아파트", "계단식 아파트"], 1: ["중심 코어 사무실"], 2: ["물류센터", "마트"],
+	0: ["복도식 아파트", "계단식 아파트"], 1: ["중심 코어 사무실", "ㄱ자 사무실"], 2: ["물류센터", "마트"],
 	3: ["병원 병동"], 4: ["편복도 학교"],
 }
 
@@ -66,7 +68,11 @@ static func generate(theme: int, g: float, seed_value: int, parking := false) ->
 				_apt_corridor(b, g)
 			else:
 				_apt_tower(b, g)
-		1: _office(b, g)
+		1:
+			if v == 0:
+				_office(b, g)
+			else:
+				_office_l(b, g)
 		2:
 			if v == 0:
 				_logistics(b, g)
@@ -189,11 +195,11 @@ const UNIT := [
 	# The master bedroom's door sits near the entry end of its wall,
 	# leaving the long wall free for the TV.
 	["안방", 9.4, 3.4, 12.0, 8.8, 1, "wood", [9.4, 4.2]],
-	["복도", 0.0, 3.4, 5.0, 5.0, 1, "wood"],
+	["복도", 0.0, 3.4, 5.0, 5.2, 1, "wood"],
 	["욕실", 3.0, 0.0, 5.0, 3.4, 4, "tile"],
 	["작은방", 0.0, 0.0, 3.0, 3.4, 4, "wood"],
-	["침실", 2.5, 5.0, 5.0, 8.8, 4, "wood"],
-	["아이방", 0.0, 5.0, 2.5, 8.8, 4, "wood"],
+	["침실", 2.5, 5.2, 5.0, 8.8, 4, "wood"],
+	["아이방", 0.0, 5.2, 2.5, 8.8, 4, "wood"],
 	["발코니", 0.0, 8.8, 12.0, 10.2, 1, "concrete"],
 ]
 
@@ -236,38 +242,70 @@ static func _unit(b: Dictionary, no: int, origin: Vector2, ax: Vector2, av: Vect
 ## 복도식: units in a row on an open corridor, stairs at both ends, lift
 ## lobby and caretaker's office by the entrance.
 static func _apt_corridor(b: Dictionary, g: float) -> void:
-	var n := 2 + int(roundf(2.0 * g))
+	var rng: RandomNumberGenerator = b["rng"]
 	var sw := 3.0
 	var cw := 2.2
-	var len_m := sw * 2.0 + n * UNIT_W
+	# 꺾인 판상형 (ㄱ): a second run of units up a corridor at one end.
+	var bent := rng.randf() < 0.65
+	var n := (1 + int(g > 0.3)) if bent else 2 + int(roundf(1.5 * g))
+	var n2 := 1 + int(g > 0.6)
+	var right := rng.randf() < 0.5
+	var len_m := sw + n * UNIT_W + (0.0 if bent else sw)
+	var x_off := 0.0
+	if bent and not right:
+		# Mirror: the bend at the left end, stairs at the right.
+		x_off = 0.0
+	b["variant"] = "꺾인 복도식 아파트" if bent else "복도식 아파트"
 	var mid := MapGen._snap(_m(len_m) / 2.0)
 	var hall := _start(b, Rect2(mid - _m(2.0), _m(cw), _m(4.0), _m(3.2)), "공동 현관",
 			_rm(0, 0, len_m, cw), "공용 복도", "concrete")
+	var no := 101
+	var x0 := sw if (not bent or right) else 0.0
 	for k in n:
-		var x0 := sw + k * UNIT_W
-		var flip := k % 2 == 1
-		var origin := Vector2(_m(x0), 0.0)
-		_unit(b, 101 + k, origin, Vector2(1, 0), Vector2(0, -1), hall, flip)
-	_room(b, _rm(0, -5.5, sw, 5.5), "계단실", "concrete", hall, "stairs")
-	_room(b, _rm(len_m - sw, -5.5, sw, 5.5), "계단실 2", "concrete", hall, "stairs")
+		_unit(b, no, Vector2(_m(x0 + k * UNIT_W), 0.0), Vector2(1, 0), Vector2(0, -1), hall, k % 2 == 1)
+		no += 1
+	if not bent or right:
+		_room(b, _rm(0, -5.5, sw, 5.5), "계단실", "concrete", hall, "stairs")
+	if not bent or not right:
+		_room(b, _rm(len_m - sw, -5.5, sw, 5.5), "계단실 2", "concrete", hall, "stairs")
+	if bent:
+		# Corridor up from the free end, units on its outer side.
+		var wl := n2 * UNIT_W
+		var wx := len_m if right else -cw
+		var wing := _room(b, _rm(wx, cw - wl, cw, wl), "공용 복도 2", "concrete", hall, "wing")
+		_link(b, wing, hall, -1.0)
+		for k in n2:
+			var y0 := _m(cw - (k + 1) * UNIT_W)
+			if right:
+				_unit(b, no, Vector2(_m(wx + cw), y0), Vector2(0, 1), Vector2(1, 0), wing, k % 2 == 0)
+			else:
+				_unit(b, no, Vector2(_m(wx), y0), Vector2(0, 1), Vector2(-1, 0), wing, k % 2 == 1)
+			no += 1
+		_room(b, _rm(wx, cw - wl - 5.0, cw, 5.0), "계단실 3", "concrete", wing, "stairs")
 	# Lift lobby left of the entrance, caretaker's office right of it.
 	var ent: Rect2 = b["rooms"][0][0]
 	_room(b, Rect2(ent.position.x - _m(3.4), ent.position.y, _m(3.4), ent.size.y), "엘리베이터 홀", "tile", hall, "lift")
 	_room(b, Rect2(ent.end.x, ent.position.y, _m(3.0), ent.size.y), "관리 사무소", "tile", hall, "side")
 
 
-## 계단식 (tower): one stair and lift lobby, units on both sides of it.
+## 계단식 (tower): one stair and lift lobby, units on both sides of it,
+## one side set back half a room (the stepped outline of tower blocks).
 static func _apt_tower(b: Dictionary, g: float) -> void:
+	var rng: RandomNumberGenerator = b["rng"]
 	var rows := 1 if g < 0.4 else 2
 	var cw := 3.2
-	var hl := rows * UNIT_W
+	var off := 4.0 if rng.randf() < 0.75 else 0.0
+	var left_low := rng.randf() < 0.5
+	var hl := rows * UNIT_W + off
+	b["variant"] = "엇갈린 탑상형 아파트" if off > 0.0 else "계단식 아파트"
 	var hall := _start(b, _rm(-0.4, 0, 4.0, 3.2), "공동 현관", _rm(0, -hl, cw, hl), "계단·엘리베이터 홀", "tile")
 	var no := 101
 	for r in rows:
-		var y0 := _m(-(r + 1) * UNIT_W)
+		var yl := -(r + 1) * UNIT_W - (0.0 if left_low else off)
+		var yr := -(r + 1) * UNIT_W - (off if left_low else 0.0)
 		# Left unit: v runs -x from the lobby wall, u runs down the lobby.
-		_unit(b, no, Vector2(0, y0), Vector2(0, 1), Vector2(-1, 0), hall, r % 2 == 0)
-		_unit(b, no + 1, Vector2(_m(cw), y0), Vector2(0, 1), Vector2(1, 0), hall, r % 2 == 1)
+		_unit(b, no, Vector2(0, _m(yl)), Vector2(0, 1), Vector2(-1, 0), hall, r % 2 == 0)
+		_unit(b, no + 1, Vector2(_m(cw), _m(yr)), Vector2(0, 1), Vector2(1, 0), hall, r % 2 == 1)
 		no += 2
 	_room(b, _rm(0, -hl - 5.0, cw, 5.0), "계단실", "concrete", hall, "stairs")
 	# Two lifts against the lobby wall near the stairs.
@@ -326,6 +364,51 @@ static func _office(b: Dictionary, g: float) -> void:
 			x += _m(8.0)
 
 
+## ㄱ자 사무실: two open-plan wings at right angles, the core in the inner
+## corner, private offices along the outer edges.
+static func _office_l(b: Dictionary, g: float) -> void:
+	var rng: RandomNumberGenerator = b["rng"]
+	var d := 7.5
+	var w := _q(22.0 + 5.0 * g)
+	var hb := _q(14.0 + 5.0 * g)
+	var hall := _start(b, _rm(_q(w * 0.6), 0, 5.0, 3.2), "로비", _rm(0, -d, w, d), "업무 공간", "tile", "open")
+	var wing := _room(b, _rm(0, -d - hb, d, hb), "업무 공간 2", "tile", hall, "open")
+	_link(b, wing, hall, -1.0)
+	# Core in the inner corner.
+	_room(b, _rm(d, -d - 3.5, 5.0, 3.5), "엘리베이터 홀", "tile", hall, "lift")
+	_room(b, _rm(d + 5.0, -d - 3.5, 3.0, 3.5), "계단실", "concrete", hall, "stairs")
+	_room(b, _rm(d, -d - 7.0, 8.0, 3.5), "탕비실", "tile", wing, "side")
+	# Offices along the top of the low wing, right of the core.
+	var top: Array = [["화장실", 4.0, "tile"], ["회의실", 5.0, "wood"], ["회의실 2", 5.0, "wood"]]
+	_fill(top, w - d - 8.0)
+	_strip_rooms(b, hall, top, _m(d + 8.0), func(p: float, l: float) -> Rect2: return Rect2(p, _m(-d - 4.5), l, _m(-d) - _m(-d - 4.5)))
+	# Executive offices down the outer side of the tall wing.
+	var side: Array = [["사장실", 6.0, "wood", "boss"], ["임원실", 4.5, "wood"], ["회의실 3", 4.5, "wood"]]
+	if rng.randf() < 0.5:
+		side.reverse()
+	_fill(side, hb)
+	var ids := _strip_rooms(b, wing, side, _m(-d - hb), func(p: float, l: float) -> Rect2: return Rect2(_m(-4.5), p, _m(4.5), l))
+	for i in ids:
+		if b["kinds"][i] == "boss":
+			b["boss"].append(i)
+	# Server room and second stairs capping the tall wing.
+	var cap: Array = [["서버실", 4.0, "tile"], ["계단실 2", 3.5, "concrete", "stairs"]]
+	_fill(cap, d)
+	_strip_rooms(b, wing, cap, 0.0, func(p: float, l: float) -> Rect2: return Rect2(p, _m(-d - hb - 4.0), l, _m(-d - hb) - _m(-d - hb - 4.0)))
+	# Round columns on the structural grid.
+	for band in [hall, wing]:
+		var r: Rect2 = b["rooms"][band][0]
+		var c := r.get_center()
+		var long_x := r.size.x > r.size.y
+		var a := (r.position.x if long_x else r.position.y) + _m(8.0)
+		var e := (r.end.x if long_x else r.end.y) - _m(4.0)
+		while a < e:
+			var p := Vector2(a, c.y) if long_x else Vector2(c.x, a)
+			if absf(a - (_m(w * 0.6 + 2.5) if long_x else 0.0)) > _m(2.5):
+				b["polys"].append([_circle(p, 26.0), 3.0, band])
+			a += _m(8.0)
+
+
 static func _circle(c: Vector2, rad: float, n := 14) -> PackedVector2Array:
 	var pts := PackedVector2Array()
 	for k in n:
@@ -336,11 +419,17 @@ static func _circle(c: Vector2, rad: float, n := 14) -> PackedVector2Array:
 # --- Hospital ward -------------------------------------------------------------
 
 static func _hospital(b: Dictionary, g: float) -> void:
+	var rng: RandomNumberGenerator = b["rng"]
 	var cw := 2.8
 	var depth := 6.5
-	var len_m := _q(26.0 + 14.0 * g)
+	var len_m := _q(16.0 + 10.0 * g)
+	# The ward corridor ends in a cross wing: T, or lopsided (ㄱ-like).
+	var arms: Array = [[6.0, 6.0], [0.0, 9.0], [9.0, 0.0], [6.0, 3.0], [3.0, 6.0]][rng.randi() % 5]
+	var al: float = arms[0]
+	var ar: float = arms[1]
+	b["variant"] = "T자 병동" if al > 0.0 and ar > 0.0 else "ㄱ자 병동"
 	var hall := _start(b, _rm(cw / 2.0 - 2.0, 0, 4.0, 3.2), "엘리베이터 홀", _rm(0, -len_m, cw, len_m), "병동 복도", "tile")
-	var n_rooms := int((len_m - 10.0) / 6.0)
+	var n_rooms := maxi(2, int((len_m - 10.0) / 6.0))
 	var left: Array = [["간호사 스테이션", 6.0, "tile", "station"], ["처치실", 4.0, "tile"]]
 	var right: Array = [["상담실", 4.0, "wood"], ["1인실", 4.5, "tile"]]
 	var no := 1
@@ -352,7 +441,7 @@ static func _hospital(b: Dictionary, g: float) -> void:
 		else:
 			right.append(sp)
 	left.append_array([["오물실", 3.0, "tile"], ["린넨실", 3.0, "tile"]])
-	right.append_array([["격리실", 5.0, "tile", "boss"], ["화장실", 4.0, "tile"]])
+	right.append_array([["화장실", 4.0, "tile"], ["약제실", 3.0, "tile"]])
 	var lt := 0.0
 	var rt := 0.0
 	for sp in left:
@@ -361,52 +450,104 @@ static func _hospital(b: Dictionary, g: float) -> void:
 		rt += float(sp[1])
 	# Fill each side to the corridor's length: the last ward grows.
 	var place_side := func(specs: Array, total: float, x: float) -> Array[int]:
-		while total > len_m and specs.size() > 3:
+		while total > len_m and specs.size() > 4:
 			total -= float(specs[specs.size() - 3][1])
 			specs.remove_at(specs.size() - 3)
 		var extra := len_m - total
 		specs[specs.size() - 3][1] = float(specs[specs.size() - 3][1]) + extra
 		return _strip_rooms(b, hall, specs, 0.0, func(p: float, l: float) -> Rect2: return Rect2(_m(x), -p - l, _m(depth), l))
-	var lids: Array[int] = place_side.call(left, lt, -depth)
-	var rids: Array[int] = place_side.call(right, rt, cw)
+	place_side.call(left, lt, -depth)
+	place_side.call(right, rt, cw)
 	# The nurse station is open to the corridor over a counter.
-	_link(b, lids[0], hall, -1.0)
-	for i in lids + rids:
+	var station := 2
+	_link(b, station, hall, -1.0)
+	# Cross wing at the far end.
+	var x0 := -depth - al
+	var cross_w := al + depth + cw + depth + ar
+	var ccw := 2.6
+	var cross := _room(b, _rm(x0, -len_m - ccw, cross_w, ccw), "병동 복도 2", "tile", hall, "wing")
+	_link(b, cross, hall, -1.0)
+	var top: Array = [["병실 %d" % no, 6.0, "tile"], ["환자 휴게실", 5.0, "wood"], ["병실 %d" % (no + 1), 6.0, "tile"], ["중환자실", 6.0, "tile", "boss"], ["계단실", 3.0, "concrete", "stairs"]]
+	if rng.randf() < 0.5:
+		top.reverse()
+	_fill(top, cross_w)
+	var ids := _strip_rooms(b, cross, top, _m(x0), func(p: float, l: float) -> Rect2: return Rect2(p, _m(-len_m - ccw - depth), l, _m(-len_m - ccw) - _m(-len_m - ccw - depth)))
+	for i in ids:
 		if b["kinds"][i] == "boss":
 			b["boss"].append(i)
-	_room(b, _rm(0, -len_m - 4.5, cw, 4.5), "계단실", "concrete", hall, "stairs")
-	# Day room across the end, next to the stairs.
-	var end_y := -len_m
-	_room(b, _rm(-depth, end_y - 4.5, depth, 4.5), "환자 휴게실", "wood", lids[lids.size() - 1], "side")
-	_room(b, _rm(cw, end_y - 4.5, depth, 4.5), "직원 휴게실", "wood", rids[rids.size() - 1], "side")
+	# Rooms under the arms, beside the ward block.
+	if al >= 3.0:
+		var k := "boss" if al >= 6.0 else "stairs"
+		var i := _room(b, _rm(x0, -len_m, al, depth), "격리실" if al >= 6.0 else "계단실 2", "tile" if al >= 6.0 else "concrete", cross, k)
+		if k == "boss":
+			b["boss"].append(i)
+	if ar >= 3.0:
+		var k := "boss" if ar >= 6.0 else "stairs"
+		var i := _room(b, _rm(cw + depth, -len_m, ar, depth), "격리실 2" if ar >= 6.0 else "계단실 3", "tile" if ar >= 6.0 else "concrete", cross, k)
+		if k == "boss":
+			b["boss"].append(i)
 
 
 # --- School --------------------------------------------------------------------
 
 static func _school(b: Dictionary, g: float) -> void:
 	var rng: RandomNumberGenerator = b["rng"]
-	var n := 3 + int(roundf(2.0 * g))
 	var cw := 2.7
 	var cls_w := 9.0
 	var cls_d := 7.5
+	# Plan shape: 일자, ㄱ자 or ㄷ자 (wings around a courtyard).
+	var r := rng.randf()
+	var form := "ㄱ"
+	if g < 0.3:
+		form = "ㄱ" if r < 0.7 else "일"
+	elif r < 0.55:
+		form = "ㄷ"
+	b["variant"] = "%s자 학교" % form
+	var n := 3 + int(roundf(2.0 * g))
+	var k := 1 + int(g > 0.35)
+	if form == "ㄱ":
+		n = 2
+	elif form == "ㄷ":
+		n = 1 + int(g > 0.8)
+		k = 2
 	var len_m := 3.5 + n * cls_w + 4.0
 	var mid := len_m / 2.0
 	var hall := _start(b, _rm(mid - 2.0, cw, 4.0, 6.0), "중앙 현관", _rm(0, 0, len_m, cw), "복도", "wood")
 	var grade := 1 + rng.randi() % 3
 	var specs: Array = [["계단실", 3.5, "concrete", "stairs"]]
-	var special := ["과학실", "음악실", "컴퓨터실"]
-	for k in n:
-		if n >= 4 and k == n - 1:
-			specs.append([special[rng.randi() % special.size()], cls_w, "wood", "boss"])
-		else:
-			specs.append(["%d학년 %d반" % [grade, k + 1], cls_w, "wood", "boss" if k == n - 1 else "side"])
+	var special := ["과학실", "음악실", "컴퓨터실", "도서실", "미술실"]
+	var cls := 1
+	for j in n:
+		specs.append(["%d학년 %d반" % [grade, cls], cls_w, "wood", "side"])
+		cls += 1
 	specs.append(["화장실", 4.0, "tile"])
-	if rng.randf() < 0.5:
+	var sides: Array = []
+	if form == "ㄱ":
+		sides = [1 if rng.randf() < 0.5 else -1]
+	elif form == "ㄷ":
+		sides = [-1, 1]
+	if form == "일" and rng.randf() < 0.5:
 		specs.reverse()
+	elif sides.size() == 1 and sides[0] < 0:
+		specs.reverse()  # stairs away from the wing
 	var ids := _strip_rooms(b, hall, specs, 0.0, func(p: float, l: float) -> Rect2: return Rect2(p, _m(-cls_d), l, _m(cls_d)), 0.2)
 	for i in ids:
-		if b["kinds"][i] == "boss":
+		if (b["rooms"][i][1] as String).contains("반"):
 			b["boss"].append(i)
+	# Wings: a corridor up from the end of the main one, classrooms on its
+	# outer side, the inner side looking onto the courtyard.
+	for sd in sides:
+		var wx := len_m if sd > 0 else -cw
+		var wing := _room(b, _rm(wx, cw - k * cls_w, cw, k * cls_w), "복도 %s" % ("동" if sd > 0 else "서"), "wood", hall, "wing")
+		_link(b, wing, hall, -1.0)
+		var rx := wx + cw if sd > 0 else wx - cls_d
+		for j in k:
+			var nm: String = special[rng.randi() % special.size()] if j == k - 1 and rng.randf() < 0.6 else "%d학년 %d반" % [grade, cls]
+			if nm.contains("반"):
+				cls += 1
+			var i := _room(b, _rm(rx, cw - (j + 1) * cls_w, cls_d, cls_w), nm, "wood", wing, "side", 0.8)
+			b["boss"].append(i)
+		_room(b, _rm(wx, cw - k * cls_w - 4.0, cw, 4.0), "계단실 %s" % ("동" if sd > 0 else "서"), "concrete", wing, "stairs")
 	# Below the corridor, out from the entrance: staff room, office,
 	# nurse's room, broadcast room.
 	var ent: Rect2 = b["rooms"][0][0]
@@ -436,7 +577,8 @@ static func _logistics(b: Dictionary, g: float) -> void:
 	var dock_w := roundf(w * 0.55)
 	var hall := _start(b, _rm(dock_w, 0, 4.0, 5.0), "사무동 출입구", _rm(0, -h, w, h), "적재 구역", "concrete", "racks")
 	var ent: Rect2 = b["rooms"][0][0]
-	var dock := _room(b, _rm(0, 0, dock_w, 5.0), "하역장", "concrete", hall, "dock")
+	# The loading bay runs out past the shed's side under its canopy.
+	var dock := _room(b, _rm(-4.0, 0, dock_w + 4.0, 5.0), "하역장", "concrete", hall, "dock")
 	_link(b, dock, hall, -1.0)
 	var x := ent.end.x
 	for sp in [["사무소", 5.0, "tile"], ["휴게실", 4.0, "tile"], ["탈의실", 3.5, "tile"]]:
@@ -454,8 +596,12 @@ static func _logistics(b: Dictionary, g: float) -> void:
 		dx += _m(4.5)
 	# Cold rooms and plant room at the back.
 	var specs: Array = [["냉장실", 6.0, "concrete"], ["냉동실", 6.0, "concrete", "boss"], ["포장실", 5.0, "tile"], ["기계실", 4.0, "concrete"]]
-	_fill(specs, w)
-	var ids := _strip_rooms(b, hall, specs, 0.0, func(p: float, l: float) -> Rect2: return Rect2(p, _m(-h - 4.5), l, _m(-h) - _m(-h - 4.5)))
+	# The cold store block covers only part of the back: a stepped outline.
+	var rng: RandomNumberGenerator = b["rng"]
+	var part := _q(w * rng.randf_range(0.6, 0.8))
+	var from_left := rng.randf() < 0.5
+	_fill(specs, part)
+	var ids := _strip_rooms(b, hall, specs, 0.0 if from_left else _m(w - part), func(p: float, l: float) -> Rect2: return Rect2(p, _m(-h - 4.5), l, _m(-h) - _m(-h - 4.5)))
 	for i in ids:
 		if b["kinds"][i] == "boss":
 			b["boss"].append(i)
@@ -613,11 +759,13 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 				_dock_props(b, i, furniture)
 			_:
 				RoomFurnish.furnish(rooms, i, furniture, rng, _link_points(links, rooms[i][0]))
-	# Move everything so the map starts at (20, 20).
+	_corner_cuts(b, furniture)
+	# Move everything so the building starts MARGIN in: ground shows
+	# around it.
 	var bounds: Rect2 = rooms[0][0]
 	for r in rooms:
 		bounds = bounds.merge(r[0])
-	var shift := -bounds.position + Vector2(20, 20)
+	var shift := -bounds.position + Vector2(MARGIN, MARGIN)
 	for r in rooms:
 		r[0] = Rect2((r[0] as Rect2).position + shift, (r[0] as Rect2).size)
 		if r[3] != Vector2(-1, -1):
@@ -658,7 +806,7 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 	return {
 		"name": name,
 		"variant": b.get("variant", "지하주차장"),
-		"size": ((bounds.size + Vector2(40, 40)) / 10.0).ceil() * 10.0,
+		"size": ((bounds.size + Vector2(MARGIN, MARGIN) * 2.0 * SCALE) / 10.0).ceil() * 10.0,
 		"rooms": rooms,
 		"weights": weights,
 		"boss": boss_at,
@@ -687,7 +835,7 @@ static func _sc_free(r: Rect2, k: float) -> Rect2:
 
 
 static func _scale_all(rooms: Array, furniture: Array, links: Array, solids: Array, polys: Array, decals: Array, k: float) -> void:
-	var off := Vector2(20, 20)
+	var off := Vector2(MARGIN, MARGIN)
 	for r in rooms:
 		r[0] = _sc_rect(r[0], k)
 		if r[3] != Vector2(-1, -1):
@@ -753,6 +901,75 @@ static func _clear_spot(r: Rect2, room: int, furniture: Array, solids: Array) ->
 			x += 20.0
 		y += 20.0
 	return best
+
+
+## Corners of the building's outline cut on the slant or rounded, as
+## real buildings often are (corner entrances, rounded stair towers,
+## chamfered street corners). Only outside corners of big enough rooms,
+## clear of doors, openings and furniture.
+static func _corner_cuts(b: Dictionary, furniture: Array) -> void:
+	var rng: RandomNumberGenerator = b["rng"]
+	var rooms: Array = b["rooms"]
+	var inside := func(p: Vector2) -> bool:
+		for r in rooms:
+			if (r[0] as Rect2).has_point(p):
+				return true
+		return false
+	var made := 0
+	var order := range(1, rooms.size())
+	order = _shuffled_ints(order, rng)
+	for i in order:
+		if made >= 7:
+			break
+		var r: Rect2 = rooms[i][0]
+		if b["kinds"][i] in ["stairs", "lift", "small"]:
+			continue
+		var keep: Array = MapGen._doors_of(rooms, i)
+		keep.append_array(_link_points(b["links"], r))
+		for corner in [[r.position, Vector2(-1, -1)], [Vector2(r.end.x, r.position.y), Vector2(1, -1)], [r.end, Vector2(1, 1)], [Vector2(r.position.x, r.end.y), Vector2(-1, 1)]]:
+			var c: Vector2 = corner[0]
+			var o: Vector2 = corner[1]
+			if inside.call(c + o * 6.0) or inside.call(c + Vector2(o.x, -o.y) * 6.0) or inside.call(c + Vector2(-o.x, o.y) * 6.0):
+				continue
+			# Nothing below the entrance's street side.
+			if rng.randf() > 0.6:
+				continue
+			var sz := MapGen._snap(rng.randf_range(1.6, 3.2) * M)
+			sz = minf(sz, MapGen._snap(minf(r.size.x, r.size.y) * 0.4))
+			if sz < 100.0:
+				continue
+			var a := c - Vector2(o.x * sz, 0)
+			var bb := c - Vector2(0, o.y * sz)
+			var pts := PackedVector2Array([c, a])
+			if rng.randf() < 0.5:
+				# Rounded: a quarter circle bulging out toward the corner.
+				var ctr := c - o * sz
+				for k in range(1, 8):
+					var t := float(k) / 8.0 * PI / 2.0
+					pts.append(ctr + Vector2(o.x * sin(t), o.y * cos(t)) * sz)
+			pts.append(bb)
+			var box := Rect2(c, Vector2.ZERO).expand(a).expand(bb)
+			var ok := true
+			for q in keep:
+				if box.grow(80.0).has_point(q):
+					ok = false
+			for f in furniture:
+				if int(f[0]) == i and float(f[2]) >= 0.05 and (f[1] as Rect2).intersects(box.grow(16.0)):
+					ok = false
+			if not ok:
+				continue
+			b["polys"].append([pts, FloorMap.CUT_H, i])
+			made += 1
+
+
+static func _shuffled_ints(a: Array, rng: RandomNumberGenerator) -> Array:
+	var out := a.duplicate()
+	for k in range(out.size() - 1, 0, -1):
+		var j := rng.randi() % (k + 1)
+		var t = out[k]
+		out[k] = out[j]
+		out[j] = t
+	return out
 
 
 ## Points along the openings that touch a room, kept clear of furniture.

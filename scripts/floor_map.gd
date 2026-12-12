@@ -65,6 +65,9 @@ static var RUBBLE: Array = []
 ## The floor follows a real building's plan (RealPlans): decor keeps to
 ## wear and tear instead of reshaping rooms.
 static var REAL := false
+## POLYS height that marks a corner cut off the building's outline:
+## outside ground, a wall along its slanted or curved side.
+const CUT_H := 4.0
 
 static var _wall_cache: Array[PackedVector2Array] = []
 static var _grid: AStarGrid2D
@@ -737,17 +740,56 @@ static func _build_walls() -> Array[PackedVector2Array]:
 				gaps.append(Vector2(b[0].y - b[2] / 2.0, b[0].y + b[2] / 2.0))
 		for s in _cut(_union(ver[x]), gaps):
 			out.append(PackedVector2Array([Vector2(x, s.x), Vector2(x, s.y)]))
+	# Corners cut off the building's outline (CUT_H): the straight walls
+	# there are taken out, the cut's slanted or curved side becomes wall.
+	var cuts: Array = []
+	for pl in POLYS:
+		if is_equal_approx(float(pl[1]), CUT_H):
+			var g := Geometry2D.offset_polygon(pl[0], 2.0, Geometry2D.JOIN_MITER)
+			var gp: PackedVector2Array = g[0] if not g.is_empty() else pl[0]
+			var bb := Rect2(gp[0], Vector2.ZERO)
+			for q in gp:
+				bb = bb.expand(q)
+			cuts.append([gp, bb])
+	if not cuts.is_empty():
+		var clipped: Array[PackedVector2Array] = []
+		for seg in out:
+			var parts: Array = [seg]
+			var sb := Rect2(seg[0], Vector2.ZERO).expand(seg[1])
+			for c in cuts:
+				if not (c[1] as Rect2).grow(1.0).intersects(sb.grow(1.0)):
+					continue
+				var next: Array = []
+				for part in parts:
+					next.append_array(Geometry2D.clip_polyline_with_polygon(part, c[0]))
+				parts = next
+			for part in parts:
+				var pp: PackedVector2Array = part
+				for k in pp.size() - 1:
+					if pp[k].distance_to(pp[k + 1]) > 1.0:
+						clipped.append(PackedVector2Array([pp[k], pp[k + 1]]))
+		out = clipped
 	for pl in POLYS:
 		if float(pl[1]) >= 2.0:
 			var pts: PackedVector2Array = pl[0]
+			var cut := is_equal_approx(float(pl[1]), CUT_H)
+			var rr: Rect2 = ROOMS[int(pl[2])] if cut and int(pl[2]) >= 0 and int(pl[2]) < ROOMS.size() else Rect2()
 			for k in pts.size():
-				out.append(PackedVector2Array([pts[k], pts[(k + 1) % pts.size()]]))
+				var a := pts[k]
+				var b := pts[(k + 1) % pts.size()]
+				if cut and _on_border(a, rr) and _on_border(b, rr) and (is_equal_approx(a.x, b.x) or is_equal_approx(a.y, b.y)):
+					continue
+				out.append(PackedVector2Array([a, b]))
 	# Solid blocks inside rooms stop shots and sight on all four sides.
 	for r in SOLIDS:
 		var c := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
 		for k in 4:
 			out.append(PackedVector2Array([c[k], c[(k + 1) % 4]]))
 	return out
+
+
+static func _on_border(p: Vector2, r: Rect2) -> bool:
+	return r.grow(1.0).has_point(p) and not r.grow(-1.0).has_point(p)
 
 
 ## Walkable gap of a breach (like a doorway).
