@@ -265,7 +265,7 @@ func _build_card(it: Dictionary) -> void:
 		gv.size = Vector2(620, GUN_ART_H)
 		gv.position = Vector2(26, y)
 		gv.add_hint()
-		gv.show_gun(str(it["type"]), GameState.gun_parts(it))
+		gv.show_gun(str(it["type"]), GameState.gun_parts(it), int(it["grade"]))
 		gv.mouse_filter = Control.MOUSE_FILTER_STOP
 		gv.gui_input.connect(_gun_input.bind(int(it["id"])))
 		_body.add_child(gv)
@@ -318,7 +318,7 @@ func _gun_input(e: InputEvent, id: int) -> void:
 	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 		var it := GameState.item_by_id(id)
 		if not it.is_empty():
-			detail.open(str(it["type"]), GameState.gun_parts(it))
+			detail.open(str(it["type"]), GameState.gun_parts(it), int(it["grade"]))
 
 
 func _salvage(id: int) -> void:

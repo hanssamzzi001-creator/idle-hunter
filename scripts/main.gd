@@ -117,7 +117,8 @@ func _debug_bag(grade: int, lv: int) -> void:
 
 
 ## Screenshot switches: -- rich / late (mid-game saves, not stored) and
-## ui=char|bag|defense to open a menu.
+## ui=char|bag|defense to open a menu; allgrades adds one item of every
+## grade per kind.
 func _debug_args() -> void:
 	var args := OS.get_cmdline_user_args()
 	if "rich" in args:
@@ -153,6 +154,14 @@ func _debug_args() -> void:
 		GameState.rebirth["best"] = 80
 		GameState.rebirth["shop"]["atk"] = 6
 		GameState.rebirth["shop"]["keep"] = 1
+		GameState.changed.emit()
+	if "allgrades" in args:
+		# One of every grade for each gun and armor kind (picture check).
+		for g in Balance.GRADE_LETTERS.size():
+			for k in [["gun", "rifle"], ["gun", "pistol"], ["gun", "smg"], ["gun", "shotgun"], ["helmet", ""], ["armor", ""], ["boots", ""]]:
+				var it := GameState.new_item(k[0], k[1], g, 1)
+				GameState.items.append(it)
+				GameState.note_gear(it, false)
 		GameState.changed.emit()
 	if "ending" in args:
 		_show_ending_popup()

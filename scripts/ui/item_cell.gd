@@ -1,7 +1,7 @@
 class_name ItemCell
 extends Button
 ## A bag square for one gun or armor piece: grade-coloured frame and
-## letter, the gun's outline (or the armor icon), its level, and marks
+## letter, the rendered gun or armor picture, its level, and marks
 ## for worn, selected and "can merge".
 
 const SIZE := 104.0
@@ -22,7 +22,7 @@ func _init(it: Dictionary, selected: bool, worn: bool, mergeable: bool, sz := SI
 	add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	var art: Control
 	if it["kind"] == "gun":
-		art = UiKit.gun_shape(str(it["type"]), sz * 0.8, true, Color(1, 1, 1, 0.92))
+		art = UiKit.art_rect(UiKit.gun_art(str(it["type"]), g), sz * 0.94)
 	else:
 		art = UiKit.art_rect(UiKit.armor_art(str(it["kind"]), g), sz * 0.74)
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
