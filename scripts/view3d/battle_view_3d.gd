@@ -56,9 +56,9 @@ var _flash: SpotLight3D
 var _beam: MeshInstance3D
 var _halo: OmniLight3D
 var _dark := true
-## Daylight look (test): sunlit abandoned building in natural colours
-## instead of the dark flashlight search. "-- day" turns it on.
-var _day := "day" in OS.get_cmdline_user_args()
+## Daylight look (이드 chose it 2026-12-12): sunlit abandoned building in
+## natural colours. "-- night" brings back the dark flashlight search.
+var _day := not "night" in OS.get_cmdline_user_args()
 var _sun: DirectionalLight3D
 ## Rooms of the floor being searched; each lights up once it is cleared.
 var _rooms: Array[Dictionary] = []
@@ -89,6 +89,8 @@ func set_render_scale(scale_3d: float) -> void:
 ## Off = every room lit, for checking the layout.
 func set_dark(on: bool) -> void:
 	_dark = on
+	if _day:
+		return
 	_env.ambient_light_energy = 0.025 if on else 0.9
 
 
@@ -2085,7 +2087,7 @@ func _overview() -> void:
 		viewport.get_texture().get_image().save_png("/tmp/overview.png")
 
 
-# --- Daylight look ("-- day") --------------------------------------------------
+# --- Daylight look (default; "-- night" for the old dark look) --------------------------------------------------
 
 ## Floors in natural colours (the textures are grey, these tint them).
 const DAY_FLOORS := {
