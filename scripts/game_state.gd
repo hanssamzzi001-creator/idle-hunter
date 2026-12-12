@@ -13,6 +13,8 @@ signal record_changed
 signal ending_reached
 ## A rebirth just reset the run.
 signal rebirthed
+## Auto merge (자동 합성) just merged gear: [{item, from, refund, equipped}].
+signal auto_merged(results: Array)
 
 const SAVE_PATH := "user://save.json"
 const SAVE_VERSION := 2
@@ -36,6 +38,8 @@ var items: Array = []
 var worn := {"gun": -1, "helmet": -1, "armor": -1, "boots": -1}
 ## Scrap (고철): zombies drop it; item and part levels cost it.
 var scrap := 0
+## 자동 합성: three identical items of a grade merge as soon as they meet.
+var auto_merge := true
 var _next_id := 1
 var stage := 1
 var max_stage := 1
@@ -238,6 +242,10 @@ func add_item(it: Dictionary) -> bool:
 	items.append(it)
 	note_gear(it)
 	item_dropped.emit(it, true)
+	if auto_merge:
+		var res := merge_all()
+		if not res.is_empty():
+			auto_merged.emit(res)
 	changed.emit()
 	return true
 
@@ -305,30 +313,45 @@ static func item_group(it: Dictionary) -> String:
 	return "gun" if it["kind"] == "gun" else "armor"
 
 
-## Base plus two materials: same group (gun or armor), same grade, below
-## SSS, materials not worn.
+## Can items of this grade still go up one (SSS opens after the ending)?
+func grade_can_rise(g: int) -> bool:
+	var top := Balance.GRADE_LETTERS.size() - 1
+	if g >= top:
+		return false
+	return g + 1 < top or bool(rebirth["ending"])
+
+
+## Base plus two materials: the same item (gun type or armor piece) of the
+## same grade, below SSS, materials not worn.
 func can_merge(base_id: int, mats: Array) -> bool:
 	var base := item_by_id(base_id)
-	if base.is_empty() or mats.size() != Balance.MERGE_COUNT - 1 or int(base["grade"]) >= Balance.GRADE_LETTERS.size() - 1:
-		return false
-	# SSS opens only after the final boss (1st ending).
-	if int(base["grade"]) + 1 >= Balance.GRADE_LETTERS.size() - 1 and not rebirth["ending"]:
+	if base.is_empty() or mats.size() != Balance.MERGE_COUNT - 1 or not grade_can_rise(int(base["grade"])):
 		return false
 	var seen := [base_id]
 	for m in mats:
 		var it := item_by_id(int(m))
-		if it.is_empty() or int(m) in seen or is_worn(int(m)) or item_group(it) != item_group(base) or int(it["grade"]) != int(base["grade"]):
+		if it.is_empty() or int(m) in seen or is_worn(int(m)) or gear_entry(it) != gear_entry(base) or int(it["grade"]) != int(base["grade"]):
 			return false
 		seen.append(int(m))
 	return true
 
 
+## Scrap spent levelling an item past Lv 1, paid back when it is merged away.
+static func level_refund(it: Dictionary) -> int:
+	var t := 0
+	for l in range(1, int(it["level"])):
+		t += Balance.item_scrap(l)
+	return t
+
+
 ## The base goes up a grade, keeping its options and level: a new option
-## line where the grade has room, otherwise one line grows a grade.
+## line where the grade has room, otherwise one line grows a grade. The
+## materials' levels come back as scrap (result "refund").
 func merge(base_id: int, mats: Array) -> Dictionary:
 	if not can_merge(base_id, mats):
 		return {}
 	var base := item_by_id(base_id)
+	var refund := 0
 	for m in mats:
 		var mi := item_by_id(int(m))
 		if base["kind"] == "gun":
@@ -336,12 +359,15 @@ func merge(base_id: int, mats: Array) -> Dictionary:
 			var mp := gun_parts(mi)
 			for p in Balance.GUN_PARTS:
 				base["parts"][p] = maxi(int(base["parts"][p]), int(mp[p]))
+		refund += level_refund(mi)
 		items.erase(mi)
+	scrap += refund
 	base["grade"] = int(base["grade"]) + 1
 	var g := int(base["grade"])
 	note_gear(base)
 	bump("merges")
-	if base["opts"].size() < Balance.OPT_LINES[g]:
+	var new_line: bool = base["opts"].size() < Balance.OPT_LINES[g]
+	if new_line:
 		_add_opt(base)
 	elif not base["opts"].is_empty():
 		var o: Array = base["opts"][randi() % base["opts"].size()]
@@ -352,7 +378,107 @@ func merge(base_id: int, mats: Array) -> Dictionary:
 	_sync_equip()
 	_check_retry()
 	changed.emit()
-	return base
+	return {"item": base, "from": g - 1, "refund": refund, "new_line": new_line}
+
+
+## Item ids per (codex entry, grade): "gun:rifle|2" -> [ids].
+func merge_counts() -> Dictionary:
+	var out := {}
+	for it in items:
+		var k := gear_entry(it) + "|" + str(it["grade"])
+		if not out.has(k):
+			out[k] = []
+		out[k].append(int(it["id"]))
+	return out
+
+
+## Sets of the same item and grade with enough copies to merge (묶음).
+func merge_groups() -> Array:
+	var out := []
+	var counts := merge_counts()
+	for k in counts:
+		var ids: Array = counts[k]
+		if ids.size() < Balance.MERGE_COUNT or not grade_can_rise(int(item_by_id(int(ids[0]))["grade"])):
+			continue
+		var worn_n := 0
+		for id in ids:
+			if is_worn(int(id)):
+				worn_n += 1
+		out.append({"key": k, "ids": ids, "sets": (ids.size() - worn_n + mini(worn_n, 1)) / Balance.MERGE_COUNT})
+	return out
+
+
+func merge_sets() -> int:
+	var n := 0
+	for g in merge_groups():
+		n += int(g["sets"])
+	return n
+
+
+## The base of a set: the worn one, else the highest level (then most
+## options); materials: the two lowest levels.
+func _merge_pick(ids: Array) -> Array:
+	var list := []
+	for id in ids:
+		list.append(item_by_id(int(id)))
+	list.sort_custom(func(a, b):
+		if is_worn(int(a["id"])) != is_worn(int(b["id"])):
+			return is_worn(int(a["id"]))
+		if int(a["level"]) != int(b["level"]):
+			return int(a["level"]) > int(b["level"])
+		return a["opts"].size() > b["opts"].size())
+	var base := int(list[0]["id"])
+	var mats := []
+	for i in range(list.size() - 1, 0, -1):
+		if mats.size() < Balance.MERGE_COUNT - 1 and not is_worn(int(list[i]["id"])):
+			mats.append(int(list[i]["id"]))
+	return [base, mats]
+
+
+## 한 번에 합성: merge every set (and the chains they make), best kept.
+## A result better than what is worn in its slot gets put on.
+func merge_all() -> Array:
+	var out := []
+	for _guard in 200:
+		var groups := merge_groups()
+		var done := false
+		for grp in groups:
+			if int(grp["sets"]) < 1:
+				continue
+			var pick := _merge_pick(grp["ids"])
+			var r := merge(int(pick[0]), pick[1])
+			if r.is_empty():
+				continue
+			# A chain (C+C+C -> B) folds the earlier lines it used into this one.
+			for o in out.duplicate():
+				if int(o["item"]["id"]) == int(r["item"]["id"]) or item_by_id(int(o["item"]["id"])).is_empty():
+					r["from"] = mini(int(r["from"]), int(o["from"]))
+					r["refund"] += int(o["refund"])
+					r["new_line"] = bool(r["new_line"]) or bool(o["new_line"])
+					out.erase(o)
+			out.append(r)
+			done = true
+			break
+		if not done:
+			break
+	for r in out:
+		r["equipped"] = not is_worn(int(r["item"]["id"])) and _wear_if_better(r["item"])
+	return out
+
+
+func _wear_if_better(it: Dictionary) -> bool:
+	var id := int(it["id"])
+	if is_worn(id):
+		return true
+	var cur := worn_item(str(it["kind"]))
+	var better := cur.is_empty()
+	if not better and it["kind"] == "gun":
+		better = gun_item_power(it) > gun_item_power(cur)
+	elif not better:
+		better = int(it["grade"]) > int(cur["grade"]) or (int(it["grade"]) == int(cur["grade"]) and int(it["level"]) > int(cur["level"]))
+	if better:
+		equip_item(id)
+	return better
 
 
 ## Scrap back for a gun's upgraded parts when it is broken down.
@@ -919,6 +1045,7 @@ func to_dict() -> Dictionary:
 		"items": items,
 		"worn": worn,
 		"scrap": scrap,
+		"auto_merge": auto_merge,
 		"next_id": _next_id,
 		"weapon": weapon,
 		"suit": suit,
@@ -957,6 +1084,7 @@ func from_dict(d: Dictionary) -> void:
 		suit = "assault"
 	kills_in_stage = clampi(int(d.get("kills_in_stage", 0)), 0, Balance.KILLS_PER_STAGE)
 	auto_boss = bool(d.get("auto_boss", true))
+	auto_merge = bool(d.get("auto_merge", true))
 	retry_power = float(d.get("retry_power", 0.0))
 	last_save_unix = int(d.get("last_save_unix", 0))
 	_load_record(d.get("record", {}))

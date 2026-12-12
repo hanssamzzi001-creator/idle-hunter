@@ -68,6 +68,11 @@ func _ready() -> void:
 
 	GameState.changed.connect(_refresh)
 	GameState.leveled_up.connect(battle.celebrate_level_up)
+	GameState.auto_merged.connect(func(res: Array) -> void:
+		if _bag_screen.visible:
+			_bag_screen.note_auto(res)
+		else:
+			MergeToast.spawn(self, res, Battle.AREA_TOP + 150.0))
 	GameState.offline_reward_ready.connect(_show_offline_popup)
 	GameState.ending_reached.connect(_show_ending_popup)
 	GameState.rebirthed.connect(func() -> void:
@@ -155,6 +160,18 @@ func _debug_args() -> void:
 		GameState.rebirth["shop"]["atk"] = 6
 		GameState.rebirth["shop"]["keep"] = 1
 		GameState.changed.emit()
+	if "mergeset" in args:
+		# Sets ready to merge: one more D rifle, two more E pistols, F boots x3.
+		var g := GameState.worn_item("gun")
+		for k in [["gun", str(g["type"]), int(g["grade"]), 6], ["gun", "pistol", 1, 4], ["gun", "pistol", 1, 2],
+				["boots", "", 0, 3], ["boots", "", 0, 1]]:
+			GameState.items.append(GameState.new_item(k[0], k[1], k[2], k[3]))
+		GameState.changed.emit()
+	if "autotoast" in args:
+		# A drop that auto merges a few seconds in (battle toast check).
+		get_tree().create_timer(2.0).timeout.connect(func() -> void:
+			GameState.auto_merge = true
+			GameState.add_item(GameState.new_item("boots", "", 0, 1)))
 	if "allgrades" in args:
 		# One of every grade for each gun and armor kind (picture check).
 		for g in Balance.GRADE_LETTERS.size():
@@ -192,13 +209,7 @@ func _debug_args() -> void:
 		elif a == "sort":
 			_bag_screen._next_sort()
 	if "merge" in args:
-		_bag_screen.merger.open(int(GameState.worn["gun"]))
-		var mats := []
-		for it in GameState.items:
-			if not GameState.is_worn(int(it["id"])) and it["kind"] == "gun" and int(it["grade"]) == int(GameState.worn_item("gun")["grade"]) and mats.size() < 1:
-				mats.append(int(it["id"]))
-		for m in mats:
-			_bag_screen.merger._toggle(m)
+		_bag_screen._merge_now()
 	if "detail" in args:
 		_bag_screen.detail.open(GameState.weapon)
 
