@@ -69,6 +69,11 @@ func _ready() -> void:
 	GameState.changed.connect(_refresh)
 	GameState.leveled_up.connect(battle.celebrate_level_up)
 	GameState.offline_reward_ready.connect(_show_offline_popup)
+	GameState.ending_reached.connect(_show_ending_popup)
+	GameState.rebirthed.connect(func() -> void:
+		_open_screen(null)
+		battle.restart_run()
+		_refresh())
 	battle.boss_started.connect(_refresh)
 	battle.boss_ended.connect(func(_cleared: bool) -> void: _refresh())
 	battle.boss_updated.connect(_on_boss_updated)
@@ -139,6 +144,20 @@ func _debug_args() -> void:
 		_debug_bag(2, 24)
 		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
 		GameState.changed.emit()
+	if "final" in args:
+		# A run at the final stage with points to spend: -- final [ending]
+		GameState.stage = Balance.FINAL_STAGE
+		GameState.max_stage = Balance.FINAL_STAGE
+		GameState.rebirth["points"] = 64
+		GameState.rebirth["count"] = 1
+		GameState.rebirth["best"] = 80
+		GameState.rebirth["shop"]["atk"] = 6
+		GameState.rebirth["shop"]["keep"] = 1
+		GameState.changed.emit()
+	if "ending" in args:
+		_show_ending_popup()
+	if "rebirthnow" in args:
+		GameState.do_rebirth()
 	for a in args:
 		if a.begins_with("ui="):
 			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen, "profile": _profile_screen}.get(a.substr(3))
@@ -155,6 +174,9 @@ func _debug_args() -> void:
 	for a in args:
 		if a.begins_with("ptab="):
 			_profile_screen._pick_tab(int(a.substr(5)))
+	if "confirm" in args:
+		_profile_screen._confirm = true
+		_profile_screen.refresh()
 	for a in args:
 		if a.begins_with("filt="):
 			_bag_screen._pick_filter(a.substr(5))
@@ -468,6 +490,62 @@ func _on_boss_updated(boss_ratio: float, hero_ratio: float, time_left: float) ->
 	_boss_bar.value = boss_ratio
 	_hero_bar.value = hero_ratio
 	_boss_time_label.text = "보스  %.1f초" % time_left
+
+
+# --- 1st ending ------------------------------------------------------------
+
+## The final boss fell: the 1st ending, then on to endless stages or a
+## rebirth.
+func _show_ending_popup() -> void:
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.75)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _box(PANEL_BG, 24, 36))
+	card.custom_minimum_size = Vector2(600, 0)
+	dim.add_child(card)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 20)
+	card.add_child(col)
+	var title := Label.new()
+	title.text = "1차 엔딩"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 46)
+	title.add_theme_color_override("font_color", UiKit.ACCENT)
+	col.add_child(title)
+	var body := Label.new()
+	body.text = "최종 보스를 쓰러뜨렸어요.\n도시의 마지막 건물을 되찾았어요.\n\n여기서 계속 더 깊이 내려가거나,\n환생해서 더 강하게 다시 시작할 수 있어요.\n이제 SSS 등급 합성이 열려요."
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_theme_font_size_override("font_size", 26)
+	col.add_child(body)
+	var pts := Label.new()
+	pts.text = "지금 환생하면 환생 포인트 +%d" % GameState.rebirth_gain()
+	pts.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pts.add_theme_color_override("font_color", GOLD)
+	col.add_child(pts)
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 16)
+	col.add_child(buttons)
+	var go_on := Button.new()
+	go_on.text = "계속 싸우기"
+	go_on.custom_minimum_size = Vector2(0, 88)
+	go_on.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	buttons.add_child(go_on)
+	var rb := Button.new()
+	rb.text = "환생 보기"
+	rb.custom_minimum_size = Vector2(0, 88)
+	rb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rb.add_theme_stylebox_override("normal", _box(UiKit.ACCENT))
+	buttons.add_child(rb)
+	go_on.pressed.connect(dim.queue_free)
+	rb.pressed.connect(func() -> void:
+		dim.queue_free()
+		_profile_screen.open(3)
+		_open_screen(_profile_screen))
+	await get_tree().process_frame
+	card.position = (dim.size - card.size) / 2.0
 
 
 # --- Offline reward popup --------------------------------------------------

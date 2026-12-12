@@ -23,6 +23,7 @@ func _initialize() -> void:
 	_test_zone_specials()
 	_test_agent_skills()
 	_test_magazine()
+	_test_rebirth()
 	_test_one_hand_layout()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -537,3 +538,64 @@ func _fan_ok(spots: Array, c: Vector2, r: float) -> bool:
 			if p.distance_to(spots[j]) < UiKit.SKILL_D:
 				ok = false
 	return ok
+
+
+func _test_rebirth() -> void:
+	check(Balance.rebirth_points(59) == 0, "no points before stage 60")
+	check(Balance.rebirth_points(60) == 36 and Balance.rebirth_points(100) == 100, "points (stage/10)^2")
+	check(Balance.rebirth_cost("atk", 0) == 1 and Balance.rebirth_cost("atk", 10) == 2, "pct cost 1 then 2")
+	check(Balance.rebirth_cost("keep", 0) == 15 and Balance.rebirth_cost("keep", 1) == 30, "keep cost")
+	check(is_equal_approx(Balance.boss_hp(Balance.FINAL_STAGE) / Balance.boss_hp(99), 1.13 * (1.0 + 99 / 20.0) / (1.0 + 98 / 20.0) * 1.02 * Balance.FINAL_BOSS_HP), "final boss x2")
+	check(Balance.monster_hp(50) < Balance.boss_hp(50) / Balance.BOSS_HP_MULT, "mobs grow slower than bosses")
+	var st = _new_state()
+	st.max_stage = 50
+	check(not st.can_rebirth(), "no rebirth at 50")
+	st.stage = 100
+	st.max_stage = 100
+	st.level = 70
+	st.gold = 1.0e9
+	st.scrap = 500
+	st.defenses = {"wall": 9, "turret": 5, "mine": 5, "wire": 5}
+	var gun = st.new_item("gun", "rifle", 7, 75)
+	gun["parts"]["weapon"] = 40
+	st.items.append(gun)
+	st.equip_item(int(gun["id"]))
+	# SSS merge needs the ending.
+	var a = st.new_item("gun", "smg", 7)
+	var b = st.new_item("gun", "smg", 7)
+	var c = st.new_item("gun", "smg", 7)
+	st.items.append_array([a, b, c])
+	check(not st.can_merge(int(a["id"]), [int(b["id"]), int(c["id"])]), "no SSS before the ending")
+	st.rebirth["ending"] = true
+	check(st.can_merge(int(a["id"]), [int(b["id"]), int(c["id"])]), "SSS after the ending")
+	st.rebirth["points"] = 20
+	check(st.buy_rebirth("keep"), "buy keep")
+	check(int(st.rebirth["points"]) == 5, "keep cost paid")
+	check(st.buy_rebirth("camp") and st.buy_rebirth("cd"), "buy camp and cd")
+	check(is_equal_approx(st.skill_cd_mult(), 0.98), "cd -2%")
+	var atk0: float = st.attack_power()
+	st.rebirth["shop"]["atk"] = 3
+	check(is_equal_approx(st.attack_power() / atk0, 1.3), "atk +30%")
+	var xp0: float = st.xp
+	st.level = 70
+	st.rebirth["shop"]["gold"] = 2
+	var g0: float = st.gold
+	st.add_rewards(0.0, 100.0)
+	check(is_equal_approx(st.gold - g0, 120.0), "gold +20%")
+	check(st.do_rebirth(), "rebirth at 100")
+	check(int(st.rebirth["points"]) == 3 + 100, "points added: %d" % int(st.rebirth["points"]))
+	check(st.stage == 1 and st.max_stage == 1 and st.level == 1 and st.gold == 0.0 and st.scrap == 0, "run reset")
+	check(int(st.rebirth["count"]) == 1 and int(st.rebirth["best"]) == 100 and st.rebirth["ending"], "rebirth record kept")
+	check(st.defenses == {"wall": 2, "turret": 1, "mine": 1, "wire": 1}, "camp start levels")
+	var kept = st.worn_item("gun")
+	check(kept["type"] == "rifle" and int(kept["grade"]) == 7 and int(kept["level"]) == 1 and int(kept["parts"]["weapon"]) == 0, "kept gun: grade stays, level and parts reset")
+	check(st.items.size() == 2, "start pistol + kept gun")
+	check(st.rebirth_max("start") == 9, "start cap = half best: %d" % st.rebirth_max("start"))
+	st.rebirth["shop"]["start"] = 2
+	check(st.start_stage() == 11, "start +10")
+	var d: Dictionary = st.to_dict()
+	var st2 = _new_state()
+	st2.from_dict(JSON.parse_string(JSON.stringify(d)))
+	check(int(st2.rebirth["points"]) == 103 and st2.rebirth_level("keep") == 1 and st2.rebirth["ending"], "rebirth saved")
+	st.free()
+	st2.free()
