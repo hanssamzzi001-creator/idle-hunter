@@ -45,12 +45,26 @@ func add_hint() -> void:
 	add_child(l)
 
 
-func show_gun(key: String, part_levels: Dictionary) -> void:
+## grade >= 0: show that grade's own rendered gun (one picture); otherwise
+## the older layered look built from the part levels.
+func show_gun(key: String, part_levels: Dictionary, grade := -1) -> void:
 	gun = key
 	levels = part_levels
 	for c in get_children():
 		if c.name != "Hint":
 			c.queue_free()
+	if grade >= 0:
+		var one := TextureRect.new()
+		one.texture = UiKit.gun_art(key, grade)
+		one.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		one.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		one.set_anchors_preset(Control.PRESET_FULL_RECT)
+		one.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(one)
+		var h := get_node_or_null("Hint")
+		if h:
+			move_child(h, -1)
+		return
 	var v := variants(levels)
 	var order := ["barrel", "body", "mag"] if gun == "shotgun" else ["mag", "barrel", "body"]
 	order.append_array(["sil", "scope"])
