@@ -166,6 +166,9 @@ func _ready() -> void:
 		GameState.stage = int(dargs[dargs.find("stage") + 1])
 		GameState.max_stage = maxi(GameState.max_stage, GameState.stage)
 	_new_floor()
+	# Debug: "-- bossnow" calls the boss right away (spawn spot checks).
+	if "bossnow" in dargs:
+		_start_boss.call_deferred()
 	# Debug: "-- tour" walks the survivor through every room (screenshots).
 	if "tour" in OS.get_cmdline_user_args():
 		for i in range(2, FloorMap.ROOMS.size()) + [0]:
@@ -1891,11 +1894,41 @@ func _start_boss() -> void:
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
 	wall.refill()
-	boss = _spawn_zombie(true, FloorMap.BOSS_SPAWN)
+	boss = _spawn_zombie(true, _boss_spawn_point())
 	_target = boss
 	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 360)), "%s형 보스" % boss.boss_kind, Color("ff8a8e"), true)
 	boss_started.emit()
 	_emit_boss_update()
+
+
+## The boss comes out of its lair already on its way: on the path from
+## the lair to the survivor, about BOSS_SPAWN_DIST px of walking away from
+## them (just off screen), so the wait after a floor is cleared is short
+## however big the floor is.
+const BOSS_SPAWN_DIST := 460.0
+
+
+func _boss_spawn_point() -> Vector2:
+	var lair := FloorMap.BOSS_SPAWN
+	var pts := FloorMap.path(lair, hero.position)
+	pts.push_front(lair)
+	var total := 0.0
+	for i in pts.size() - 1:
+		total += pts[i].distance_to(pts[i + 1])
+	if total <= BOSS_SPAWN_DIST:
+		return lair
+	# Walk from the lair toward the survivor until that far from them.
+	var want := total - BOSS_SPAWN_DIST
+	var at := lair
+	for i in pts.size() - 1:
+		var seg := pts[i].distance_to(pts[i + 1])
+		if want <= seg:
+			at = pts[i].lerp(pts[i + 1], want / maxf(seg, 0.001))
+			break
+		want -= seg
+	if not FloorMap.is_free(at):
+		at = FloorMap._nearest_free(at)
+	return at
 
 
 func _process_boss(delta: float) -> void:

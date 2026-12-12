@@ -286,7 +286,7 @@ static func layout_name(i: int) -> String:
 const HANDMADE_UNTIL := 10
 const GROW_UNTIL := 50
 ## Largest floor, in portrait screens (720 x 1280).
-const MAX_SCREENS := 9.0
+const MAX_SCREENS := 6.0
 
 ## Key of the map in use (theme and stage), so a re-search keeps it.
 static var key := ""
@@ -328,15 +328,15 @@ static func use_map(theme: int, stage: int) -> bool:
 		_apply(_all[theme], theme)
 		_clear_hazard()
 	else:
-		# Keep the floor within about nine screens.
+		# Keep the floor within about six screens.
 		var g := growth(stage)
 		var seed_value := stage * 7919 + theme * 131
 		var l := MapPlans.generate(theme, g, seed_value, plan)
-		for tries in 12:
+		for tries in 20:
 			var sz: Vector2 = l["size"]
 			if sz.x * sz.y <= MAX_SCREENS * 720.0 * 1280.0:
 				break
-			if tries % 3 == 2:
+			if tries % 2 == 1:
 				g *= 0.85
 			seed_value += 1
 			l = MapPlans.generate(theme, g, seed_value, plan)

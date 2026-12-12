@@ -25,7 +25,12 @@ extends RefCounted
 ##  parking    basement car park (plan PARKING): column grid, marked
 ##             bays, drive aisles, ramp, plant rooms, stair core.
 
-const M := 80.0  # px per meter
+const M := 80.0  # px per meter while laying out
+## Then everything shrinks by this, to 60 px per real meter. The survivor
+## is drawn at 60% of a person (1.11 m ~ 93 px tall), so 60 px/m keeps
+## rooms and cars in step with them, with doors a bit wider than real as
+## games usually make them.
+const SCALE := 0.75
 const PARKING := 7
 
 ## Variant names, for debug output.
@@ -184,11 +189,11 @@ const UNIT := [
 	# The master bedroom's door sits near the entry end of its wall,
 	# leaving the long wall free for the TV.
 	["안방", 9.4, 3.4, 12.0, 8.8, 1, "wood", [9.4, 4.2]],
-	["복도", 0.0, 3.4, 5.0, 4.8, 1, "wood"],
+	["복도", 0.0, 3.4, 5.0, 5.0, 1, "wood"],
 	["욕실", 3.0, 0.0, 5.0, 3.4, 4, "tile"],
 	["작은방", 0.0, 0.0, 3.0, 3.4, 4, "wood"],
-	["침실", 2.5, 4.8, 5.0, 8.8, 4, "wood"],
-	["아이방", 0.0, 4.8, 2.5, 8.8, 4, "wood"],
+	["침실", 2.5, 5.0, 5.0, 8.8, 4, "wood"],
+	["아이방", 0.0, 5.0, 2.5, 8.8, 4, "wood"],
 	["발코니", 0.0, 8.8, 12.0, 10.2, 1, "concrete"],
 ]
 
@@ -549,7 +554,8 @@ static func _parking(b: Dictionary, g: float) -> void:
 			for s in int(row[1]):
 				var sy := y + _m(stall) * s
 				if rng.randf() < 0.55 and not by_column:
-					var car := Rect2(x + 26.0, sy + 30.0, _m(bay) - 52.0, _m(stall) - 60.0)
+					# A car 1.8 x 4.5 m at the survivor's 60% scale.
+					var car := Rect2(x + (_m(bay) - 120.0) / 2.0, sy + (_m(stall) - 300.0) / 2.0, 120.0, 300.0)
 					_furn(b, hall, car, 0.6, "car")
 			if int(row[1]) == 2 and k % 3 == 0 and k > 0:
 				b["solids"].append(Rect2(x - 25.0, y + depth / 2.0 - 25.0, 50.0, 50.0))
@@ -642,13 +648,17 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 		elif kinds[i] in ["hall", "open", "racks", "store", "parking", "dock"]:
 			wgt = 2
 		weights.append(wgt)
+	# Plans are laid out at M px per meter so the furniture fits, then the
+	# whole floor shrinks to the game's scale next to the survivor.
+	_scale_all(rooms, furniture, out_links, solids, polys, decals, SCALE)
+	bounds = Rect2(bounds.position * SCALE, bounds.size * SCALE)
 	var br: Rect2 = rooms[boss][0]
 	var boss_at := _clear_spot(br, boss, furniture, solids)
 	var name: String = b["name"]
 	return {
 		"name": name,
 		"variant": b.get("variant", "지하주차장"),
-		"size": bounds.size + Vector2(40, 40),
+		"size": ((bounds.size + Vector2(40, 40)) / 10.0).ceil() * 10.0,
 		"rooms": rooms,
 		"weights": weights,
 		"boss": boss_at,
@@ -661,6 +671,61 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 		"plan": plan,
 		"real": true,
 	}
+
+
+static func _sc(v: Vector2, k: float) -> Vector2:
+	return (v * k).snapped(Vector2(10, 10))
+
+
+static func _sc_rect(r: Rect2, k: float) -> Rect2:
+	var a := _sc(r.position, k)
+	return Rect2(a, _sc(r.end, k) - a)
+
+
+static func _sc_free(r: Rect2, k: float) -> Rect2:
+	return Rect2((r.position * k).snapped(Vector2(2, 2)), (r.size * k).snapped(Vector2(2, 2)))
+
+
+static func _scale_all(rooms: Array, furniture: Array, links: Array, solids: Array, polys: Array, decals: Array, k: float) -> void:
+	var off := Vector2(20, 20)
+	for r in rooms:
+		r[0] = _sc_rect(r[0], k)
+		if r[3] != Vector2(-1, -1):
+			r[3] = _sc(r[3], k)
+	for f in furniture:
+		f[1] = _sc_free(f[1], k)
+	for l in links:
+		l[0] = _sc(l[0], k)
+		l[2] = maxf(snappedf(float(l[2]) * k, 10.0), 90.0)
+	for i in solids.size():
+		solids[i] = _sc_free(solids[i], k)
+	for pl in polys:
+		var pts := PackedVector2Array()
+		for q in pl[0]:
+			pts.append(q * k)
+		pl[0] = pts
+	for d in decals:
+		d[1] = _sc_free(d[1], k)
+	# Keep the floor's corner where it was.
+	var shift := off - off * k
+	shift = shift.snapped(Vector2(10, 10))
+	for r in rooms:
+		r[0] = Rect2((r[0] as Rect2).position + shift, (r[0] as Rect2).size)
+		if r[3] != Vector2(-1, -1):
+			r[3] = r[3] + shift
+	for f in furniture:
+		f[1] = Rect2((f[1] as Rect2).position + shift, (f[1] as Rect2).size)
+	for l in links:
+		l[0] = l[0] + shift
+	for i in solids.size():
+		solids[i] = Rect2((solids[i] as Rect2).position + shift, (solids[i] as Rect2).size)
+	for pl in polys:
+		var pts := PackedVector2Array()
+		for q in pl[0]:
+			pts.append(q + shift)
+		pl[0] = pts
+	for d in decals:
+		d[1] = Rect2((d[1] as Rect2).position + shift, (d[1] as Rect2).size)
 
 
 ## The spot nearest a room's middle with nothing within 50 px.
