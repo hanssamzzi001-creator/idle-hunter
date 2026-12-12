@@ -77,10 +77,10 @@ const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun"]
 const WEAPONS := {
 	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게",
 		"trait": "헤드샷 확률 +10%, 헤드샷 피해 2.5배"},
-	"smg": {"name": "기관단총", "dmg": 0.66, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리",
+	"smg": {"name": "기관단총", "dmg": 0.76, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리",
 		"trait": "러너에게 피해 +50%"},
 	"rifle": {"name": "돌격소총", "dmg": 1.3, "interval": 0.85, "pellets": 1, "unlock": 16, "range": 380, "desc": "강한 연사, 긴 사거리",
-		"trait": "브루트·보스에게 피해 +50%"},
+		"trait": "브루트에게 피해 +50%, 보스에게 +20%"},
 	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께",
 		"trait": "멀수록 약해짐 (사거리 끝 -60%)"},
 }
@@ -101,6 +101,8 @@ const GUN_GRADE_MULT := 1.18
 const GUN_LEVEL_BONUS := 0.015
 ## A gun's own trait grows with its grade.
 const TRAIT_PER_GRADE := 0.12
+## The rifle's trait against a boss is this share of its brute bonus.
+const RIFLE_BOSS_SHARE := 0.4
 ## Parts and armor: level 1..10 is F, 11..20 E, ... up to SSS 10 (level 90).
 const EQUIP_MAX_LEVEL := 90
 
@@ -328,8 +330,17 @@ static func kill_gold(stage: int) -> float:
 	return 5.0 * pow(1.08, stage - 1) * HORDE_REWARD
 
 
+## Floor zombies grow a little slower than bosses (이드: the hunt should
+## stay 3-6 shots a zombie all the way; the boss is the gate).
+const MOB_HP_GROWTH := 1.12
+const BOSS_HP_GROWTH := 1.13
+## From this stage on, bosses get BOSS_LATE_RAMP tougher every stage.
+const BOSS_LATE_FROM := 60
+const BOSS_LATE_RAMP := 1.02
+
+
 static func monster_hp(stage: int) -> float:
-	return 25.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage)
+	return 25.0 * pow(MOB_HP_GROWTH, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage)
 
 
 ## The first three floors are softer (hp and bite) while the player learns.
@@ -338,7 +349,64 @@ static func early_ramp(stage: int) -> float:
 
 
 static func boss_hp(stage: int) -> float:
-	return monster_hp(stage) * BOSS_HP_MULT
+	return 25.0 * pow(BOSS_HP_GROWTH, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage) \
+		* BOSS_HP_MULT * pow(BOSS_LATE_RAMP, maxi(stage - BOSS_LATE_FROM, 0)) \
+		* (FINAL_BOSS_HP if stage == FINAL_STAGE else 1.0)
+
+
+static func boss_time_limit(stage: int) -> float:
+	return FINAL_BOSS_TIME if stage == FINAL_STAGE else BOSS_TIME_LIMIT
+
+
+# --- Ending and rebirth (환생) ---------------------------------------------------
+## The 1st ending: the boss of this stage is the final boss. The run goes
+## on past it without end.
+const FINAL_STAGE := 100
+const FINAL_BOSS_HP := 2.0
+const FINAL_BOSS_TIME := 60.0
+## Rebirth opens once a run reaches this stage.
+const REBIRTH_FROM := 60
+## Rebirth shop. per = effect per level; cost: "pct" = 1 point for levels
+## 1-10, then 2; a number = flat cost per level; an array = cost per level.
+## max 0 = no cap ("start" is capped at half the best stage).
+const REBIRTH_ORDER: Array[String] = ["atk", "hp", "gold", "exp", "start", "cd", "camp", "keep"]
+const REBIRTH_SHOP := {
+	"atk": {"name": "화력", "per": 0.10, "cost": "pct", "max": 0, "fmt": "화력 +%d%%"},
+	"hp": {"name": "체력", "per": 0.10, "cost": "pct", "max": 0, "fmt": "체력 +%d%%"},
+	"gold": {"name": "골드 획득", "per": 0.10, "cost": "pct", "max": 0, "fmt": "골드 +%d%%"},
+	"exp": {"name": "경험치", "per": 0.10, "cost": "pct", "max": 0, "fmt": "경험치 +%d%%"},
+	"start": {"name": "시작 스테이지", "per": 5, "cost": 3, "max": 0, "fmt": "%d스테이지에서 시작"},
+	"cd": {"name": "스킬 쿨타임", "per": 0.02, "cost": 1, "max": 15, "fmt": "쿨타임 -%d%%"},
+	"camp": {"name": "거점 시작 레벨", "per": 1, "cost": 1, "max": 20, "fmt": "방어 시설 +%d레벨로 시작"},
+	"keep": {"name": "보관함", "per": 1, "cost": [15, 30], "max": 2, "fmt": "장비 %d개 유지"},
+}
+
+
+## Points a rebirth gives: (best stage of this run / 10)^2.
+static func rebirth_points(max_stage: int) -> int:
+	return 0 if max_stage < REBIRTH_FROM else int(pow(max_stage / 10.0, 2))
+
+
+## Cost of the next level of a shop entry (lv = levels owned).
+static func rebirth_cost(key: String, lv: int) -> int:
+	var c: Variant = REBIRTH_SHOP[key]["cost"]
+	if c is Array:
+		return int(c[mini(lv, c.size() - 1)])
+	if c is String:
+		return 1 if lv < 10 else 2
+	return int(c)
+
+
+## The shop line for a level: "화력 +30%".
+static func rebirth_effect_text(key: String, lv: int) -> String:
+	var e: Dictionary = REBIRTH_SHOP[key]
+	var v: float = float(e["per"]) * lv
+	match key:
+		"atk", "hp", "gold", "exp", "cd":
+			return e["fmt"] % roundi(v * 100.0)
+		"start":
+			return e["fmt"] % (1 + int(v))
+	return e["fmt"] % int(v)
 
 
 static func boss_damage(stage: int) -> float:

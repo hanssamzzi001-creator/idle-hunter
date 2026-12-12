@@ -33,11 +33,13 @@ var _tab := 0
 var _page: Control
 var _scroll_y := {}
 var _note := ""
+## The rebirth button asks once more before it resets the run.
+var _confirm := false
 
 
 func _init() -> void:
 	super()
-	_tabs = make_tabs(["능력치", "도감", "업적"], 116, _pick_tab)
+	_tabs = make_tabs(["능력치", "도감", "업적", "환생"], 116, _pick_tab)
 	_page = Control.new()
 	_page.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.place(_page, Vector2.ZERO, size)
@@ -53,6 +55,7 @@ func open(tab := 0) -> void:
 func _pick_tab(i: int) -> void:
 	_tab = i
 	_note = ""
+	_confirm = false
 	refresh()
 
 
@@ -64,6 +67,13 @@ func _act() -> void:
 			var paid := GameState.claim_all_achievements()
 			_note = "고철 +%d 받았어요" % paid if paid > 0 else ""
 			refresh()
+		3:
+			if not _confirm:
+				_confirm = true
+				refresh()
+				return
+			_confirm = false
+			GameState.do_rebirth()
 
 
 func refresh() -> void:
@@ -86,6 +96,15 @@ func refresh() -> void:
 			var n := GameState.achievements_ready()
 			action.text = "모두 받기 (%d)" % n if n > 0 else (_note if _note != "" else "받을 보상 없음")
 			action.disabled = n == 0
+		3:
+			_build_rebirth()
+			var gs := GameState
+			if not gs.can_rebirth():
+				action.text = "%d스테이지부터 환생" % Balance.REBIRTH_FROM
+				action.disabled = true
+			else:
+				action.text = ("한 번 더 누르면 환생" if _confirm else "환생하기  +%d점" % gs.rebirth_gain())
+				action.disabled = false
 
 
 # --- 능력치 --------------------------------------------------------------------
@@ -416,3 +435,77 @@ func _tier_text(a: Dictionary, v: int) -> String:
 		"grade":
 			return Balance.GRADE_LETTERS[clampi(v, 0, Balance.GRADE_LETTERS.size() - 1)] if v >= 0 else "-"
 	return Balance.format_num(v)
+
+
+# --- 환생 ----------------------------------------------------------------------
+
+func _build_rebirth() -> void:
+	var gs := GameState
+	var rb: Dictionary = gs.rebirth
+	_add(UiKit.label("환생 포인트 %d점  ·  환생 %d회  ·  최고 %s" % [
+		int(rb["points"]), int(rb["count"]), Balance.stage_label(maxi(int(rb["best"]), gs.max_stage))], 22, UiKit.GOLD), 32, CONTENT_Y)
+	var col := _scroll(CONTENT_Y + 40)
+	var info := Panel.new()
+	info.custom_minimum_size = Vector2(672, 200)
+	info.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 18, 0, 3 if _confirm else 2, UiKit.ACCENT if _confirm else UiKit.LINE))
+	var lines := []
+	if gs.can_rebirth():
+		lines.append("지금 환생하면 +%d점  (이번 최고 %s)" % [gs.rebirth_gain(), Balance.stage_label(gs.max_stage)])
+	else:
+		lines.append("%d스테이지에 닿으면 환생할 수 있어요 (지금 %s)" % [Balance.REBIRTH_FROM, Balance.stage_label(gs.max_stage)])
+	lines.append("포인트 = (최고 스테이지 ÷ 10)²  ·  100스테이지면 100점")
+	lines.append("유지: 도감 · 업적 · 환생 상점 · 엔딩 기록")
+	lines.append("초기화: 스테이지 · 레벨 · 골드 · 고철 · 장비 · 방어 시설")
+	var kept := gs.kept_items()
+	if kept.is_empty():
+		lines.append("보관함이 없으면 장비는 모두 사라져요")
+	else:
+		var names := []
+		for it in kept:
+			names.append("%s %s" % [Balance.GRADE_LETTERS[int(it["grade"])], GameState.item_name(it)])
+		lines.append("보관함: " + ", ".join(names) + " (레벨·부품은 처음부터)")
+	for i in lines.size():
+		var l := UiKit.label(lines[i], 20 if i > 0 else 24, UiKit.WHITE if i == 0 else Color("c8c8d0"))
+		l.position = Vector2(20, 12 + i * 36 + (0 if i == 0 else 6))
+		info.add_child(l)
+	col.add_child(info)
+	if _confirm:
+		col.add_child(UiKit.label("환생하면 지금 런은 처음부터 다시 시작해요. 아래 버튼을 한 번 더 누르세요.", 20, UiKit.ACCENT))
+	for key in Balance.REBIRTH_ORDER:
+		col.add_child(_rebirth_row(key))
+
+
+func _rebirth_row(key: String) -> Panel:
+	var gs := GameState
+	var e: Dictionary = Balance.REBIRTH_SHOP[key]
+	var lv := gs.rebirth_level(key)
+	var at_max := gs.rebirth_at_max(key)
+	var can := gs.can_buy_rebirth(key)
+	var p := Panel.new()
+	p.custom_minimum_size = Vector2(672, 104)
+	p.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 18, 0, 2, UiKit.LINE))
+	var title := UiKit.label("%s  Lv.%d" % [e["name"], lv], 24)
+	title.position = Vector2(20, 10)
+	p.add_child(title)
+	var now := "없음" if lv == 0 else Balance.rebirth_effect_text(key, lv)
+	var next := "최대" if at_max else Balance.rebirth_effect_text(key, lv + 1)
+	var desc := UiKit.label("%s  →  %s" % [now, next], 20, Color("c8c8d0"))
+	desc.position = Vector2(20, 56)
+	p.add_child(desc)
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 20)
+	UiKit.place(b, Vector2(466, 16), Vector2(186, 72))
+	if at_max:
+		b.text = "최대" if key != "start" or lv > 0 else "기록 부족"
+		b.disabled = true
+		UiKit.style_button(b, Color("26262c"), 36)
+	else:
+		b.text = "%d점" % Balance.rebirth_cost(key, lv)
+		b.disabled = not can
+		UiKit.style_button(b, UiKit.ACCENT if can else Color("26262c"), 36)
+		b.pressed.connect(func() -> void:
+			GameState.buy_rebirth(key)
+			refresh())
+	p.add_child(b)
+	return p

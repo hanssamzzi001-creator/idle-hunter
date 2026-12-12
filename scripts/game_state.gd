@@ -9,6 +9,10 @@ signal offline_reward_ready(seconds: int, xp_gain: float, gold_gain: float)
 ## A gun or armor piece dropped into the bag (or was scrapped: bag full).
 signal item_dropped(item: Dictionary, kept: bool)
 signal record_changed
+## The final boss fell for the first time (1st ending).
+signal ending_reached
+## A rebirth just reset the run.
+signal rebirthed
 
 const SAVE_PATH := "user://save.json"
 const SAVE_VERSION := 2
@@ -47,6 +51,10 @@ var retry_power := 0.0
 ## it: kills per codex entry, best grade per gear entry, counters, and
 ## the achievement tiers already paid out.
 var record := _new_record()
+## Rebirth (환생): kept through every rebirth like the record. points =
+## unspent points, shop = levels bought, count = rebirths done, best =
+## best stage of any run, ending = the final boss has fallen once.
+var rebirth := _new_rebirth()
 
 var pending_offline := {}
 var _autosave_timer := 0.0
@@ -86,7 +94,8 @@ func attack_power() -> float:
 		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
 		* gun_power(weapon) \
 		* (1.0 + opt("dmg")) \
-		* (1.0 + codex_atk_bonus())
+		* (1.0 + codex_atk_bonus()) \
+		* (1.0 + rebirth_bonus("atk"))
 
 
 ## The worn gun's grade and level as a damage multiplier.
@@ -302,6 +311,9 @@ func can_merge(base_id: int, mats: Array) -> bool:
 	var base := item_by_id(base_id)
 	if base.is_empty() or mats.size() != Balance.MERGE_COUNT - 1 or int(base["grade"]) >= Balance.GRADE_LETTERS.size() - 1:
 		return false
+	# SSS opens only after the final boss (1st ending).
+	if int(base["grade"]) + 1 >= Balance.GRADE_LETTERS.size() - 1 and not rebirth["ending"]:
+		return false
 	var seen := [base_id]
 	for m in mats:
 		var it := item_by_id(int(m))
@@ -441,7 +453,8 @@ func max_hp() -> float:
 		* (1.0 + Balance.ARMOR_SET_HP_PER_TIER * armor_set_tier()) \
 		* float(Balance.SUITS[suit]["hp"]) \
 		* (1.0 + opt("hp")) \
-		* (1.0 + codex_hp_bonus())
+		* (1.0 + codex_hp_bonus()) \
+		* (1.0 + rebirth_bonus("hp"))
 
 
 func crit_chance() -> float:
@@ -545,8 +558,8 @@ func _check_retry() -> void:
 
 
 func add_rewards(xp_gain: float, gold_gain: float) -> void:
-	xp += xp_gain
-	gold += gold_gain
+	xp += xp_gain * (1.0 + rebirth_bonus("exp"))
+	gold += gold_gain * (1.0 + rebirth_bonus("gold"))
 	while xp >= Balance.exp_to_next(level):
 		xp -= Balance.exp_to_next(level)
 		level += 1
@@ -563,6 +576,9 @@ func register_kill() -> void:
 
 func boss_cleared() -> void:
 	add_item(random_drop(stage, true))
+	var first_ending: bool = stage == Balance.FINAL_STAGE and not bool(rebirth["ending"])
+	if first_ending:
+		rebirth["ending"] = true
 	stage += 1
 	if stage > max_stage:
 		max_stage = stage
@@ -578,8 +594,11 @@ func boss_cleared() -> void:
 				weapon_unlocked.emit(key)
 	kills_in_stage = 0
 	auto_boss = true
+	rebirth["best"] = maxi(int(rebirth["best"]), max_stage)
 	changed.emit()
 	save_game()
+	if first_ending:
+		ending_reached.emit()
 
 
 func boss_failed() -> void:
@@ -910,6 +929,7 @@ func to_dict() -> Dictionary:
 		"retry_power": retry_power,
 		"last_save_unix": last_save_unix,
 		"record": record,
+		"rebirth": rebirth,
 	}
 
 
@@ -940,6 +960,7 @@ func from_dict(d: Dictionary) -> void:
 	retry_power = float(d.get("retry_power", 0.0))
 	last_save_unix = int(d.get("last_save_unix", 0))
 	_load_record(d.get("record", {}))
+	_load_rebirth(d.get("rebirth", {}))
 
 
 ## Items from the save; an older save's guns and armor levels become items.
@@ -1034,3 +1055,150 @@ func load_game() -> void:
 		from_dict(parsed)
 	else:
 		push_warning("Save file unreadable, starting fresh")
+
+
+# --- Rebirth (환생) --------------------------------------------------------------
+
+static func _new_rebirth() -> Dictionary:
+	var shop := {}
+	for k in Balance.REBIRTH_ORDER:
+		shop[k] = 0
+	return {"points": 0, "count": 0, "best": 0, "ending": false, "shop": shop}
+
+
+func _load_rebirth(raw: Variant) -> void:
+	rebirth = _new_rebirth()
+	if raw is Dictionary:
+		rebirth["points"] = maxi(0, int(raw.get("points", 0)))
+		rebirth["count"] = maxi(0, int(raw.get("count", 0)))
+		rebirth["best"] = maxi(0, int(raw.get("best", 0)))
+		rebirth["ending"] = bool(raw.get("ending", false))
+		var sh: Variant = raw.get("shop", {})
+		if sh is Dictionary:
+			for k in Balance.REBIRTH_ORDER:
+				rebirth["shop"][k] = clampi(int(sh.get(k, 0)), 0, maxi(rebirth_max(k), 0) if rebirth_max(k) > 0 else 1 << 20)
+	rebirth["best"] = maxi(int(rebirth["best"]), max_stage)
+
+
+func rebirth_level(key: String) -> int:
+	return int(rebirth["shop"].get(key, 0))
+
+
+## Effect of a shop entry at its bought level (0.3 = +30%, 10 = 10 stages).
+func rebirth_bonus(key: String) -> float:
+	return float(Balance.REBIRTH_SHOP[key]["per"]) * rebirth_level(key)
+
+
+## Highest level a shop entry can reach now (0 = no cap).
+func rebirth_max(key: String) -> int:
+	if key == "start":
+		var best := maxi(int(rebirth["best"]), max_stage)
+		return maxi(0, (best / 2 - 1) / int(Balance.REBIRTH_SHOP["start"]["per"]))
+	return int(Balance.REBIRTH_SHOP[key]["max"])
+
+
+func rebirth_at_max(key: String) -> bool:
+	var m := rebirth_max(key)
+	return (m > 0 or key == "start") and rebirth_level(key) >= m
+
+
+func can_buy_rebirth(key: String) -> bool:
+	return not rebirth_at_max(key) and int(rebirth["points"]) >= Balance.rebirth_cost(key, rebirth_level(key))
+
+
+func buy_rebirth(key: String) -> bool:
+	if not Balance.REBIRTH_SHOP.has(key) or not can_buy_rebirth(key):
+		return false
+	rebirth["points"] = int(rebirth["points"]) - Balance.rebirth_cost(key, rebirth_level(key))
+	rebirth["shop"][key] = rebirth_level(key) + 1
+	_check_retry()
+	changed.emit()
+	save_game()
+	return true
+
+
+func can_rebirth() -> bool:
+	return max_stage >= Balance.REBIRTH_FROM
+
+
+func rebirth_gain() -> int:
+	return Balance.rebirth_points(max_stage)
+
+
+## Skill cooldowns are this share of their base length.
+func skill_cd_mult() -> float:
+	return 1.0 - rebirth_bonus("cd")
+
+
+## The stage a new run starts on.
+func start_stage() -> int:
+	return 1 + int(rebirth_bonus("start"))
+
+
+## Items the 보관함 carries into the next run: the worn gun first, then
+## worn armor and the rest of the bag, best grade first.
+func kept_items() -> Array:
+	var n := rebirth_level("keep")
+	if n <= 0:
+		return []
+	var order := []
+	for it in items:
+		var w := 1 if is_worn(int(it["id"])) else 0
+		var g := 1 if it["kind"] == "gun" else 0
+		order.append([-w, -g, -int(it["grade"]), -int(it["level"]), int(it["id"])])
+	order.sort()
+	var out := []
+	for o in order.slice(0, n):
+		out.append(item_by_id(int(o[4])))
+	return out
+
+
+## Start over with the points of this run: the record, rebirth shop and
+## ending stay; stage, level, gold, scrap, gear and defenses reset. Kept
+## items keep grade and options; their level and parts start over.
+func do_rebirth() -> bool:
+	if not can_rebirth():
+		return false
+	var keep := []
+	for it in kept_items():
+		var k: Dictionary = it.duplicate(true)
+		k["level"] = 1
+		if k["kind"] == "gun":
+			k["parts"] = _no_parts()
+		keep.append(k)
+	rebirth["points"] = int(rebirth["points"]) + rebirth_gain()
+	rebirth["count"] = int(rebirth["count"]) + 1
+	rebirth["best"] = maxi(int(rebirth["best"]), max_stage)
+	bump("rebirths")
+	level = 1
+	xp = 0.0
+	gold = 0.0
+	stat_points = 0
+	for k in stats:
+		stats[k] = 0
+	for k in equip:
+		equip[k] = 0
+	var camp := rebirth_level("camp")
+	defenses = {"wall": 1 + camp, "turret": camp, "mine": camp, "wire": camp}
+	weapon = "pistol"
+	suit = "assault"
+	scrap = 0
+	stage = start_stage()
+	max_stage = stage
+	kills_in_stage = 0
+	auto_boss = true
+	retry_power = 0.0
+	_start_kit()
+	for k in keep:
+		k["id"] = _next_id
+		_next_id += 1
+		items.append(k)
+		var slot := str(k["kind"])
+		var cur := worn_item(slot)
+		if cur.is_empty() or item_rating(k) >= item_rating(cur):
+			worn[slot] = int(k["id"])
+	_sync_equip()
+	changed.emit()
+	rebirthed.emit()
+	save_game()
+	return true

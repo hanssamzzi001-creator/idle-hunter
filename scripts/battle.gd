@@ -895,7 +895,7 @@ func skill_unlocked(key: String) -> bool:
 
 ## 0..1 of the cooldown still to run (1 = just cast), for the button.
 func skill_cooldown_ratio(key: String) -> float:
-	return clampf(skill_cd[key] / float(Balance.AGENT_SKILLS[key]["cd"]), 0.0, 1.0)
+	return clampf(skill_cd[key] / (float(Balance.AGENT_SKILLS[key]["cd"]) * GameState.skill_cd_mult()), 0.0, 1.0)
 
 
 func skill_active(key: String) -> bool:
@@ -936,7 +936,7 @@ func cast_skill(key: String) -> bool:
 			var heal := _hero_hp_max * Balance.AID_HEAL
 			_hero_hp = minf(_hero_hp + heal, _hero_hp_max)
 			DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "+" + Balance.format_num(heal), Color("7ee08a"), true)
-	skill_cd[key] = float(Balance.AGENT_SKILLS[key]["cd"])
+	skill_cd[key] = float(Balance.AGENT_SKILLS[key]["cd"]) * GameState.skill_cd_mult()
 	skill_cast.emit(key)
 	return true
 
@@ -1783,7 +1783,9 @@ func _trait_mult(z: Zombie) -> float:
 		"smg":
 			return 1.0 + bonus if z.kind == "runner" else 1.0
 		"rifle":
-			return 1.0 + bonus if z.kind == "brute" or z.is_boss else 1.0
+			if z.is_boss:
+				return 1.0 + bonus * Balance.RIFLE_BOSS_SHARE
+			return 1.0 + bonus if z.kind == "brute" else 1.0
 		"shotgun":
 			var far := clampf(z.position.distance_to(hero.position) / GameState.weapon_range(), 0.0, 1.0)
 			return 1.0 - 0.6 * far / GameState.trait_scale()
@@ -1896,6 +1898,22 @@ func _down_after_burst() -> void:
 		_on_hero_down()
 
 
+## After a rebirth: the new run starts on a fresh floor at full health.
+func restart_run() -> void:
+	in_boss = false
+	boss = null
+	_target = null
+	_boss_delay = 0.0
+	_reset_delay = 0.0
+	for k in skill_cd:
+		skill_cd[k] = 0.0
+	_hero_hp_max = GameState.max_hp()
+	_hero_hp = _hero_hp_max
+	wall.refill()
+	_new_floor()
+	boss_ended.emit(false)
+
+
 func _on_hero_down() -> void:
 	hero_down.emit()
 	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "후퇴! 이전 스테이지로", Color("ffb4b4"), true)
@@ -1918,7 +1936,7 @@ func _on_hero_down() -> void:
 
 func _start_boss() -> void:
 	in_boss = true
-	_boss_time = Balance.BOSS_TIME_LIMIT
+	_boss_time = Balance.boss_time_limit(GameState.stage)
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
 	wall.refill()
