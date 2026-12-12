@@ -353,6 +353,8 @@ static func _furnish(rooms: Array, i: int, furniture: Array, rng: RandomNumberGe
 				x += 110.0
 			y += 100.0
 		return
+	if RoomFurnish.furnish(rooms, i, furniture, rng):
+		return
 	var items: Array = t["items"]
 	var want := clampi(int(room.get_area() / 45000.0) + 1, 2, 5)
 	var placed := 0
