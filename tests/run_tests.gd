@@ -151,6 +151,30 @@ func _test_defenses() -> void:
 	check(Balance.zombie_kind_for(10, 0.0) == "runner", "runners from stage 10")
 	check(Balance.zombie_kind_for(30, 0.05) == "brute", "brutes from stage 30")
 	check(Balance.zombie_kind_for(30, 0.99) == "walker", "walkers stay the main kind")
+	# Zombie variety: each new kind shows up from its stage, inside the
+	# balance thread's limits, and walkers still come at the end.
+	for key in Balance.FLOOR_KINDS:
+		var k: Dictionary = Balance.ZOMBIE_KINDS[key]
+		var from := int(k["from"])
+		var seen_before := false
+		var seen_after := false
+		for i in 1000:
+			if Balance.zombie_kind_for(from - 1, i / 1000.0) == key:
+				seen_before = true
+			if Balance.zombie_kind_for(from, i / 1000.0) == key:
+				seen_after = true
+		check(not seen_before and seen_after, "%s comes from stage %d" % [key, from])
+		var hp := float(k["hp"])
+		check(hp >= 0.5 and hp <= 4.0 and float(k["speed"]) >= 0.6 and float(k["speed"]) <= 1.9 \
+				and hp * float(k["speed"]) <= 2.8 and float(k["dmg"]) >= 0.8 and float(k["dmg"]) <= 2.0 \
+				and (key == "brute" or absf(float(k["reward"]) - maxf(1.0, hp * 0.65)) < 0.02) and float(k["share"]) <= 0.25, "%s within balance limits" % key)
+	var walkers := 0
+	for i in 1000:
+		if Balance.zombie_kind_for(100, i / 1000.0) == "walker":
+			walkers += 1
+	check(walkers >= 100, "walkers still come late (%d / 1000)" % walkers)
+	check(Balance.elite_chance(34) == 0.0 and Balance.elite_chance(35) > 0.0 and Balance.elite_chance(200) <= 0.1, "elite chance 0 -> 10%")
+	check(Balance.CODEX_ZOMBIES.size() == 15, "codex lists 15 zombies")
 	var b := _new_state()
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b.defenses["wall"] == 2 and b.defenses["turret"] == 1, "defenses saved")

@@ -238,6 +238,8 @@ func _new_floor() -> void:
 	if _world2d:
 		_follow(0.0, true)
 	_search_i = 0
+	acid_pools.clear()
+	spits.clear()
 	_route.clear()
 	_fighting = false
 	_pack_gear()
@@ -269,11 +271,15 @@ func _new_floor() -> void:
 		var lurk := _rng.randf() < Balance.LURK_SHARE
 		var z := _spawn_zombie(false, FloorMap.hiding_spot(room, _rng) if lurk else FloorMap.random_spot(room, _rng))
 		z.home_room = room
-		z.lurking = lurk or z.kind == "shadow"
+		if z.kind == "crawler" and not lurk:
+			z.position = FloorMap.hiding_spot(room, _rng)
+		z.lurking = lurk or z.kind == "shadow" or z.kind == "crawler"
 	_find_hide_spots()
 	_place_loot()
 	_build_camp()
 	_kind_tip()
+	if "showcase" in OS.get_cmdline_user_args():
+		_showcase()
 	queue_redraw()
 
 
@@ -301,7 +307,9 @@ func _reinforce() -> void:
 	var room: int = rooms[_rng.randi() % rooms.size()]
 	var z := _spawn_zombie(false, FloorMap.random_spot(room, _rng))
 	z.home_room = room
-	z.lurking = z.kind == "shadow"
+	if z.kind == "crawler":
+		z.position = FloorMap.hiding_spot(room, _rng)
+	z.lurking = z.kind == "shadow" or z.kind == "crawler"
 	if not manual and not z.lurking:
 		z.alert()
 
@@ -312,6 +320,8 @@ func _kind_tip() -> void:
 		var k: Dictionary = Balance.ZOMBIE_KINDS[key]
 		if k.has("tip") and int(k["from"]) > 0 and GameState.stage == int(k["from"]):
 			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), "%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"), true)
+	if GameState.stage == Balance.ELITE_FROM:
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), "보라빛 변이 좀비 등장 · 강하지만 장비를 자주 떨궈요", Color("d58cff"), true)
 	# Zone specials: told once per run, the first floor they show up on.
 	for z in _zombies():
 		if Balance.THEME_SPECIAL.values().has(z.kind) and not _told_kinds.has(z.kind):
@@ -350,6 +360,7 @@ func _process(delta: float) -> void:
 	_separate_zombies(delta)
 	_process_wire(delta)
 	_process_hazards(delta)
+	_process_specials(delta)
 	_process_turret(delta)
 	_process_mines(delta)
 	_process_skills(delta)
@@ -358,6 +369,8 @@ func _process(delta: float) -> void:
 		_build_camp()
 	_process_grace(delta)
 	_process_hero(delta)
+	if _god:
+		_hero_hp = _hero_hp_max  # debug: screenshots of late kinds
 	_process_reload(delta)
 	_process_loot()
 
@@ -468,6 +481,17 @@ func _zone_theme(pos: Vector2) -> String:
 static var debug_theme := _arg_theme()
 
 
+## Debug arg `kind=spitter` etc.: most floor zombies are that kind.
+static var debug_kind := _arg_kind()
+
+
+static func _arg_kind() -> String:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("kind="):
+			return a.substr(5)
+	return ""
+
+
 static func _arg_theme() -> String:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("theme="):
@@ -475,11 +499,13 @@ static func _arg_theme() -> String:
 	return ""
 
 
-func _spawn_zombie(as_boss: bool, at: Vector2) -> Zombie:
+func _spawn_zombie(as_boss: bool, at: Vector2, force_kind := "") -> Zombie:
 	var stage := GameState.stage
-	var kind := ""
-	if not as_boss:
+	var kind := force_kind
+	if not as_boss and kind == "":
 		kind = Balance.zombie_kind_for(stage, _rng.randf(), _zone_theme(at))
+		if debug_kind != "" and _rng.randf() < 0.6:
+			kind = debug_kind
 	var hp := Balance.monster_hp(stage) * Balance.ZOMBIE_HP_MULT * float(Balance.ZOMBIE_KINDS.get(kind, {"hp": 1.0})["hp"])
 	if as_boss:
 		var bt := Balance.boss_type(stage)
@@ -488,6 +514,9 @@ func _spawn_zombie(as_boss: bool, at: Vector2) -> Zombie:
 	var z := Zombie.new()
 	_spawn_count += 1
 	z.setup(hp, as_boss, _spawn_count, kind)
+	if not as_boss and force_kind == "" and Balance.ELITE_KINDS.has(kind) and _rng.randf() < elite_chance():
+		var keys := Balance.ELITE_TYPES.keys()
+		z.make_elite(keys[_rng.randi() % keys.size()])
 	z.position = at
 	if as_boss:
 		z.attack_interval = Balance.BOSS_ATTACK_INTERVAL
@@ -554,9 +583,12 @@ func _process_zombies(delta: float) -> void:
 		# otherwise straight at the survivor.
 		var dest := hero.position
 		z.reach = 34.0 * (1.4 if z.is_boss else 1.0)
-		if at_camp() and wall.blocks(z.position):
+		if at_camp() and wall.blocks(z.position) and z.kind != "crawler":
 			dest = wall.front_point(z.position)
 			z.reach = 8.0
+		# Spitters and screamers stop at range once they see the survivor.
+		var keep := Balance.SPIT_RANGE * 0.9 if z.kind == "spitter" else (Balance.SCREAM_KEEP if z.kind == "screamer" else 0.0)
+		z.hold = keep > 0.0 and z.position.distance_to(hero.position) <= keep and FloorMap.line_clear(z.position, hero.position)
 		var way := FloorMap.path(z.position, dest)
 		z.goal = way[0]
 		if way.size() > 1:
@@ -622,8 +654,8 @@ func _on_zombie_attack(z: Zombie) -> void:
 	if wall.deployed and not wall.broken and z.position.distance_to(wall.front_point(z.position)) < 20.0:
 		wall.take_damage(dmg * z.wall_mult)
 		return
-	if wall.deployed and not wall.broken and at_camp():
-		# Fighting from behind standing cover.
+	if wall.deployed and not wall.broken and at_camp() and z.kind != "crawler":
+		# Fighting from behind standing cover (crawlers get under it).
 		dmg *= 1.0 - Balance.WALL_COVER_REDUCTION
 	dmg *= GameState.damage_taken_mult(z.lunge > 0.0)
 	_hero_hp -= dmg
@@ -1017,11 +1049,13 @@ func _blast(at: Vector2, radius: float, dmg: float, label: String) -> void:
 	Explosion.spawn(_fx_layer, at, radius)
 	_shake = maxf(_shake, 9.0)
 	DamagePopup.spawn(_fx_layer, at + Vector2(0, -60), label + " " + Balance.format_num(dmg), Color("ffb347"), true)
+	_blast_kill = true
 	for z in _zombies():
 		if z.position.distance_to(at) <= radius:
 			var was_boss := z.is_boss
 			if z.take_hit(dmg):
 				_on_zombie_dead(z, was_boss)
+	_blast_kill = false
 	if in_boss:
 		_emit_boss_update()
 	_noise(at, SHOT_NOISE * 1.3)
@@ -1269,7 +1303,7 @@ func _lured(z: Zombie) -> bool:
 func _process_wire(delta: float) -> void:
 	for z in _zombies():
 		if wire.covers(z.position):
-			z.speed_mult = 1.0 - Balance.wire_slow(wire.level)
+			z.speed_mult = 0.0 if z.kind == "crawler" else 1.0 - Balance.wire_slow(wire.level)
 			if z.take_dot(_hero_dps() * Balance.wire_ratio(wire.level) * delta):
 				wire.twang()
 				_on_zombie_dead(z, z.is_boss)
@@ -1477,6 +1511,8 @@ func _move_manual(delta: float) -> bool:
 	var run := amount >= STICK_RUN_FROM or not _tour.is_empty()
 	var speed := RUN_SPEED if run else SNEAK_SPEED * clampf(amount / STICK_RUN_FROM, 0.4, 1.0)
 	speed *= float(GameState.suit_info()["speed"]) * FloorMap.speed_at(hero.position) * GameState.move_speed_mult()
+	if in_acid(hero.position):
+		speed *= Balance.ACID_SLOW
 	var step := stick.normalized() * speed * delta
 	var p := hero.position
 	if FloorMap.walkable(p + step):
@@ -1540,6 +1576,8 @@ func _closest_threat(reach := -1.0) -> Zombie:
 		var d := z.position.distance_squared_to(hero.position)
 		if z.is_alert():
 			d *= 0.5
+			if z.kind == "spitter" or z.kind == "screamer" or z.crouch > 0.0:
+				d *= 0.3  # the laser goes for the dangerous ones first
 		if d < best_d:
 			best_d = d
 			best = z
@@ -1726,6 +1764,8 @@ func _fire_at(z: Zombie) -> void:
 		var crit := randf() < GameState.crit_chance()
 		var dmg := GameState.attack_power() * float(w["dmg"]) * Balance.mag_comp(GameState.weapon) * randf_range(0.9, 1.1) * (GameState.crit_mult() if crit else 1.0)
 		dmg *= _trait_mult(t)
+		if _god:
+			dmg *= 6.0  # debug screenshots: late kinds fall in a few shots
 		if t.is_boss:
 			dmg *= GameState.boss_damage_mult()
 		var to := _aim_point(t)
@@ -1762,6 +1802,9 @@ func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool) -> void:
 		DamagePopup.spawn(_fx_layer, at, Balance.format_num(dmg), Color.WHITE if from_hero else Color("c8c8cc"))
 	_spark(_aim_point(z))
 	var was_boss := z.is_boss
+	if z.kind == "riot" and _shield_faces(z, hero.position if from_hero else turret.position):
+		dmg *= 1.0 - float(Balance.ZOMBIE_KINDS["riot"]["shield"])
+		DamagePopup.spawn(_fx_layer, at + Vector2(0, -22), "막힘", Color("8fa6d8"))
 	var killed := z.take_hit(dmg, hero.position)
 	if in_boss:
 		_emit_boss_update()
@@ -1787,7 +1830,13 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	var stage := GameState.stage
 	if z.kind == "bloater":
 		_burst(z)
+	if z.kind == "brood":
+		_brood_burst(z)
 	var mult := Balance.BOSS_REWARD_MULT / Balance.HORDE_REWARD if was_boss else float(Balance.ZOMBIE_KINDS[z.kind]["reward"])
+	if z.elite != "":
+		mult *= Balance.ELITE_REWARD
+	if z.spawned:
+		mult *= Balance.BROOD_CHILD_REWARD
 	var gold_gain := Balance.kill_gold(stage) * mult
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)
@@ -1797,12 +1846,20 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	GameState.record_kill(entry)
 	if first:
 		DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -70), "도감 등록 · " + Balance.codex_name(entry), Color("ff8a8e"))
+	if z.elite != "":
+		if GameState.codex_kills("elite") == 0:
+			DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -96), "도감 등록 · 변이 엘리트", Color("d58cff"))
+		GameState.record_kill("elite")
+		if _rng.randf() < Balance.ELITE_GEAR_CHANCE:
+			GameState.add_item(GameState.random_drop(stage, false))
 	if _target == z:
 		_target = null
 	if was_boss:
 		_end_boss(true)
 		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "층 클리어!", Color("e8e8e8"), true)
 		_reset_delay = 1.6
+	elif z.spawned:
+		pass  # a brood's crawlers don't count toward the floor
 	else:
 		GameState.register_kill()
 		var got := GameState.zombie_drop(stage)
@@ -1923,3 +1980,172 @@ func _update_shake(delta: float) -> void:
 		_shake = move_toward(_shake, 0.0, delta * 60.0)
 	else:
 		position = Vector2.ZERO
+
+
+# --- Kind skills (zombie variety) -------------------------------------------
+
+var _blast_kill := false
+var _god := "god" in OS.get_cmdline_user_args()
+## Acid puddles on the floor: {"at": Vector2, "t": seconds left}.
+var acid_pools: Array[Dictionary] = []
+## Acid blobs in the air: {"from", "to", "t" (0..1), "wall": bool}.
+var spits: Array[Dictionary] = []
+
+
+func elite_chance() -> float:
+	if "elite" in OS.get_cmdline_user_args():
+		return 0.5
+	return Balance.elite_chance(GameState.stage)
+
+
+func in_acid(p: Vector2) -> bool:
+	for a in acid_pools:
+		if p.distance_to(a["at"]) <= Balance.ACID_RADIUS:
+			return true
+	return false
+
+
+## The riot shield faces this point (shots from it are blocked).
+func _shield_faces(z: Zombie, from: Vector2) -> bool:
+	var face := z.heading()
+	if face.length() < 1.0:
+		face = hero.position - z.position
+	return absf(face.angle_to(from - z.position)) <= Balance.SHIELD_ANGLE
+
+
+func _process_specials(delta: float) -> void:
+	var busy := _hide_left > 0.0 or start_grace > 0.0
+	for z in _zombies():
+		if z.is_boss or not z.is_alert() or _lured(z):
+			z.crouch = 0.0
+			continue
+		match z.kind:
+			"spitter":
+				if z.hold and z.skill_cd <= 0.0 and not busy:
+					z.skill_cd = Balance.SPIT_EVERY
+					_spit(z)
+			"screamer":
+				if z.scream > 0.0:
+					z.scream -= delta
+					if z.scream <= 0.0:
+						_do_scream(z)
+				elif z.skill_cd <= 0.0 and not busy and z.position.distance_to(hero.position) <= Balance.SCREAM_RANGE \
+						and FloorMap.line_clear(z.position, hero.position):
+					z.scream = Balance.SCREAM_WINDUP
+			"leaper":
+				_process_leaper(z, delta, busy)
+	for sp in spits.duplicate():
+		sp["t"] += delta / Balance.SPIT_FLIGHT
+		if sp["t"] >= 1.0:
+			spits.erase(sp)
+			_acid_land(sp)
+	for a in acid_pools.duplicate():
+		a["t"] -= delta
+		if a["t"] <= 0.0:
+			acid_pools.erase(a)
+	if in_acid(hero.position) and _hero_hp > 0.0:
+		_hero_hp -= _hero_hp_max * Balance.ACID_HERO_DPS * GameState.damage_taken_mult(false) * delta
+		_acid_tick -= delta
+		if _acid_tick <= 0.0:
+			_acid_tick = 0.7
+			DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -70), "산성!", Color("9cff3a"))
+		if _hero_hp <= 0.0:
+			_on_hero_down()
+
+
+var _acid_tick := 0.0
+
+
+func _spit(z: Zombie) -> void:
+	var to := hero.position + Vector2(_rng.randf_range(-14, 14), _rng.randf_range(-14, 14))
+	var at_wall := at_camp() and wall.deployed and not wall.broken and wall.blocks(z.position)
+	if at_wall:
+		to = wall.front_point(z.position)
+	z.lean = 1.0
+	var t := z.create_tween()
+	t.tween_property(z, "lean", 0.0, 0.4)
+	spits.append({"from": z.position, "to": to, "t": 0.0, "wall": at_wall, "dmg": Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * float(Balance.ZOMBIE_KINDS["spitter"]["dmg"])})
+
+
+func _acid_land(sp: Dictionary) -> void:
+	if sp["wall"] and wall.deployed and not wall.broken:
+		wall.take_damage(float(sp["dmg"]))  # it eats the barricade instead
+	acid_pools.append({"at": sp["to"], "t": Balance.ACID_TIME})
+
+
+func _do_scream(z: Zombie) -> void:
+	z.skill_cd = Balance.SCREAM_COOLDOWN
+	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -80), "끼아아악!", Color("f2f2f2"), true)
+	_shake = maxf(_shake, 8.0)
+	for o in _zombies():
+		if o.is_boss or o.position.distance_to(z.position) > Balance.SCREAM_REACH:
+			continue
+		if not o.is_alert():
+			o.lurking = false
+			o.alert()
+		o.boost = Balance.SCREAM_BOOST_TIME
+
+
+func _process_leaper(z: Zombie, delta: float, busy: bool) -> void:
+	if z.leap > 0.0:
+		z.leap -= delta
+		var k := clampf(1.0 - z.leap / Balance.LEAP_TIME, 0.0, 1.0)
+		z.position = z.leap_from.lerp(z.leap_to, k)
+		if z.leap <= 0.0:
+			z.position = z.leap_to
+			z.skill_cd = Balance.LEAP_COOLDOWN
+			z.lunge = 0.3  # lands like an ambush: the helmet helps
+			_shake = maxf(_shake, 6.0)
+			_on_zombie_attack(z)
+		return
+	if z.crouch > 0.0:
+		z.crouch -= delta
+		z.leap_to = hero.position + (z.position - hero.position).normalized() * 30.0
+		if z.crouch <= 0.0:
+			z.leap = Balance.LEAP_TIME
+			z.leap_from = z.position
+			if not FloorMap.walkable(z.leap_to):
+				z.leap_to = hero.position
+		return
+	var d := z.position.distance_to(hero.position)
+	if not busy and z.skill_cd <= 0.0 and d >= Balance.LEAP_MIN and d <= Balance.LEAP_MAX \
+			and FloorMap.line_clear(z.position, hero.position):
+		z.crouch = Balance.LEAP_CROUCH
+		z.leap_to = hero.position
+
+
+## A brood dies: crawlers pour out (fewer when it was blown up).
+func _brood_burst(z: Zombie) -> void:
+	var n := Balance.BROOD_SPAWN_BLAST if _blast_kill else Balance.BROOD_SPAWN
+	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -60), "크롤러 %d마리!" % n, Color("ff7aa0"), true)
+	for i in n:
+		var at := z.position + Vector2.from_angle(TAU * i / n + 0.4) * 26.0
+		if not FloorMap.walkable(at):
+			at = z.position
+		var c := _spawn_zombie(false, at, "crawler")
+		c.spawned = true
+		c.home_room = FloorMap.room_of(at)
+		c.alert()
+
+
+## Debug `showcase`: a few floor zombies stand around the survivor in
+## plain sight, already charging (screenshots of each kind's skill).
+func _showcase() -> void:
+	var zs := _zombies()
+	var placed := 0
+	for i in 24:
+		if placed >= mini(4, zs.size()):
+			break
+		var a := -PI / 2.0 + (i % 8 - 3.5) * 0.35
+		var r := 230.0 + 40.0 * (i / 8)
+		var p := hero.position + Vector2.from_angle(a) * r
+		if not FloorMap.walkable(p) or not FloorMap.line_clear(hero.position, p):
+			continue
+		var z: Zombie = zs[placed]
+		z.position = p
+		z.lurking = false
+		z.home_room = FloorMap.room_of(p)
+		placed += 1
+	for z in zs.slice(placed):
+		z.retreat()
+	_reserve = 0

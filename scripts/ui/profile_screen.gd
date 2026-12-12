@@ -15,6 +15,13 @@ const CODEX_ART := {
 	"shadow": preload("res://assets/ui/codex/shadow.png"),
 	"bloater": preload("res://assets/ui/codex/bloater.png"),
 	"burner": preload("res://assets/ui/codex/burner.png"),
+	"crawler": preload("res://assets/ui/codex/crawler.png"),
+	"spitter": preload("res://assets/ui/codex/spitter.png"),
+	"screamer": preload("res://assets/ui/codex/screamer.png"),
+	"riot": preload("res://assets/ui/codex/riot.png"),
+	"leaper": preload("res://assets/ui/codex/leaper.png"),
+	"brood": preload("res://assets/ui/codex/brood.png"),
+	"elite": preload("res://assets/ui/codex/elite.png"),
 	"boss_tank": preload("res://assets/ui/codex/boss_tank.png"),
 	"boss_charger": preload("res://assets/ui/codex/boss_charger.png"),
 }
@@ -256,7 +263,7 @@ func _zombie_card(e: String) -> Panel:
 	var kills := gs.codex_kills(e)
 	var stars := Balance.codex_stars(e, kills)
 	var known := kills > 0
-	var boss := e.begins_with("boss_")
+	var boss := e.begins_with("boss_") or e == "elite"
 	var p := _card(238, (Color("6a1a1e") if boss else UiKit.LINE) if known else Color("232328"))
 	var art := UiKit.art_rect(CODEX_ART[e], 140)
 	art.position = Vector2(11, 6)

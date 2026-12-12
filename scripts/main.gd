@@ -139,6 +139,9 @@ func _debug_args() -> void:
 		_debug_bag(2, 24)
 		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
 		GameState.changed.emit()
+	if "codexall" in args:
+		for e in Balance.CODEX_ZOMBIES:
+			GameState.record_kill(e)
 	for a in args:
 		if a.begins_with("ui="):
 			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen, "profile": _profile_screen}.get(a.substr(3))
