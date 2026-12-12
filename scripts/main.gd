@@ -144,6 +144,9 @@ func _debug_args() -> void:
 		_debug_bag(2, 24)
 		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
 		GameState.changed.emit()
+	if "codexall" in args:
+		for e in Balance.CODEX_ZOMBIES:
+			GameState.record_kill(e)
 	if "final" in args:
 		# A run at the final stage with points to spend: -- final [ending]
 		GameState.stage = Balance.FINAL_STAGE
