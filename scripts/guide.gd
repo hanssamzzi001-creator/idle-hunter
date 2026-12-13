@@ -109,7 +109,8 @@ func progress() -> int:
 	var v := 0
 	match str(s["check"]):
 		"move":
-			v = 1 if moved else 0
+			# Idle players who never touch the stick are not held up.
+			v = 1 if moved or GameState.count("kills") >= 15 else 0
 		"kills":
 			v = GameState.count("kills") - int(_base("kills"))
 		"stat":
