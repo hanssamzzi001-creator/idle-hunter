@@ -348,6 +348,7 @@ func level_item(id: int) -> bool:
 	gold -= cost
 	scrap -= need
 	it["level"] = int(it["level"]) + 1
+	bump("upgrades", false)
 	_sync_equip()
 	_check_retry()
 	changed.emit()
@@ -951,6 +952,7 @@ func upgrade_part(id: int, slot: String) -> bool:
 	if not it.has("parts"):
 		it["parts"] = _no_parts()
 	it["parts"][slot] = lv + 1
+	bump("upgrades", false)
 	_sync_equip()
 	_check_retry()
 	changed.emit()

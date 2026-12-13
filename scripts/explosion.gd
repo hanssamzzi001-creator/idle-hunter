@@ -8,6 +8,7 @@ var t := 0.0
 
 static func spawn(parent: Node, at: Vector2, r: float) -> void:
 	var e := Explosion.new()
+	Sfx.play("boom")
 	e.position = at
 	e.radius = r
 	parent.add_child(e)
