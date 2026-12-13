@@ -94,6 +94,7 @@ var _stick_draw: Node2D
 var _range_ring: Node2D
 var _lock_mark: Node2D
 var _lock_lost := 0.0
+var _flee_debug := "flee" in OS.get_cmdline_user_args()
 ## True while the laser sight lies on the target (the gun may fire).
 var aim_locked := false
 ## The zombie the gun is swinging toward this frame (null: none in sight).
@@ -167,6 +168,9 @@ func _ready() -> void:
 	if "tour" in OS.get_cmdline_user_args():
 		for i in range(2, FloorMap.ROOMS.size()) + [0]:
 			_tour.append(FloorMap.random_spot(i, _rng))
+		manual = true
+		manual_locked = true
+	if _flee_debug:
 		manual = true
 		manual_locked = true
 	if use_3d:
@@ -1670,6 +1674,16 @@ func _process_manual(delta: float) -> void:
 		if d.length() < 8.0:
 			_tour.remove_at(0)
 		stick = d.normalized() if d.length() >= 8.0 else Vector2.ZERO
+		_manual_idle = 0.0
+	if _flee_debug:
+		# Debug "-- flee": back away from the threat (checks the lock).
+		var th: Zombie = _target if _target != null and is_instance_valid(_target) else _nearest_charger()
+		stick = Vector2.ZERO
+		if th != null:
+			var away := (hero.position - th.position).normalized()
+			if not FloorMap.walkable(hero.position + away * 40.0):
+				away = away.rotated(PI / 2.0)
+			stick = away * 0.9
 		_manual_idle = 0.0
 	var moving := _move_manual(delta)
 	if moving:
