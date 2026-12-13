@@ -31,6 +31,11 @@ const TURRET_RANGE := 320.0
 ## its middle, scaled by its size).
 const AIM_TURN := {"pistol": 5.5, "smg": 4.5, "rifle": 3.4, "shotgun": 4.0, "lmg": 2.6, "sniper": 2.2, "flame": 6.0, "gl": 3.5}
 const AIM_LOCK_PX := 14.0
+## Target lock: once a zombie is taken as the target it stays the target
+## while it is within this share of the gun's range (so fleeing and
+## firing keeps the same zombie), and through walls for a short moment.
+const LOCK_KEEP_MULT := 1.3
+const LOCK_LOS_GRACE := 0.6
 const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
 const BOSS_TIME_LIMIT := 30.0
@@ -79,13 +84,13 @@ const EQUIP_NAMES := {
 ## (beating a chapter boss). Later guns are a little stronger overall.
 const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun", "lmg", "sniper", "flame", "gl"]
 const WEAPONS := {
-	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게",
+	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 340, "desc": "한 발씩 정확하게",
 		"trait": "헤드샷 확률 +10%, 헤드샷 피해 2.5배"},
-	"smg": {"name": "기관단총", "dmg": 0.76, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리",
+	"smg": {"name": "기관단총", "dmg": 0.76, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 300, "desc": "빠른 연사, 짧은 사거리",
 		"trait": "러너에게 피해 +50%"},
-	"rifle": {"name": "돌격소총", "dmg": 1.3, "interval": 0.85, "pellets": 1, "unlock": 16, "range": 380, "desc": "강한 연사, 긴 사거리",
+	"rifle": {"name": "돌격소총", "dmg": 1.3, "interval": 0.85, "pellets": 1, "unlock": 16, "range": 480, "desc": "강한 연사, 긴 사거리",
 		"trait": "브루트에게 피해 +50%, 보스에게 +20%"},
-	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께",
+	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 230, "desc": "가까이 몰린 좀비 여럿을 함께",
 		"trait": "멀수록 약해짐 (사거리 끝 -60%)"},
 	# New types (이드 2026-12-13; crossbow later dropped). "dmg" / "interval" is the gun's
 	# sustained damage per second like the others; "shot" is what one round
@@ -480,7 +485,7 @@ const REBIRTH_SHOP := {
 	"exp": {"name": "경험치", "per": 0.10, "cost": "pct", "max": 0, "fmt": "경험치 +%d%%"},
 	"start": {"name": "시작 스테이지", "per": 5, "cost": 3, "max": 0, "fmt": "%d스테이지에서 시작"},
 	"cd": {"name": "스킬 쿨타임", "per": 0.02, "cost": 1, "max": 15, "fmt": "쿨타임 -%d%%"},
-	"camp": {"name": "거점 시작 레벨", "per": 1, "cost": 1, "max": 20, "fmt": "방어 시설 +%d레벨로 시작"},
+	"camp": {"name": "진지 시작 레벨", "per": 1, "cost": 1, "max": 20, "fmt": "진지 +%d레벨로 시작"},
 	"keep": {"name": "보관함", "per": 1, "cost": [15, 30], "max": 2, "fmt": "장비 %d개 유지"},
 }
 
@@ -572,6 +577,80 @@ const DEFENSE_NAMES := {
 const DEFENSE_UNLOCK := {"wall": 1, "wire": 3, "turret": 5, "mine": 8}
 const DEFENSE_BASE_COST := {"wall": 60.0, "wire": 120.0, "turret": 250.0, "mine": 500.0}
 const DEFENSE_COST_GROWTH := 1.20
+# --- 진지 편성판 (camp board) --------------------------------------------------
+# The 진지 is laid out once on a 5x5 board around the survivor and set up
+# the same way on every floor, turned toward where the zombies come from.
+# Cells are "i,j": i -2..2 left to right, j -2..2 front (zombie side) to
+# back; the survivor stands on CAMP_HERO.
+const CAMP_HERO := Vector2i(0, 1)
+## World distance between board cells.
+const CAMP_CELL := 46.0
+## Cells in the order they open (nearest the front first).
+const CAMP_CELL_ORDER: Array[String] = [
+	"0,0", "-1,0", "1,0", "-1,1", "1,1", "0,-1", "-1,-1", "1,-1", "0,-2", "-1,-2", "1,-2",
+	"-2,0", "2,0", "-2,1", "2,1", "-2,-1", "2,-1", "0,2", "-1,2", "1,2",
+	"-2,-2", "2,-2", "-2,2", "2,2",
+]
+const CAMP_CELLS_START := 11
+## One more cell every this many stages reached.
+const CAMP_CELL_EVERY := 5
+## First layout (kinds not built yet are skipped until they are).
+const CAMP_DEFAULT := {
+	"-1,0": "wall", "0,0": "wall", "1,0": "wall",
+	"-1,-1": "wire", "0,-1": "wire", "1,-1": "wire",
+	"1,1": "turret",
+	"-1,-2": "mine", "0,-2": "mine", "1,-2": "mine",
+}
+## Each wall piece holds this share of a full wall's durability.
+const WALL_PIECE_HP := 0.5
+
+
+static func camp_cells_open(reached: int) -> int:
+	return mini(CAMP_CELLS_START + maxi(reached - 1, 0) / CAMP_CELL_EVERY, CAMP_CELL_ORDER.size())
+
+
+## Stage at which cell number n (0-based, in CAMP_CELL_ORDER) opens.
+static func camp_cell_stage(n: int) -> int:
+	return 1 + maxi(n - CAMP_CELLS_START + 1, 0) * CAMP_CELL_EVERY
+
+
+## How many of a kind may go on the board at this level.
+static func camp_max(key: String, lv: int) -> int:
+	match key:
+		"wall":
+			return 3 + (1 if lv >= 10 else 0) + (1 if lv >= 30 else 0)
+		"wire":
+			return 3 + (1 if lv >= 20 else 0)
+		"turret":
+			return 1 + (1 if lv >= 20 else 0)
+		"mine":
+			return 3 + (1 if lv >= 15 else 0)
+	return 0
+
+
+## Next level that lets one more of a kind on the board (0: none).
+static func camp_max_next(key: String, lv: int) -> int:
+	for l in range(lv + 1, 61):
+		if camp_max(key, l) > camp_max(key, lv):
+			return l
+	return 0
+
+
+## Level at which a kind's look changes next (0: no more), matching the
+## 3D models' tiers.
+static func defense_next_look(key: String, lv: int) -> int:
+	var steps: Array = {"wall": [5, 10, 20, 40], "wire": [10, 30], "turret": [10, 30], "mine": [20]}[key]
+	for s in steps:
+		if lv < int(s):
+			return int(s)
+	return 0
+
+
+static func camp_cell(key: String) -> Vector2i:
+	var p := key.split(",")
+	return Vector2i(int(p[0]), int(p[1]))
+
+
 ## Behind a standing wall the survivor takes this much less damage.
 const WALL_COVER_REDUCTION := 0.4
 ## Share of the wall's durability repaired per second when no zombie is coming.
