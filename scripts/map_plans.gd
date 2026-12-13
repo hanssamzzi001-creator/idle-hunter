@@ -16,7 +16,7 @@ extends RefCounted
 ## Each returns a layout dict like MapGen.generate, plus "links": wide
 ## openings between corridor pieces ([centre, vertical, width, true]).
 
-const NAMES: Array[String] = ["중앙 홀형", "순환 복도형", "꺾인 복도형", "가지형", "선반 미로형", "두 동 연결형", "실제 건물", "지하주차장", "단지"]
+const NAMES: Array[String] = ["중앙 홀형", "순환 복도형", "꺾인 복도형", "가지형", "선반 미로형", "두 동 연결형", "실제 건물", "지하주차장", "단지", "방 연결형"]
 ## Skeleton plans; plan REAL (6) and RealPlans.PARKING (7) follow real
 ## building types (RealPlans).
 const COUNT := 6
@@ -31,24 +31,22 @@ static var force := -1
 static func plan_for(theme: int, stage: int) -> int:
 	if force >= 0:
 		return force
-	# Real building plans on two stages of three; basement floors are car
-	# parks on every other floor.
+	# Basement floors are car parks on every other floor.
 	var b := FloorMap.basement(stage)
 	if b > 0:
 		if b % 2 == 1:
 			return RealPlans.PARKING
-	elif posmod(stage, 3) == 1 and stage > FloorMap.HANDMADE_UNTIL + 2:
+		return RealPlans.MAZE
+	# 2026-12-13: room-to-room floors everywhere (no big hall); every
+	# third stage a complex whose main building is one of them.
+	if posmod(stage, 3) == 1 and stage > FloorMap.HANDMADE_UNTIL + 2:
 		return RealPlans.COMPLEX
-	elif posmod(stage, 3) != 0:
-		return REAL
-	var bits := absi(hash(theme * 31 + 7)) % COUNT
-	# Odd steps modulo an even count never land on the same plan twice in a row.
-	return posmod(stage * 5 + theme * 2 + bits, COUNT)
+	return RealPlans.MAZE
 
 
 static func generate(theme: int, growth: float, seed_value: int, plan: int) -> Dictionary:
-	if plan == REAL or plan == RealPlans.PARKING or plan == RealPlans.COMPLEX:
-		return RealPlans.generate(theme, growth, seed_value, plan == RealPlans.PARKING, plan == RealPlans.COMPLEX)
+	if plan in [REAL, RealPlans.PARKING, RealPlans.COMPLEX, RealPlans.MAZE]:
+		return RealPlans.generate(theme, growth, seed_value, plan == RealPlans.PARKING, plan == RealPlans.COMPLEX, plan == RealPlans.MAZE)
 	if plan == 0:
 		var l := MapGen.generate(theme, growth, seed_value)
 		l["plan"] = 0

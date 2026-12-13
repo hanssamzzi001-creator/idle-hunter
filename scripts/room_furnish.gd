@@ -147,7 +147,7 @@ static func _fits(ctx: Dictionary, rect: Rect2, gap: float) -> bool:
 	if not (ctx["r"] as Rect2).grow(-18.0).encloses(rect):
 		return false
 	for d in ctx["doors"]:
-		if rect.grow(68.0).has_point(d):
+		if rect.grow(100.0).has_point(d):
 			return false
 	for f in ctx["furn"]:
 		if (f[1] as Rect2).grow(gap).intersects(rect):

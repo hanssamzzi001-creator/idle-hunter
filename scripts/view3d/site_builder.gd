@@ -456,17 +456,20 @@ func _yard_extras() -> void:
 			crowns.append([r.get_center(), r.size.x * 1.9])
 	if FloorMap.OUTDOOR.is_empty() or FloorMap.ROOMS.size() < 2:
 		return
-	var yard: Rect2 = FloorMap.ROOMS[1]
-	var x := yard.position.x + 10.0
-	var run_from := -1.0
-	while x <= yard.end.x:
-		var open := x < yard.end.x - 10.0 and room_at(Vector2(x, yard.position.y - 12.0)) < 0
-		if open and run_from < 0.0:
-			run_from = x
-		elif not open and run_from >= 0.0:
-			_bed(run_from, x - 10.0, yard.position.y)
-			run_from = -1.0
-		x += 10.0
+	for yi in FloorMap.OUTDOOR:
+		if int(yi) == 0:
+			continue
+		var yard: Rect2 = FloorMap.ROOMS[int(yi)]
+		var x := yard.position.x + 10.0
+		var run_from := -1.0
+		while x <= yard.end.x:
+			var open := x < yard.end.x - 10.0 and room_at(Vector2(x, yard.position.y - 12.0)) < 0
+			if open and run_from < 0.0:
+				run_from = x
+			elif not open and run_from >= 0.0:
+				_bed(run_from, x - 10.0, yard.position.y)
+				run_from = -1.0
+			x += 10.0
 
 
 func _bed(x0: float, x1: float, bottom: float) -> void:

@@ -498,11 +498,13 @@ static func _apply(l: Dictionary, theme: int) -> void:
 	FURNITURE = l["furniture"]
 	BOSS_SPAWN = l["boss"]
 	BOSS_ROOM = int(l.get("boss_room", room_of(BOSS_SPAWN)))
-	var d := DOORS[START]
-	START_SPOT = d + Vector2(0, -75)
 	YARD = Rect2()
 	ENTRANCE = Vector2.INF
 	var r0 := ROOMS[START]
+	# With no yard (something of the building lies below the entrance
+	# room), start just inside the entrance room by its outer wall, not
+	# by its door deep into the building.
+	START_SPOT = Vector2(r0.get_center().x, r0.end.y - minf(70.0, r0.size.y / 2.0))
 	var front := Vector2(r0.get_center().x, r0.end.y)
 	# Only when nothing else of the building lies below the entrance room.
 	var below_clear := true
@@ -558,9 +560,12 @@ static func _settle_generated(l: Dictionary) -> void:
 				# what stands near the doors on the way.
 				var k := i
 				while k > HALL:
-					if int(f[0]) == k:
+					if int(f[0]) == k and pass_i > 0:
 						drop = true
 					if int(f[0]) == HALL and PARENTS[k] == HALL and (f[1] as Rect2).grow(200.0).has_point(DOORS[k]):
+						drop = true
+					# Room-to-room floors: whatever stands by a door on the way.
+					if (int(f[0]) == k or int(f[0]) == PARENTS[k]) and (f[1] as Rect2).grow(150.0).has_point(DOORS[k]):
 						drop = true
 					k = PARENTS[k]
 			if not drop:
@@ -573,6 +578,20 @@ static func _settle_generated(l: Dictionary) -> void:
 	if not is_free(BOSS_SPAWN) or room_of(BOSS_SPAWN) != BOSS_ROOM:
 		var r := ROOMS[BOSS_ROOM]
 		BOSS_SPAWN = _nearest_free(r.get_center())
+		if not is_free(BOSS_SPAWN) or room_of(BOSS_SPAWN) != BOSS_ROOM:
+			# Small furnished rooms: the free spot nearest the middle.
+			var best := INF
+			var y := r.position.y + 30.0
+			while y < r.end.y - 20.0:
+				var x := r.position.x + 30.0
+				while x < r.end.x - 20.0:
+					var p := Vector2(x, y)
+					var d := p.distance_to(r.get_center())
+					if d < best and is_free(p) and room_of(p) == BOSS_ROOM:
+						best = d
+						BOSS_SPAWN = p
+					x += 10.0
+				y += 10.0
 
 
 static func _room_reachable(i: int) -> bool:
