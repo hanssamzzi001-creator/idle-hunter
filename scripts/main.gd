@@ -208,6 +208,8 @@ func _debug_args() -> void:
 			_bag_screen._pick_filter(a.substr(5))
 		elif a == "sort":
 			_bag_screen._next_sort()
+		elif a.begins_with("part="):
+			_bag_screen._pick_part(a.substr(5))
 	if "merge" in args:
 		_bag_screen._merge_now()
 	if "detail" in args:
