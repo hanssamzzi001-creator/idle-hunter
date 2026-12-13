@@ -142,6 +142,8 @@ func _ready() -> void:
 	_world2d.add_child(_fx_layer)
 	_lock_mark = Node2D.new()
 	_lock_mark.draw.connect(_draw_lock)
+	# The lock brackets are not shown (이드: not needed); the laser shows the target.
+	_lock_mark.visible = false
 	_world2d.add_child(_lock_mark)
 	_stick_draw = Node2D.new()
 	_stick_draw.draw.connect(_draw_stick)
@@ -1618,7 +1620,6 @@ func _process_hero(delta: float) -> void:
 		_target = _closest_threat()
 		_lock_lost = 0.0
 		aim_locked = false
-	_lock_mark.queue_redraw()
 	var alert_count := 0
 	for z in _zombies():
 		if z.is_alert():
