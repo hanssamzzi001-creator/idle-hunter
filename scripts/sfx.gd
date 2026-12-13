@@ -17,7 +17,6 @@ const SOUNDS := {
 	"shot_shotgun": [["shotgun1"], -5.0, 0.08],
 	"shot_sniper": [["sniper1"], -4.0, 0.1],
 	"shot_lmg": [["lmg1", "lmg2"], -10.0, 0.05],
-	"shot_crossbow": [["bow1"], -4.0, 0.1],
 	"shot_flame": [["flame1"], -12.0, 0.25],
 	"shot_gl": [["gl1"], -6.0, 0.1],
 	"reload": [["reload1", "reload2"], -8.0, 0.3],
