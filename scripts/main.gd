@@ -616,7 +616,7 @@ func _refresh() -> void:
 	_boss_button.visible = not in_boss and gs.boss_ready() and not gs.auto_boss
 
 	_points_badge.text = str(gs.stat_points)
-	_points_badge.visible = gs.stat_points > 0
+	_points_badge.visible = gs.stat_points > 0 and Guide.is_open("char")
 	_mini_map.position.y = Battle.AREA_TOP + (124.0 if in_boss else 14.0)
 	for sc in _screens():
 		if sc.visible:

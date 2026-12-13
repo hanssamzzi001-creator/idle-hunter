@@ -58,6 +58,7 @@ func _ready() -> void:
 	_toast.visible = false
 	add_child(_toast)
 	Guide.changed.connect(refresh)
+	Guide.unlocked.connect(func(_f: String) -> void: main._refresh())
 	Guide.unlocked.connect(func(f: String) -> void: _queue_card(f))
 	Daily.changed.connect(refresh)
 	GameState.changed.connect(_check_skills)
