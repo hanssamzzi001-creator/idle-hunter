@@ -34,6 +34,9 @@ var _char_screen: CharScreen
 var _bag_screen: BagScreen
 var _defense_screen: DefenseScreen
 var _profile_screen: ProfileScreen
+var _daily_screen: DailyScreen
+var _settings_screen: SettingsScreen
+var _retention: RetentionHud
 var _portrait: Button
 var _profile_badge: Panel
 var _mini_map: MiniMap
@@ -81,6 +84,7 @@ func _ready() -> void:
 		_refresh())
 	battle.boss_started.connect(_refresh)
 	battle.boss_ended.connect(func(_cleared: bool) -> void: _refresh())
+	_hook_sound()
 	battle.boss_updated.connect(_on_boss_updated)
 	_refresh()
 	GameState.check_offline()
@@ -226,7 +230,8 @@ func _debug_args() -> void:
 		GameState.do_rebirth()
 	for a in args:
 		if a.begins_with("ui="):
-			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen, "profile": _profile_screen}.get(a.substr(3))
+			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen, "profile": _profile_screen,
+				"daily": _daily_screen, "settings": _settings_screen}.get(a.substr(3))
 			if sc != null:
 				_open_screen(sc)
 	if "tab2" in args:
@@ -252,6 +257,21 @@ func _debug_args() -> void:
 			_bag_screen._pick_part(a.substr(5))
 	if "merge" in args:
 		_bag_screen._merge_now()
+	# First-user layer: -- guide=N (jump to guide step N, features before
+	# it open), dtab=1 (출석 tab), card=bag (show a feature card).
+	for a in args:
+		if a.begins_with("guide="):
+			Guide.step = int(a.substr(6))
+			Guide.opened = []
+			for i in mini(Guide.step, Guide.STEPS.size()):
+				if Guide.STEPS[i].has("open"):
+					Guide.opened.append(Guide.STEPS[i]["open"])
+			Guide.changed.emit()
+		elif a.begins_with("dtab="):
+			_daily_screen.open(int(a.substr(5)))
+			_daily_screen.refresh()
+		elif a.begins_with("card="):
+			_retention._queue_card(a.substr(5))
 	if "detail" in args:
 		_bag_screen.detail.open(GameState.weapon)
 
@@ -454,9 +474,20 @@ func _build_hud() -> void:
 	_portrait.pressed.connect(func() -> void:
 		_profile_screen.open(2 if GameState.achievements_ready() > 0 else 0)
 		_open_screen(_profile_screen))
-	for sc in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
+	_daily_screen = DailyScreen.new()
+	_settings_screen = SettingsScreen.new()
+	_settings_screen.set_view(battle.view)
+	for sc in _screens():
 		add_child(sc)
 		sc.close_requested.connect(_open_screen.bind(null))
+	# First-user layer: guide quest line, 출석/미션/설정, locks, finger, cards.
+	_retention = RetentionHud.new(self)
+	add_child(_retention)
+	_retention.open_feature.connect(_open_feature)
+	_retention.open_settings.connect(_open_screen.bind(_settings_screen))
+	_settings_screen.replay_cards.connect(func() -> void:
+		_open_screen(null)
+		_retention.replay_cards())
 	_char_button.pressed.connect(_open_screen.bind(_char_screen))
 	_bag_button.pressed.connect(_open_screen.bind(_bag_screen))
 	_defense_button.pressed.connect(_open_screen.bind(_defense_screen))
@@ -486,8 +517,50 @@ func _build_mini_map() -> void:
 	add_child(_mini_map)
 
 
+func _screens() -> Array:
+	return [_char_screen, _bag_screen, _defense_screen, _profile_screen, _daily_screen, _settings_screen]
+
+
+## A guide / feature card asks for a menu: 캐릭터, 가방, 진지, 미션, 출석.
+func _open_feature(f: String) -> void:
+	if not Guide.is_open(f):
+		return
+	match f:
+		"char":
+			_open_screen(_char_screen)
+		"bag":
+			_open_screen(_bag_screen)
+		"camp":
+			_open_screen(_defense_screen)
+		"daily", "attend":
+			_daily_screen.open(1 if f == "attend" else 0)
+			_open_screen(_daily_screen)
+
+
+## Music by fight (field / boss), effects for skills, settings applied to
+## the 3D view.
+func _hook_sound() -> void:
+	Settings.apply_view(battle.view)
+	Sfx.music("field")
+	battle.boss_started.connect(func() -> void:
+		Sfx.music("boss")
+		Sfx.play("boss")
+		Settings.buzz(120))
+	battle.boss_ended.connect(func(cleared: bool) -> void:
+		Sfx.music("field")
+		if cleared:
+			Sfx.play("clear"))
+	battle.skill_cast.connect(func(_k: String) -> void:
+		Daily.note("skills")
+		Sfx.play("skill"))
+	GameState.leveled_up.connect(func(_lv: int) -> void: Sfx.play("level_up"))
+	GameState.item_dropped.connect(func(_it: Dictionary, kept: bool) -> void:
+		if kept:
+			Sfx.play("drop"))
+
+
 func _open_screen(sc: Variant) -> void:
-	for s in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
+	for s in _screens():
 		s.visible = s == sc
 	if sc != null:
 		if sc == _bag_screen:
@@ -499,6 +572,8 @@ func _open_screen(sc: Variant) -> void:
 	if _perf:
 		_perf.visible = hud_on
 	battle.set_stick_visible(hud_on)
+	if _retention:
+		_retention.set_hud(hud_on, battle.in_boss)
 
 
 # --- Refresh ---------------------------------------------------------------
@@ -541,11 +616,13 @@ func _refresh() -> void:
 	_boss_button.visible = not in_boss and gs.boss_ready() and not gs.auto_boss
 
 	_points_badge.text = str(gs.stat_points)
-	_points_badge.visible = gs.stat_points > 0
+	_points_badge.visible = gs.stat_points > 0 and Guide.is_open("char")
 	_mini_map.position.y = Battle.AREA_TOP + (124.0 if in_boss else 14.0)
-	for sc in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
+	for sc in _screens():
 		if sc.visible:
 			sc.refresh()
+	if _retention:
+		_retention.set_hud(not _screens().any(func(x: Control) -> bool: return x.visible), in_boss)
 
 
 func _on_boss_updated(boss_ratio: float, hero_ratio: float, time_left: float) -> void:

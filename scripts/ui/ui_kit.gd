@@ -41,6 +41,12 @@ const _ICONS := {
 	"decoy": '<rect x="9" y="11" width="6" height="9" rx="1.2"/><circle cx="12" cy="8" r="1.4"/><path d="M6.5 6.5a7.5 7.5 0 0 0 0 10M17.5 6.5a7.5 7.5 0 0 1 0 10M3.8 4a11 11 0 0 0 0 15M20.2 4a11 11 0 0 1 0 15"/>',
 	"focus": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/>',
 	"aid": '<rect x="3.5" y="6.5" width="17" height="13" rx="2"/><path d="M9 6.5V4.5h6v2"/><path d="M12 10v6M9 13h6"/>',
+	"list": '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3.5 6l1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
+	"calendar": '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M9 15l2 2 4-4"/>',
+	"gear": '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+	"coin": '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5.5"/><path d="M12 9.5v5"/>',
+	"check": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+	"chest": '<rect x="3" y="9" width="18" height="11" rx="1.5"/><path d="M3 9l2-4h14l2 4M3 13h18"/><rect x="10" y="11.5" width="4" height="4" rx=".8"/>',
 	"wire": '<path d="M2 12c2-3 4 3 6 0s4 3 6 0 4 3 6 0 2 1 2 1"/><path d="M5 9l1.5 3M9 15l1.5-3M13 9l1.5 3M17 15l1.5-3"/>',
 }
 
