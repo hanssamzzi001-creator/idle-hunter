@@ -310,6 +310,7 @@ func _new_floor() -> void:
 		_follow(0.0, true)
 	_search_i = 0
 	acid_pools.clear()
+	_dodge_to = Vector2.INF
 	spits.clear()
 	_route.clear()
 	_fighting = false
@@ -442,6 +443,16 @@ func _follow(delta: float, snap := false) -> void:
 
 
 func _process(delta: float) -> void:
+	if _process_down(delta):
+		return
+	# Debug: "-- die" knocks the survivor down after 9 s (death transition).
+	if _die_debug >= 0.0:
+		_die_debug += delta
+		if _die_debug > 9.0:
+			_die_debug = -1.0
+			_hero_hp = 0.0
+			_on_hero_down()
+			return
 	if _edge_arrow:
 		_edge_arrow.queue_redraw()
 	_update_shake(delta)
@@ -745,6 +756,8 @@ func _alert(z: Zombie, spread := true) -> void:
 
 
 func _on_zombie_attack(z: Zombie) -> void:
+	if down_t >= 0.0:
+		return
 	if not z.alive or _lured(z) or (_hide_left > 0.0 and not z.is_boss):
 		return
 	var dmg := Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * float(Balance.ZOMBIE_KINDS[z.kind]["dmg"])
@@ -1817,14 +1830,16 @@ func _process_hero(delta: float) -> void:
 	if manual:
 		_process_manual(delta)
 		return
-	# Idle waits where it stands (it no longer runs back to the camp).
+	# Idle waits where it stands (it no longer runs back to the camp), but
+	# steps out of an acid puddle instead of standing in it.
+	_dodge_acid(delta)
 	if _target != null:
 		_calm = 0.0
 		# Idle: the gear is set up once, toward the first threat, and then
 		# stays where it stands until the survivor moves on.
 		_fighting = true
-		hero.running = false
-		hero.in_cover = true
+		hero.running = _dodge_to != Vector2.INF
+		hero.in_cover = _dodge_to == Vector2.INF
 		var on := _swing_aim(_target, delta)
 		_attack_timer += delta
 		if _attack_timer >= _fire_interval() and not hero.firing and on and reload_left <= 0.0:
@@ -1834,8 +1849,8 @@ func _process_hero(delta: float) -> void:
 	# Idle mode: hold this spot with the gear set out; the floor's zombies
 	# come out to it a few at a time (see _wake_zombies).
 	_calm += delta
-	hero.running = false
-	hero.in_cover = true
+	hero.running = _dodge_to != Vector2.INF
+	hero.in_cover = _dodge_to == Vector2.INF
 	_attack_timer = minf(_attack_timer + delta, _fire_interval())
 	var coming := _nearest_charger()
 	if coming != null:
@@ -1892,6 +1907,40 @@ func _process_manual(delta: float) -> void:
 	if _attack_timer >= _fire_interval() and not hero.firing and on and reload_left <= 0.0:
 		_attack_timer = 0.0
 		_fire_at(_target)
+
+
+## Idle: a short side step out of an acid puddle, staying at the camp
+## when it can (이드: the survivor just stood there taking hits).
+var _dodge_to := Vector2.INF
+
+
+func _dodge_acid(delta: float) -> void:
+	if _dodge_to == Vector2.INF:
+		if not in_acid(hero.position):
+			return
+		var best := Vector2.INF
+		var best_score := INF
+		for r in [64.0, 100.0]:
+			for i in 12:
+				var p: Vector2 = hero.position + Vector2.from_angle(TAU * i / 12.0) * r
+				if in_acid(p) or not FloorMap.walkable(p) or not FloorMap.line_clear(hero.position, p):
+					continue
+				var score := p.distance_to(hero.position) + (0.0 if p.distance_to(_camp) <= CAMP_RADIUS else 200.0)
+				if score < best_score:
+					best_score = score
+					best = p
+		if best == Vector2.INF:
+			return
+		_dodge_to = best
+	var d := _dodge_to - hero.position
+	var step := RUN_SPEED * 0.7 * Balance.ACID_SLOW * delta
+	if d.length() <= step:
+		hero.position = _dodge_to
+		_dodge_to = Vector2.INF
+		hero.running = false
+		return
+	hero.position += d.normalized() * step
+	hero.running = true
 
 
 func _any_at_wall() -> bool:
@@ -2291,9 +2340,137 @@ func restart_run() -> void:
 
 
 func _on_hero_down() -> void:
+	if down_t >= 0.0:
+		return
 	hero_down.emit()
-	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "후퇴! 이전 스테이지로", Color("ffb4b4"), true)
-	_shake = 14.0
+	_shake = 10.0
+	down_t = 0.0
+	_down_done = false
+	_down_from = GameState.stage
+	_down_boss = in_boss
+	_touching = false
+	stick = Vector2.ZERO
+	# The 2D hp bar and aim ring go; the 3D body plays its fall.
+	hero.visible = false
+	_build_down_layer()
+
+
+## Survivor down (이드: the jump to the restart was abrupt). Real seconds:
+## the fall plays in slow motion while the screen darkens, then black with
+## a short result card (the retreat happens behind it), then the new floor
+## fades in. A tap on the card skips the wait.
+const DOWN_FALL := 1.3
+const DOWN_FADE := 0.5
+const DOWN_HOLD := 1.6
+const DOWN_IN := 0.6
+## Seconds since the survivor went down (real time); -1 = not down.
+var down_t := -1.0
+var _die_debug := 0.0 if "die" in OS.get_cmdline_user_args() else -1.0
+var _down_done := false
+var _down_from := 1
+var _down_boss := false
+var _down_layer: CanvasLayer
+var _down_dim: ColorRect
+var _down_card: Control
+
+
+func is_down() -> bool:
+	return down_t >= 0.0
+
+
+func _build_down_layer() -> void:
+	if _down_layer == null:
+		_down_layer = CanvasLayer.new()
+		_down_layer.layer = 50
+		add_child(_down_layer)
+		_down_dim = ColorRect.new()
+		_down_dim.size = Vector2(720, 1280)
+		_down_dim.mouse_filter = Control.MOUSE_FILTER_STOP
+		_down_dim.gui_input.connect(func(e: InputEvent) -> void:
+			if e is InputEventMouseButton and (e as InputEventMouseButton).pressed and _down_done:
+				down_t = maxf(down_t, DOWN_FALL + DOWN_FADE + DOWN_HOLD))
+		_down_layer.add_child(_down_dim)
+	_down_dim.color = Color(0.08, 0.0, 0.0, 0.0)
+	_down_dim.visible = true
+	if _down_card:
+		_down_card.queue_free()
+		_down_card = null
+
+
+func _down_card_build() -> void:
+	var c := VBoxContainer.new()
+	c.alignment = BoxContainer.ALIGNMENT_CENTER
+	c.add_theme_constant_override("separation", 14)
+	c.size = Vector2(720, 1280)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var t := UiKit.label("쓰러졌다", 64, UiKit.ACCENT)
+	var to := maxi(1, _down_from - 1)
+	var line := UiKit.label("스테이지 %s  →  %s" % [Balance.stage_label(_down_from), Balance.stage_label(to)], 30, UiKit.WHITE)
+	if to == _down_from:
+		line.text = "스테이지 %s 다시 수색" % Balance.stage_label(to)
+	var tip := UiKit.label("보스는 더 강해진 뒤 다시 도전해요" if _down_boss else "가방과 캐릭터에서 강해질 수 있어요", 24, UiKit.DIM)
+	var tap := UiKit.label("화면을 누르면 바로 시작", 20, Color(1, 1, 1, 0.35))
+	for l in [t, line, tip, tap]:
+		(l as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		(l as Label).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		c.add_child(l)
+	c.modulate.a = 0.0
+	_down_layer.add_child(c)
+	_down_card = c
+
+
+## Returns true while the down sequence holds the battle.
+func _process_down(delta: float) -> bool:
+	if down_t < 0.0:
+		return false
+	var real := delta / maxf(Engine.time_scale, 0.01)
+	down_t += real
+	var r := down_t
+	if r < DOWN_FALL:
+		# Slow motion that eases back to normal speed as the body lands.
+		Engine.time_scale = lerpf(0.3, 1.0, smoothstep(0.0, 1.0, r / DOWN_FALL))
+		_down_dim.color.a = 0.45 * smoothstep(0.0, 1.0, r / DOWN_FALL)
+	elif r < DOWN_FALL + DOWN_FADE:
+		Engine.time_scale = 1.0
+		var k := (r - DOWN_FALL) / DOWN_FADE
+		_down_dim.color = Color(0.08, 0.0, 0.0).lerp(Color.BLACK, k)
+		_down_dim.color.a = lerpf(0.45, 1.0, smoothstep(0.0, 1.0, k))
+	elif r < DOWN_FALL + DOWN_FADE + DOWN_HOLD:
+		_down_dim.color = Color.BLACK
+		if not _down_done:
+			_down_done = true
+			_retreat_now()
+			_down_card_build()
+		_down_card.modulate.a = minf(_down_card.modulate.a + real * 4.0, 1.0)
+	else:
+		if not _down_done:
+			_down_done = true
+			_retreat_now()
+			_down_card_build()
+		var k := clampf((r - DOWN_FALL - DOWN_FADE - DOWN_HOLD) / DOWN_IN, 0.0, 1.0)
+		_down_dim.color.a = 1.0 - smoothstep(0.0, 1.0, k)
+		if _down_card:
+			_down_card.modulate.a = 1.0 - minf(k * 2.0, 1.0)
+		if k >= 1.0:
+			down_t = -1.0
+			Engine.time_scale = 1.0
+			_down_dim.visible = false
+			if _down_card:
+				_down_card.queue_free()
+				_down_card = null
+			return false
+		# The new floor is already showing: let it run (grace countdown).
+		return false
+	# While falling, the zombies keep shuffling but nothing else runs.
+	_update_shake(delta)
+	_follow(delta)
+	if not _down_done:
+		_process_zombies(delta)
+		_separate_zombies(delta)
+	return true
+
+
+func _retreat_now() -> void:
 	var was_boss := in_boss
 	in_boss = false
 	boss = null
@@ -2304,6 +2481,9 @@ func _on_hero_down() -> void:
 	_hero_hp = _hero_hp_max
 	_refill_walls()
 	_new_floor()
+	hero.visible = true
+	if view:
+		view.revive_hero()
 	if was_boss:
 		boss_ended.emit(false)
 
@@ -2482,18 +2662,23 @@ var _acid_tick := 0.0
 
 func _spit(z: Zombie) -> void:
 	var to := hero.position + Vector2(_rng.randf_range(-14, 14), _rng.randf_range(-14, 14))
-	var at_wall := at_camp() and wall.deployed and not wall.broken and wall.blocks(z.position)
+	# Behind the camp's barricades the acid splashes on the one in the way
+	# (with several 진지 walls, the first wall was checked: acid flew over
+	# the right one onto the survivor).
+	var cover := _blocking_wall(z.position) if at_camp() else null
+	var at_wall := cover != null
 	if at_wall:
-		to = wall.front_point(z.position)
+		to = cover.front_point(z.position)
 	z.lean = 1.0
 	var t := z.create_tween()
 	t.tween_property(z, "lean", 0.0, 0.4)
-	spits.append({"from": z.position, "to": to, "t": 0.0, "wall": at_wall, "dmg": Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * float(Balance.ZOMBIE_KINDS["spitter"]["dmg"])})
+	spits.append({"from": z.position, "to": to, "t": 0.0, "wall": at_wall, "cover": cover, "dmg": Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * float(Balance.ZOMBIE_KINDS["spitter"]["dmg"])})
 
 
 func _acid_land(sp: Dictionary) -> void:
-	if sp["wall"] and wall.deployed and not wall.broken:
-		wall.take_damage(float(sp["dmg"]))  # it eats the barricade instead
+	var cover = sp.get("cover")
+	if sp["wall"] and cover != null and is_instance_valid(cover) and cover.deployed and not cover.broken:
+		(cover as Wall).take_damage(float(sp["dmg"]))  # it eats the barricade instead
 	acid_pools.append({"at": sp["to"], "t": Balance.ACID_TIME})
 
 

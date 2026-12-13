@@ -1513,6 +1513,7 @@ func _build_hero() -> void:
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ring.position = Vector3(0, 0.02, 0)
 	hero3d.add_child(ring)
+	_hero_ring = ring
 
 
 ## The packed clips have no two-handed rifle pose, so the rifle is fixed
@@ -2007,9 +2008,21 @@ func _sync_shot_fx(delta: float) -> void:
 			_shells.erase(sh)
 
 
+var _hero_ring: Node3D
+
+
 func _on_hero_down() -> void:
-	_hero_dead = 2.2
+	if _hero_ring:
+		_hero_ring.visible = false
+	_hero_dead = 99.0  # lies still until the battle revives him on the new floor
 	hero3d.replay("death", 0.15, 1.6)
+
+
+func revive_hero() -> void:
+	if _hero_ring:
+		_hero_ring.visible = true
+	_hero_dead = 0.0
+	hero3d.play("idle", 0.0)
 
 
 func _sync_hero(delta: float) -> void:
