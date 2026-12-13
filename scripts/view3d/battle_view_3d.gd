@@ -1587,6 +1587,8 @@ func _sync_zombies(delta: float) -> void:
 		var speed := (pos - c.position).length() / maxf(delta, 0.0001)
 		c.position = pos
 		c.set_flash(z.flash)
+		# Hit flinch: the body snaps back a little and settles, without moving.
+		c.rotation.x = -0.28 * z.flinch if z.alive else 0.0
 		if z.alive:
 			var hd := z.heading()
 			if hd.length() > 1.0:

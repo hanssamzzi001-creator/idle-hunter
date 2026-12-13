@@ -49,6 +49,8 @@ var _size := 1.0
 var _phase := 0.0
 var _attack_timer := 0.0
 var _stagger := 0.0
+## 1 right after a hit, eases to 0: the 3D body jerks back in place.
+var flinch := 0.0
 var _wander_to := Vector2.ZERO
 var _pause := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -207,7 +209,7 @@ func _swing() -> void:
 
 
 ## Returns true when this shot kills the zombie.
-func take_hit(damage: float, from := Vector2.ZERO) -> bool:
+func take_hit(damage: float, _from := Vector2.ZERO) -> bool:
 	if not alive:
 		return false
 	hp = maxf(hp - damage, 0.0)
@@ -216,9 +218,10 @@ func take_hit(damage: float, from := Vector2.ZERO) -> bool:
 	alert()
 	var t := create_tween()
 	t.tween_property(self, "flash", 0.0, 0.15)
-	if state == State.CHASE and from != Vector2.ZERO:
-		var back := (position - from).normalized() * (6.0 if is_boss else 14.0)
-		t.parallel().tween_property(self, "position", position + back, 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	# No knock-back (이드: being shoved back by a bullet looked wrong). The
+	# zombie stops for a moment (_stagger) and its body jerks back in place.
+	flinch = 1.0 if not is_boss else 0.5
+	t.parallel().tween_property(self, "flinch", 0.0, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if hp <= 0.0:
 		_die()
 		return true
