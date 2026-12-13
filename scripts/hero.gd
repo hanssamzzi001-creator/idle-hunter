@@ -33,6 +33,9 @@ var hop := 0.0
 var crouch := 0.0
 ## Health shown as a small bar under the survivor (0..1).
 var hp_ratio := 1.0
+## Rounds left in the magazine (0..1) and reload progress (0 = not reloading).
+var ammo_ratio := 1.0
+var reload_ratio := 0.0
 
 var _time := 0.0
 
@@ -58,7 +61,8 @@ func face_towards(v: Vector2) -> void:
 
 
 func aim_at(world_point: Vector2) -> void:
-	var v := world_point - global_position
+	# World pixels (the field layer itself scrolls, so not global_position).
+	var v := world_point - position
 	aim_angle = v.angle()
 	face_towards(v)
 
@@ -175,6 +179,14 @@ func _draw_hp_bar() -> void:
 	draw_rect(bar, Color(0, 0, 0, 0.5))
 	var hp_color := Color("e0202a") if Battle.use_3d else (Color("3fb950") if hp_ratio > 0.35 else Color("e5534b"))
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(hp_ratio, 0.0, 1.0), bar.size.y)), hp_color)
+	# Magazine: a thin white strip under the health bar; while reloading
+	# it refills in grey.
+	var mag := Rect2(bar.position + Vector2(0, bar.size.y + 2), Vector2(bar.size.x, 3))
+	draw_rect(mag, Color(0, 0, 0, 0.5))
+	if reload_ratio > 0.0:
+		draw_rect(Rect2(mag.position, Vector2(mag.size.x * reload_ratio, mag.size.y)), Color(0.6, 0.6, 0.62))
+	else:
+		draw_rect(Rect2(mag.position, Vector2(mag.size.x * clampf(ammo_ratio, 0.0, 1.0), mag.size.y)), Color(0.95, 0.95, 0.95))
 
 
 func _draw_gun(shoulder: Vector2, aim: Vector2) -> void:

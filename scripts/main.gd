@@ -1,10 +1,9 @@
 extends Control
 ## Main screen, portrait and built for one thumb:
-## status bar on top, the battle filling the middle, and a control bar at
-## the bottom (stick, menus, mode) with menus opening as sheets above it.
+## status bar on top, the battle filling the rest of the screen, and a
+## light HUD over it (fixed stick bottom right, skills fanned above it,
+## small round menu buttons bottom left).
 
-const SHEET_HEIGHT := 640.0
-const ROW_HEIGHT := 92.0
 const BG := Color("0b0b0d")
 const PANEL_BG := Color("141417")
 const ROW_BG := Color("1f1f24")
@@ -24,21 +23,22 @@ var _boss_bar: ProgressBar
 var _hero_bar: ProgressBar
 var _boss_time_label: Label
 var _boss_button: Button
-var _stat_points_label: Label
-var _stat_rows := {}
-var _equip_rows := {}
-var _weapon_rows := {}
-var _suit_rows := {}
 var _mode_button: Button
 var _mode_text := ""
 var _char_button: Button
-var _growth_button: Button
+var _bag_button: Button
 var _defense_button: Button
-var _char_sheet: Control
-var _growth_sheet: Control
-var _defense_sheet: Control
-var _char_summary: Label
-var _defense_rows := {}
+var _skill_buttons: Array = []
+var _points_badge: Label
+var _char_screen: CharScreen
+var _bag_screen: BagScreen
+var _defense_screen: DefenseScreen
+var _profile_screen: ProfileScreen
+var _portrait: Button
+var _profile_badge: Panel
+var _mini_map: MiniMap
+const MINI_MAP_SIZE := Vector2(150, 170)
+var _perf: Control
 
 
 func _ready() -> void:
@@ -57,20 +57,163 @@ func _ready() -> void:
 
 	_build_top_bar()
 	_build_battle_overlay()
-	_build_control_bar()
-	if battle.view:
+	_build_mini_map()
+	_build_hud()
+	# Quality / FPS panel only for measuring on phones: -- perf
+	if battle.view and "perf" in OS.get_cmdline_user_args():
 		var perf := PerfPanel.new(battle.view)
-		perf.position = Vector2(550, Battle.AREA_TOP + 110)  # below the boss bars
+		_perf = perf
+		perf.position = Vector2(550, Battle.AREA_TOP + 300)
 		add_child(perf)
 
 	GameState.changed.connect(_refresh)
 	GameState.leveled_up.connect(battle.celebrate_level_up)
+	GameState.auto_merged.connect(func(res: Array) -> void:
+		if _bag_screen.visible:
+			_bag_screen.note_auto(res)
+		else:
+			MergeToast.spawn(self, res, Battle.AREA_TOP + 150.0))
 	GameState.offline_reward_ready.connect(_show_offline_popup)
+	GameState.ending_reached.connect(_show_ending_popup)
+	GameState.rebirthed.connect(func() -> void:
+		_open_screen(null)
+		battle.restart_run()
+		_refresh())
 	battle.boss_started.connect(_refresh)
 	battle.boss_ended.connect(func(_cleared: bool) -> void: _refresh())
 	battle.boss_updated.connect(_on_boss_updated)
 	_refresh()
 	GameState.check_offline()
+	_debug_args()
+
+
+## A bag for screenshots: a worn rifle and armor of this grade, plus
+## a spread of drops (seeded, so shots repeat).
+func _debug_bag(grade: int, lv: int) -> void:
+	seed(7)
+	var gs := GameState
+	gs.items = []
+	gs._next_id = 1
+	var rifle := gs.new_item("gun", "rifle", grade, lv)
+	for p in Balance.GUN_PARTS:
+		rifle["parts"][p] = int(gs.equip[p])
+	gs.items.append(rifle)
+	gs.worn["gun"] = int(rifle["id"])
+	for slot in Balance.ARMOR_PARTS:
+		var it := gs.new_item(slot, "", maxi(grade - 1, 0), lv - 6)
+		gs.items.append(it)
+		gs.worn[slot] = int(it["id"])
+	for k in [["gun", "smg", grade], ["gun", "pistol", 0], ["gun", "rifle", grade], ["helmet", "", 0], ["gun", "pistol", 1],
+			["armor", "", grade], ["boots", "", 0], ["gun", "smg", 0], ["armor", "", maxi(grade - 1, 0)], ["helmet", "", maxi(grade - 1, 0)]]:
+		var extra := gs.new_item(k[0], k[1], k[2], 1 + randi() % 8)
+		if extra["kind"] == "gun":
+			extra["parts"]["weapon"] = randi() % 6
+			extra["parts"]["gloves"] = randi() % 4
+		gs.items.append(extra)
+	gs._sync_equip()
+	for it in gs.items:
+		gs.note_gear(it, false)
+	# A lifetime record to fill the codex and achievements.
+	gs.record["kills"] = {"walker": 820 * grade, "runner": 140 * grade, "brute": 12 * (grade - 1), "bloater": 3 * grade,
+		"boss_tank": 9 * grade, "boss_charger": 8 * grade}
+	gs.record["count"] = {"kills": 975 * grade, "bosses": 17 * grade, "deaths": 4, "merges": 3 * grade}
+	gs.record["claimed"] = {"stage": 1, "kills": 1}
+	randomize()
+
+
+## Screenshot switches: -- rich / late (mid-game saves, not stored) and
+## ui=char|bag|defense to open a menu; allgrades adds one item of every
+## grade per kind.
+func _debug_args() -> void:
+	var args := OS.get_cmdline_user_args()
+	if "rich" in args:
+		GameState.level = 20
+		GameState.stage = 18
+		GameState.gold = 52000.0
+		GameState.scrap = 140
+		GameState.stat_points = 3
+		GameState.stats = {"atk": 14, "hp": 10, "crit": 7}
+		GameState.max_stage = 18
+		GameState.equip = {"weapon": 14, "gloves": 9, "ring": 8, "silencer": 5, "helmet": 0, "armor": 0, "boots": 0}
+		_debug_bag(1, 18)
+		GameState.defenses = {"wall": 4, "turret": 0, "mine": 0, "wire": 0}
+		GameState.changed.emit()
+	if "late" in args:
+		# Stage 35: runners and brutes on the floor, all defenses built.
+		GameState.level = 30
+		GameState.stage = 35
+		GameState.max_stage = 35
+		GameState.gold = 2.0e5
+		GameState.scrap = 400
+		GameState.stats = {"atk": 40, "hp": 30, "crit": 17}
+		GameState.equip = {"weapon": 24, "gloves": 22, "ring": 22, "silencer": 20, "helmet": 0, "armor": 0, "boots": 0}
+		_debug_bag(2, 24)
+		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
+		GameState.changed.emit()
+	if "final" in args:
+		# A run at the final stage with points to spend: -- final [ending]
+		GameState.stage = Balance.FINAL_STAGE
+		GameState.max_stage = Balance.FINAL_STAGE
+		GameState.rebirth["points"] = 64
+		GameState.rebirth["count"] = 1
+		GameState.rebirth["best"] = 80
+		GameState.rebirth["shop"]["atk"] = 6
+		GameState.rebirth["shop"]["keep"] = 1
+		GameState.changed.emit()
+	if "mergeset" in args:
+		# Sets ready to merge: one more D rifle, two more E pistols, F boots x3.
+		var g := GameState.worn_item("gun")
+		for k in [["gun", str(g["type"]), int(g["grade"]), 6], ["gun", "pistol", 1, 4], ["gun", "pistol", 1, 2],
+				["boots", "", 0, 3], ["boots", "", 0, 1]]:
+			GameState.items.append(GameState.new_item(k[0], k[1], k[2], k[3]))
+		GameState.changed.emit()
+	if "autotoast" in args:
+		# A drop that auto merges a few seconds in (battle toast check).
+		get_tree().create_timer(2.0).timeout.connect(func() -> void:
+			GameState.auto_merge = true
+			GameState.add_item(GameState.new_item("boots", "", 0, 1)))
+	if "allgrades" in args:
+		# One of every grade for each gun and armor kind (picture check).
+		for g in Balance.GRADE_LETTERS.size():
+			for k in [["gun", "rifle"], ["gun", "pistol"], ["gun", "smg"], ["gun", "shotgun"], ["helmet", ""], ["armor", ""], ["boots", ""]]:
+				var it := GameState.new_item(k[0], k[1], g, 1)
+				GameState.items.append(it)
+				GameState.note_gear(it, false)
+		GameState.changed.emit()
+	if "ending" in args:
+		_show_ending_popup()
+	if "rebirthnow" in args:
+		GameState.do_rebirth()
+	for a in args:
+		if a.begins_with("ui="):
+			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen, "profile": _profile_screen}.get(a.substr(3))
+			if sc != null:
+				_open_screen(sc)
+	if "tab2" in args:
+		_bag_screen._pick_tab(1)
+	if "pick" in args:
+		# Look at the first bag item that is not worn.
+		for it in GameState.items:
+			if not GameState.is_worn(int(it["id"])) and (it["kind"] == "gun") == (_bag_screen._tab == 0):
+				_bag_screen._pick_item(int(it["id"]))
+				break
+	for a in args:
+		if a.begins_with("ptab="):
+			_profile_screen._pick_tab(int(a.substr(5)))
+	if "confirm" in args:
+		_profile_screen._confirm = true
+		_profile_screen.refresh()
+	for a in args:
+		if a.begins_with("filt="):
+			_bag_screen._pick_filter(a.substr(5))
+		elif a == "sort":
+			_bag_screen._next_sort()
+		elif a.begins_with("part="):
+			_bag_screen._pick_part(a.substr(5))
+	if "merge" in args:
+		_bag_screen._merge_now()
+	if "detail" in args:
+		_bag_screen.detail.open(GameState.weapon)
 
 
 # --- Theme -----------------------------------------------------------------
@@ -110,20 +253,50 @@ func _build_top_bar() -> void:
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	panel.offset_bottom = Battle.AREA_TOP
+	var psb := _box(PANEL_BG, 0, 12)
+	psb.content_margin_right = 18
+	panel.add_theme_stylebox_override("panel", psb)
 	add_child(panel)
+	# Top left: the survivor's portrait with the level under it; tap for
+	# 능력치 / 도감 / 업적. The stage, gold and exp bar sit to its right.
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 14)
+	panel.add_child(top)
+	_portrait = Button.new()
+	_portrait.custom_minimum_size = Vector2(86, 86)
+	_portrait.focus_mode = Control.FOCUS_NONE
+	for st in ["normal", "hover", "pressed"]:
+		_portrait.add_theme_stylebox_override(st, UiKit.box(UiKit.TILE, 43, 0, 3, UiKit.ACCENT if st == "pressed" else Color("8a8a92")))
+	_portrait.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var face := UiKit.art_rect(load("res://assets/ui/hero_head.png"), 78)
+	face.position = Vector2(4, 4)
+	_portrait.add_child(face)
+	_level_label = Label.new()
+	_level_label.add_theme_font_size_override("font_size", 17)
+	_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var pill := UiKit.box(Color(0.05, 0.05, 0.06, 0.92), 12, 0, 2, Color("8a8a92"))
+	pill.content_margin_left = 6
+	pill.content_margin_right = 6
+	_level_label.add_theme_stylebox_override("normal", pill)
+	UiKit.place(_level_label, Vector2(13, 66), Vector2(60, 26))
+	_level_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait.add_child(_level_label)
+	_profile_badge = Panel.new()
+	_profile_badge.add_theme_stylebox_override("panel", UiKit.box(UiKit.ACCENT, 9, 0, 2, Color("0b0b0d")))
+	UiKit.place(_profile_badge, Vector2(66, 2), Vector2(18, 18))
+	_profile_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait.add_child(_profile_badge)
+	top.add_child(_portrait)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6)
-	panel.add_child(col)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	top.add_child(col)
 
 	var row := HBoxContainer.new()
 	col.add_child(row)
-	_level_label = Label.new()
-	_level_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_level_label.add_theme_font_size_override("font_size", 32)
-	row.add_child(_level_label)
 	_stage_label = Label.new()
 	_stage_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_stage_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(_stage_label)
 	_gold_label = Label.new()
 	_gold_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -145,8 +318,13 @@ func _build_top_bar() -> void:
 
 func _build_battle_overlay() -> void:
 	_kill_label = Label.new()
-	_kill_label.position = Vector2(24, Battle.AREA_TOP + 16)
-	_kill_label.add_theme_color_override("font_color", Color(0.85, 0.85, 0.87))
+	_kill_label.position = Vector2(16, Battle.AREA_TOP + 14)
+	_kill_label.add_theme_font_size_override("font_size", 26)
+	_kill_label.add_theme_color_override("font_color", Color(0.9, 0.9, 0.92))
+	var pill := UiKit.box(Color(0, 0, 0, 0.6), 20, 4)
+	pill.content_margin_left = 16
+	pill.content_margin_right = 16
+	_kill_label.add_theme_stylebox_override("normal", pill)
 	add_child(_kill_label)
 
 	_boss_box = VBoxContainer.new()
@@ -186,244 +364,129 @@ func _make_bar(fill: Color) -> ProgressBar:
 	return bar
 
 
-## Bottom control bar, all within thumb reach: the movement stick on the
-## left (drawn by the battle), the menu buttons and the mode switch on
-## the right. Each menu opens as a sheet just above the bar.
-func _build_control_bar() -> void:
-	var bar := ColorRect.new()
-	bar.color = PANEL_BG
-	bar.position = Vector2(0, Battle.AREA_BOTTOM)
-	bar.size = Vector2(720, 1280 - Battle.AREA_BOTTOM)
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bar)
-	var edge := ColorRect.new()
-	edge.color = Color(ACCENT, 0.5)
-	edge.position = Vector2(0, Battle.AREA_BOTTOM)
-	edge.size = Vector2(720, 2)
-	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(edge)
-	var hint := Label.new()
-	hint.text = "이동"
-	hint.add_theme_font_size_override("font_size", 18)
-	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.35))
-	hint.position = Vector2(Battle.PAD_CENTER.x - 18, Battle.AREA_BOTTOM + 4)
-	add_child(hint)
+## Thumb HUD over the battle (no solid bar): the movement stick sits at
+## the bottom right (drawn by the battle), round menu buttons and the
+## mode switch fan out from the bottom left. Menus open full screen.
+func _build_hud() -> void:
+	var shade := TextureRect.new()
+	var grad := GradientTexture2D.new()
+	grad.gradient = Gradient.new()
+	grad.gradient.set_color(0, Color(0, 0, 0, 0))
+	grad.gradient.set_color(1, Color(0, 0, 0, 0.7))
+	grad.fill_from = Vector2(0, 0)
+	grad.fill_to = Vector2(0, 1)
+	shade.texture = grad
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	UiKit.place(shade, Vector2(0, 940), Vector2(720, 340))
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shade)
 
-	var x0 := 296.0
-	var w := 200.0
-	var h := 84.0
-	var y0 := Battle.AREA_BOTTOM + 14.0
-	_char_button = _bar_button("캐릭터", Vector2(x0, y0), Vector2(w, h))
-	_growth_button = _bar_button("성장", Vector2(x0 + w + 12, y0), Vector2(w, h))
-	_defense_button = _bar_button("방어", Vector2(x0, y0 + h + 10), Vector2(w, h))
-	_mode_button = _bar_button("", Vector2(x0 + w + 12, y0 + h + 10), Vector2(w, h))
-	_mode_button.pressed.connect(battle.toggle_manual_lock)
+	# One-hand layout (option G): the stick is fixed at the bottom right
+	# (drawn by the battle); the four skills fan out above-left of it,
+	# inside the right thumb's reach; the menus, used between fights, sit
+	# small at the bottom left; the reload button (rounds left) tops the fan.
+	var y := 1222.0
+	_char_button = _hud_button("person", "캐릭터", Vector2(56, y), 78)
+	_bag_button = _hud_button("bag", "가방", Vector2(148, y), 78)
+	_defense_button = _hud_button("shield", "방어", Vector2(240, y), 78)
+	_points_badge = UiKit.badge(_char_button)
+	_mode_button = Button.new()
+	UiKit.place(_mode_button, Vector2(648 - 40, 938 - 40), Vector2(80, 80))
+	_mode_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mode_button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	_mode_button.add_theme_font_size_override("font_size", 15)
+	_mode_button.pressed.connect(battle.reload_now)
+	add_child(_mode_button)
 
-	_char_sheet = _build_character_sheet()
-	_growth_sheet = _build_growth_sheet()
-	_defense_sheet = _build_defense_sheet()
-	_char_button.pressed.connect(_toggle_sheet.bind(_char_sheet))
-	_growth_button.pressed.connect(_toggle_sheet.bind(_growth_sheet))
-	_defense_button.pressed.connect(_toggle_sheet.bind(_defense_sheet))
+	var order := ["focus", "grenade", "aid", "decoy", "hide"]
+	var fan := UiKit.skill_fan(order.size())
+	for i in order.size():
+		var sb := SkillButton.new(order[i], battle, UiKit.SKILL_D)
+		sb.position = fan[i] - Vector2(UiKit.SKILL_D, UiKit.SKILL_D) / 2.0
+		add_child(sb)
+		_skill_buttons.append(sb)
+
+	_char_screen = CharScreen.new()
+	_bag_screen = BagScreen.new()
+	_defense_screen = DefenseScreen.new()
+	_profile_screen = ProfileScreen.new()
+	_profile_screen.growth_requested.connect(_open_screen.bind(_char_screen))
+	_portrait.pressed.connect(func() -> void:
+		_profile_screen.open(2 if GameState.achievements_ready() > 0 else 0)
+		_open_screen(_profile_screen))
+	for sc in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
+		add_child(sc)
+		sc.close_requested.connect(_open_screen.bind(null))
+	_char_button.pressed.connect(_open_screen.bind(_char_screen))
+	_bag_button.pressed.connect(_open_screen.bind(_bag_screen))
+	_defense_button.pressed.connect(_open_screen.bind(_defense_screen))
 
 
-func _bar_button(text: String, at: Vector2, sz: Vector2) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.position = at
-	b.size = sz
-	b.add_theme_font_size_override("font_size", 26)
-	_style_bar_button(b, false)
+func _hud_button(icon_name: String, text: String, center: Vector2, d: float) -> Button:
+	var b := UiKit.round_button(icon_name, text, d)
+	# Compact for the bottom row: smaller icon and caption so it stays round.
+	b.icon = UiKit.icon(icon_name, int(d * 0.34), UiKit.WHITE, 2.2)
+	b.add_theme_font_size_override("font_size", 17)
+	for st in ["normal", "hover", "pressed"]:
+		var sb := b.get_theme_stylebox(st) as StyleBoxFlat
+		sb.content_margin_top = d * 0.15
+		sb.content_margin_bottom = 0
+	b.size = Vector2(d, d)
+	b.position = center - Vector2(d, d) / 2.0
 	add_child(b)
 	return b
 
 
-func _style_bar_button(b: Button, on: bool) -> void:
-	var col := ACCENT if on else ROW_BG
-	b.add_theme_stylebox_override("normal", _box(col, 16, 8))
-	b.add_theme_stylebox_override("hover", _box(col.lightened(0.08), 16, 8))
-	b.add_theme_stylebox_override("pressed", _box(col.darkened(0.2), 16, 8))
+## Small floor plan at the top right (below the boss bars in a boss
+## fight).
+func _build_mini_map() -> void:
+	_mini_map = MiniMap.new(battle)
+	_mini_map.size = MINI_MAP_SIZE
+	_mini_map.position = Vector2(720 - 14 - MINI_MAP_SIZE.x, Battle.AREA_TOP + 14)
+	add_child(_mini_map)
 
 
-## A menu sheet that rises above the control bar.
-func _make_sheet(title: String) -> Dictionary:
-	var sheet := PanelContainer.new()
-	sheet.add_theme_stylebox_override("panel", _box(PANEL_BG, 0, 14))
-	sheet.position = Vector2(0, Battle.AREA_BOTTOM - SHEET_HEIGHT)
-	sheet.size = Vector2(720, SHEET_HEIGHT)
-	sheet.visible = false
-	add_child(sheet)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 10)
-	sheet.add_child(col)
-	var head := HBoxContainer.new()
-	col.add_child(head)
-	var t := Label.new()
-	t.text = title
-	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	t.add_theme_font_size_override("font_size", 32)
-	head.add_child(t)
-	var close := Button.new()
-	close.text = "닫기"
-	close.custom_minimum_size = Vector2(120, 56)
-	close.add_theme_font_size_override("font_size", 22)
-	close.add_theme_stylebox_override("normal", _box(ROW_BG, 14, 8))
-	close.pressed.connect(_toggle_sheet.bind(sheet))
-	head.add_child(close)
-	return {"sheet": sheet, "col": col}
-
-
-func _toggle_sheet(sheet: Control) -> void:
-	var open := not sheet.visible
-	for s in [_char_sheet, _growth_sheet, _defense_sheet]:
-		s.visible = false
-	sheet.visible = open
-	_style_bar_button(_char_button, _char_sheet.visible)
-	_style_bar_button(_growth_button, _growth_sheet.visible)
-	_style_bar_button(_defense_button, _defense_sheet.visible)
-
-
-func _scroll_list(parent: Control, title := "") -> VBoxContainer:
-	var scroll := ScrollContainer.new()
-	if title != "":
-		scroll.name = title
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	parent.add_child(scroll)
-	var list := VBoxContainer.new()
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation", 10)
-	scroll.add_child(list)
-	return list
-
-
-## Character window: what the survivor carries, with its own tabs to pick
-## the gun, fit gun parts, pick the suit and upgrade armor.
-func _build_character_sheet() -> Control:
-	var s := _make_sheet("캐릭터")
-	var col: VBoxContainer = s["col"]
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _box(ROW_BG, 16, 14))
-	col.add_child(card)
-	_char_summary = Label.new()
-	_char_summary.add_theme_font_size_override("font_size", 24)
-	card.add_child(_char_summary)
-	var tabs := TabContainer.new()
-	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col.add_child(tabs)
-	var guns := _scroll_list(tabs, "무기")
-	for key in Balance.WEAPON_ORDER:
-		var wrow := _make_row(guns, "장착")
-		wrow["button"].pressed.connect(func() -> void: GameState.equip_weapon(key))
-		_weapon_rows[key] = wrow
-	var parts := _scroll_list(tabs, "개조")
-	_section(parts, "모든 총에 함께 장착됩니다")
-	for slot in Balance.GUN_PARTS:
-		_add_equip_row(parts, slot)
-	var suits := _scroll_list(tabs, "방어복")
-	for key in Balance.SUIT_ORDER:
-		var srow := _make_row(suits, "착용")
-		srow["button"].pressed.connect(func() -> void: GameState.equip_suit(key))
-		_suit_rows[key] = srow
-	var armor := _scroll_list(tabs, "방어구")
-	for slot in Balance.ARMOR_PARTS:
-		_add_equip_row(armor, slot)
-	return s["sheet"]
-
-
-func _build_growth_sheet() -> Control:
-	var s := _make_sheet("성장")
-	var growth := _scroll_list(s["col"])
-	_stat_points_label = Label.new()
-	_stat_points_label.add_theme_color_override("font_color", Color("e8e8e8"))
-	growth.add_child(_stat_points_label)
-	for key in ["atk", "hp", "crit"]:
-		var row := _make_row(growth, "+1")
-		row["button"].pressed.connect(func() -> void: GameState.spend_stat(key))
-		_stat_rows[key] = row
-	return s["sheet"]
-
-
-func _build_defense_sheet() -> Control:
-	var s := _make_sheet("방어 장비")
-	var defense := _scroll_list(s["col"])
-	for key in Balance.DEFENSES:
-		var row := _make_row(defense, "강화")
-		row["button"].pressed.connect(func() -> void: GameState.upgrade_defense(key))
-		_defense_rows[key] = row
-	return s["sheet"]
-
-
-func _section(parent: VBoxContainer, text: String) -> void:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", 22)
-	l.add_theme_color_override("font_color", Color("e0202a"))
-	parent.add_child(l)
-
-
-func _add_equip_row(parent: VBoxContainer, slot: String) -> void:
-	var row := _make_row(parent, "강화")
-	row["button"].pressed.connect(func() -> void: GameState.upgrade_equip(slot))
-	_equip_rows[slot] = row
-
-
-## What a part level does, for its row.
-func _part_effect(slot: String, lv: int) -> String:
-	var b := roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)
-	match slot:
-		"weapon":
-			return "화력 +%d%%" % b
-		"gloves":
-			return "화력 +%d%% · 연사 +%d%%" % [b, roundi(minf(lv * Balance.MAG_RATE_PER_LEVEL, Balance.MAG_RATE_CAP) * 100.0)]
-		"ring":
-			return "화력 +%d%% · 헤드샷 +%.1f%%" % [b, lv * Balance.SCOPE_CRIT_PER_LEVEL * 100.0]
-		"silencer":
-			return "총소리 거리 -%d%% (적이 덜 깨어남)" % roundi(minf(lv * Balance.SILENCER_PER_LEVEL, Balance.SILENCER_CAP) * 100.0)
-		"boots":
-			return "체력 +%d%% · 발소리 -%d%%" % [b, roundi((1.0 - 1.0 / (1.0 + 0.03 * lv)) * 100.0)]
-	return "체력 +%d%%" % b
-
-
-func _make_row(parent: VBoxContainer, button_text: String) -> Dictionary:
-	var row_panel := PanelContainer.new()
-	row_panel.add_theme_stylebox_override("panel", _box(ROW_BG, 16, 12))
-	parent.add_child(row_panel)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
-	row_panel.add_child(row)
-	var texts := VBoxContainer.new()
-	texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	texts.add_theme_constant_override("separation", 0)
-	row.add_child(texts)
-	var title := Label.new()
-	texts.add_child(title)
-	var detail := Label.new()
-	detail.add_theme_font_size_override("font_size", 22)
-	detail.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
-	texts.add_child(detail)
-	var button := Button.new()
-	button.text = button_text
-	button.custom_minimum_size = Vector2(190, ROW_HEIGHT - 24)
-	button.add_theme_font_size_override("font_size", 24)
-	row.add_child(button)
-	return {"title": title, "detail": detail, "button": button}
+func _open_screen(sc: Variant) -> void:
+	for s in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
+		s.visible = s == sc
+	if sc != null:
+		if sc == _bag_screen:
+			_bag_screen.open()
+		sc.refresh()
+	var hud_on: bool = sc == null
+	for b in [_char_button, _bag_button, _defense_button, _mode_button] + _skill_buttons:
+		b.visible = hud_on
+	if _perf:
+		_perf.visible = hud_on
+	battle.set_stick_visible(hud_on)
 
 
 # --- Refresh ---------------------------------------------------------------
 
 func _process(_delta: float) -> void:
-	var t := "수동 고정" if battle.manual_locked else "직접 조작" if battle.manual else "방치 중"
-	t = "모드: " + t
+	# Reload button: rounds left, "장전" while reloading (red).
+	var busy := battle.reload_left > 0.0
+	var t := "장전" if busy else "%d/%d" % [battle.ammo, battle.mag_size()]
 	if t != _mode_text:
 		_mode_text = t
 		_mode_button.text = t
-		_style_bar_button(_mode_button, battle.manual)
+		_mode_button.icon = UiKit.icon("mag", 24, Color.WHITE, 2.4)
+		var col := UiKit.ACCENT if busy else Color(0.04, 0.04, 0.05, 0.6)
+		UiKit.style_button(_mode_button, col, 40, 3, UiKit.ACCENT if busy else UiKit.WHITE)
+		for st in ["normal", "hover", "pressed", "focus"]:
+			var sb := _mode_button.get_theme_stylebox(st) as StyleBoxFlat
+			if sb:
+				sb.content_margin_top = 10
+				sb.content_margin_bottom = 2
+				sb.content_margin_left = 2
+				sb.content_margin_right = 2
+		_mode_button.size = Vector2(80, 80)
 
 
 func _refresh() -> void:
 	var gs := GameState
 	_level_label.text = "Lv.%d" % gs.level
+	_profile_badge.visible = gs.achievements_ready() > 0
 	_stage_label.text = "스테이지 " + Balance.stage_label(gs.stage)
 	_gold_label.text = Balance.format_num(gs.gold) + " G"
 	var need := Balance.exp_to_next(gs.level)
@@ -437,90 +500,74 @@ func _refresh() -> void:
 	_kill_label.text = "처치 %d / %d" % [gs.kills_in_stage, Balance.KILLS_PER_STAGE]
 	_boss_button.visible = not in_boss and gs.boss_ready() and not gs.auto_boss
 
-	_stat_points_label.text = "남은 스탯 포인트: %d" % gs.stat_points
-	_growth_button.text = "성장 (%d)" % gs.stat_points if gs.stat_points > 0 else "성장"
-	var wi := gs.weapon_info()
-	_char_summary.text = "총: %s  (사거리 %d)\n방어복: %s\n화력 %s · 체력 %s · 헤드샷 %d%%" % [
-		wi["name"], int(wi["range"]), Balance.SUITS[gs.suit]["name"],
-		Balance.format_num(gs.attack_power()), Balance.format_num(gs.max_hp()), roundi(gs.crit_chance() * 100.0)]
-	var stat_info := {
-		"atk": ["화력 " + Balance.format_num(gs.attack_power()), "포인트당 +5%%  (현재 +%d%%)" % (gs.stats["atk"] * 5)],
-		"hp": ["체력 " + Balance.format_num(gs.max_hp()), "포인트당 +5%%  (현재 +%d%%)" % (gs.stats["hp"] * 5)],
-		"crit": ["명중 (헤드샷 %d%%)" % roundi(gs.crit_chance() * 100.0), "포인트당 +1%%, 최대 %d%%" % roundi(Balance.CRIT_CAP * 100.0)],
-	}
-	for key in _stat_rows:
-		var row: Dictionary = _stat_rows[key]
-		row["title"].text = stat_info[key][0]
-		row["detail"].text = stat_info[key][1]
-		row["button"].disabled = gs.stat_points <= 0 or (key == "crit" and gs.crit_chance() >= Balance.CRIT_CAP)
-
-	for key in _weapon_rows:
-		var wrow: Dictionary = _weapon_rows[key]
-		var w: Dictionary = Balance.WEAPONS[key]
-		var owned: bool = gs.weapon_owned(key)
-		var on: bool = gs.weapon == key
-		wrow["title"].text = str(w["name"]) + ("  (장착 중)" if on else "" if owned else "  (잠김)")
-		wrow["detail"].text = "%s\n사거리 %d · 초당 피해 x%.2f" % [w["desc"], int(w["range"]), Balance.weapon_dps_mult(key)]
-		wrow["button"].text = "장착 중" if on else "장착" if owned else "%s\n도달 시 획득" % Balance.stage_label(int(w["unlock"]))
-		wrow["button"].disabled = on or not owned
-
-	for key in _suit_rows:
-		var srow: Dictionary = _suit_rows[key]
-		var su: Dictionary = Balance.SUITS[key]
-		var have: bool = gs.suit_owned(key)
-		var worn: bool = gs.suit == key
-		srow["title"].text = str(su["name"]) + ("  (착용 중)" if worn else "" if have else "  (잠김)")
-		srow["detail"].text = str(su["desc"])
-		srow["button"].text = "착용 중" if worn else "착용" if have else "%s\n도달 시 획득" % Balance.stage_label(int(su["unlock"]))
-		srow["button"].disabled = worn or not have
-
-	for slot in _equip_rows:
-		var row: Dictionary = _equip_rows[slot]
-		var lv: int = gs.equip[slot]
-		var cost := gs.upgrade_cost(slot)
-		var tier_name := ""
-		if slot in ["helmet", "armor"]:
-			tier_name = Balance.ARMOR_TIER_NAMES[Balance.armor_tier(lv)]
-		row["title"].text = "%s%s  +%d" % [(tier_name + " ") if tier_name != "" else "", Balance.EQUIP_NAMES[slot], lv]
-		row["detail"].text = _part_effect(slot, lv)
-		row["button"].text = "강화\n%s G" % Balance.format_num(cost)
-		row["button"].disabled = gs.gold < cost
-
-	for key in _defense_rows:
-		var row: Dictionary = _defense_rows[key]
-		var lv: int = gs.defenses[key]
-		var name: String = Balance.DEFENSE_NAMES[key]
-		if not gs.defense_unlocked(key):
-			row["title"].text = name + "  (잠김)"
-			row["detail"].text = _defense_effect(key, 1)
-			row["button"].text = "%s\n해금" % Balance.stage_label(int(Balance.DEFENSE_UNLOCK[key]))
-			row["button"].disabled = true
-			continue
-		var cost := gs.defense_cost(key)
-		row["title"].text = name + ("  Lv.%d" % lv if lv > 0 else "  (미건설)")
-		row["detail"].text = _defense_effect(key, lv)
-		row["button"].text = "%s\n%s G" % ["강화" if lv > 0 else "건설", Balance.format_num(cost)]
-		row["button"].disabled = gs.gold < cost
-
-
-func _defense_effect(key: String, lv: int) -> String:
-	var show := maxi(lv, 1)
-	match key:
-		"wall":
-			return "내구도 체력의 %d%%, 서 있는 동안 공격을 막음" % roundi(Balance.wall_hp_ratio(show) * 100.0)
-		"turret":
-			return "생존자 화력의 %.1f%%로 자동 사격" % (Balance.turret_ratio(show) * 100.0)
-		"mine":
-			return "%d초마다 설치, 밟으면 화력 x%.2f 폭발" % [int(Balance.MINE_COOLDOWN), Balance.mine_mult(show)]
-		"wire":
-			return "좀비 속도 -%d%%, 화력의 %.1f%% 가시 피해" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
-	return ""
+	_points_badge.text = str(gs.stat_points)
+	_points_badge.visible = gs.stat_points > 0
+	_mini_map.position.y = Battle.AREA_TOP + (124.0 if in_boss else 14.0)
+	for sc in [_char_screen, _bag_screen, _defense_screen, _profile_screen]:
+		if sc.visible:
+			sc.refresh()
 
 
 func _on_boss_updated(boss_ratio: float, hero_ratio: float, time_left: float) -> void:
 	_boss_bar.value = boss_ratio
 	_hero_bar.value = hero_ratio
 	_boss_time_label.text = "보스  %.1f초" % time_left
+
+
+# --- 1st ending ------------------------------------------------------------
+
+## The final boss fell: the 1st ending, then on to endless stages or a
+## rebirth.
+func _show_ending_popup() -> void:
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.75)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _box(PANEL_BG, 24, 36))
+	card.custom_minimum_size = Vector2(600, 0)
+	dim.add_child(card)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 20)
+	card.add_child(col)
+	var title := Label.new()
+	title.text = "1차 엔딩"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 46)
+	title.add_theme_color_override("font_color", UiKit.ACCENT)
+	col.add_child(title)
+	var body := Label.new()
+	body.text = "최종 보스를 쓰러뜨렸어요.\n도시의 마지막 건물을 되찾았어요.\n\n여기서 계속 더 깊이 내려가거나,\n환생해서 더 강하게 다시 시작할 수 있어요.\n이제 SSS 등급 합성이 열려요."
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_theme_font_size_override("font_size", 26)
+	col.add_child(body)
+	var pts := Label.new()
+	pts.text = "지금 환생하면 환생 포인트 +%d" % GameState.rebirth_gain()
+	pts.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pts.add_theme_color_override("font_color", GOLD)
+	col.add_child(pts)
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 16)
+	col.add_child(buttons)
+	var go_on := Button.new()
+	go_on.text = "계속 싸우기"
+	go_on.custom_minimum_size = Vector2(0, 88)
+	go_on.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	buttons.add_child(go_on)
+	var rb := Button.new()
+	rb.text = "환생 보기"
+	rb.custom_minimum_size = Vector2(0, 88)
+	rb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rb.add_theme_stylebox_override("normal", _box(UiKit.ACCENT))
+	buttons.add_child(rb)
+	go_on.pressed.connect(dim.queue_free)
+	rb.pressed.connect(func() -> void:
+		dim.queue_free()
+		_profile_screen.open(3)
+		_open_screen(_profile_screen))
+	await get_tree().process_frame
+	card.position = (dim.size - card.size) / 2.0
 
 
 # --- Offline reward popup --------------------------------------------------

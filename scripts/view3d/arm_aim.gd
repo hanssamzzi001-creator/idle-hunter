@@ -1,16 +1,18 @@
 class_name ArmAim
 extends SkeletonModifier3D
-## Points both arms straight at a spot in front of the chest after the
-## animation has posed the body, so the two hands hold the rifle there
-## whatever the base clip does. Fade it in and out with `influence`.
+## Puts both hands on the gun after the animation has posed the body:
+## a two-bone reach for each arm (shoulder -> elbow -> hand) to a grip
+## point on the gun, with the elbows bent down and out. The right hand
+## takes the pistol grip, the left the fore grip. Fade with `influence`.
 
-## Where the hands meet, in skeleton (model) units, relative to the chest
-## bone, in the model's own frame (+Z is forward).
-var grip_offset := Vector3(0, -10, 45)
+## Grip points on the gun (children of the gun node, so they follow it).
+var right_grip: Node3D
+var left_grip: Node3D
 var chest_bone := "mixamorig_Spine2"
+## [upper arm, forearm, hand, side (-1 left / +1 right of the body), grip]
 var arms := [
-	["mixamorig_LeftArm", "mixamorig_LeftForeArm", "mixamorig_LeftHand"],
-	["mixamorig_RightArm", "mixamorig_RightForeArm", "mixamorig_RightHand"],
+	["mixamorig_LeftArm", "mixamorig_LeftForeArm", "mixamorig_LeftHand", 1.0, "left"],
+	["mixamorig_RightArm", "mixamorig_RightForeArm", "mixamorig_RightHand", -1.0, "right"],
 ]
 
 
@@ -29,17 +31,33 @@ func _point_bone(skel: Skeleton3D, bone: int, child: int, target: Vector3) -> vo
 
 func _process_modification() -> void:
 	var skel := get_skeleton()
-	if skel == null:
+	if skel == null or right_grip == null or left_grip == null:
+		return
+	if not right_grip.is_inside_tree() or not left_grip.is_inside_tree():
 		return
 	var chest := skel.find_bone(chest_bone)
 	if chest < 0:
 		return
-	var target := skel.get_bone_global_pose(chest).origin + grip_offset
+	var to_skel := skel.global_transform.affine_inverse()
+	var chest_basis := skel.get_bone_global_pose(chest).basis.orthonormalized()
 	for chain in arms:
 		var arm := skel.find_bone(chain[0])
 		var fore := skel.find_bone(chain[1])
 		var hand := skel.find_bone(chain[2])
 		if arm < 0 or fore < 0 or hand < 0:
 			continue
-		_point_bone(skel, arm, fore, target)
-		_point_bone(skel, fore, hand, target)
+		var grip: Node3D = right_grip if chain[4] == "right" else left_grip
+		var target: Vector3 = to_skel * grip.global_position
+		var root := skel.get_bone_global_pose(arm).origin
+		var a := root.distance_to(skel.get_bone_global_pose(fore).origin)
+		var b := skel.get_bone_global_pose(fore).origin.distance_to(skel.get_bone_global_pose(hand).origin)
+		var to_t := target - root
+		var d := clampf(to_t.length(), absf(a - b) + 0.001, a + b - 0.001)
+		var dir := to_t.normalized()
+		# Elbow bends down and out to its own side of the body.
+		var pole: Vector3 = chest_basis * Vector3(float(chain[3]) * 0.6, -1.0, -0.2)
+		pole = (pole - dir * pole.dot(dir)).normalized()
+		var cos_a := clampf((a * a + d * d - b * b) / (2.0 * a * d), -1.0, 1.0)
+		var elbow := root + dir * (a * cos_a) + pole * (a * sqrt(1.0 - cos_a * cos_a))
+		_point_bone(skel, arm, fore, elbow)
+		_point_bone(skel, fore, hand, root + dir * d)
