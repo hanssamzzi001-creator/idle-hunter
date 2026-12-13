@@ -29,7 +29,7 @@ const TURRET_RANGE := 320.0
 ## Laser sight: the gun swings toward its target this fast (rad/s) and
 ## fires only once the laser lies on the zombie (within AIM_LOCK_PX of
 ## its middle, scaled by its size).
-const AIM_TURN := {"pistol": 5.5, "smg": 4.5, "rifle": 3.4, "shotgun": 4.0, "crossbow": 4.0, "lmg": 2.6, "sniper": 2.2, "flame": 6.0, "gl": 3.5}
+const AIM_TURN := {"pistol": 5.5, "smg": 4.5, "rifle": 3.4, "shotgun": 4.0, "lmg": 2.6, "sniper": 2.2, "flame": 6.0, "gl": 3.5}
 const AIM_LOCK_PX := 14.0
 const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
@@ -77,7 +77,7 @@ const EQUIP_NAMES := {
 ## Weapons: damage per pellet and seconds between shots, relative to the
 ## pistol. Each one unlocks when the survivor first reaches its stage
 ## (beating a chapter boss). Later guns are a little stronger overall.
-const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "crossbow", "shotgun", "lmg", "sniper", "flame", "gl"]
+const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun", "lmg", "sniper", "flame", "gl"]
 const WEAPONS := {
 	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게",
 		"trait": "헤드샷 확률 +10%, 헤드샷 피해 2.5배"},
@@ -87,11 +87,9 @@ const WEAPONS := {
 		"trait": "브루트에게 피해 +50%, 보스에게 +20%"},
 	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께",
 		"trait": "멀수록 약해짐 (사거리 끝 -60%)"},
-	# New types (이드 2026-12-13, all five). "dmg" / "interval" is the gun's
+	# New types (이드 2026-12-13; crossbow later dropped). "dmg" / "interval" is the gun's
 	# sustained damage per second like the others; "shot" is what one round
 	# (or one flame tick) really does, reloads included.
-	"crossbow": {"name": "석궁", "dmg": 0.465, "interval": 0.3, "shot": 3.1, "pellets": 1, "unlock": 23, "range": 320, "desc": "소리 없는 한 발, 매번 장전",
-		"trait": "눈치채지 못한 좀비에게 피해 2.5배 (기습)", "ambush": 1.5},
 	"lmg": {"name": "경기관총", "dmg": 0.56, "interval": 0.34, "shot": 0.7, "pellets": 1, "unlock": 40, "range": 340, "desc": "오래 쏠수록 빨라지는 탄막, 무겁다",
 		"trait": "계속 쏘면 연사 가속 · 쏘는 동안 이동 -30%", "spin_from": 0.55, "spin_time": 3.0, "move_mult": 0.7},
 	"sniper": {"name": "저격소총", "dmg": 3.3, "interval": 1.7, "shot": 3.8, "pellets": 1, "unlock": 50, "range": 520, "desc": "느리지만 멀리서 크게, 줄 선 좀비를 관통",
@@ -105,19 +103,16 @@ const WEAPONS := {
 ## Gun parts that do something else on some guns (the slot keeps its
 ## place; only the name and effect change). Role -> what the part raises.
 const PART_ROLE := {
-	"crossbow": {"silencer": "ambush"},
 	"flame": {"ring": "reach"},
 	"gl": {"ring": "blast"},
 }
 const PART_NAMES_BY_GUN := {
-	"crossbow": {"weapon": "활대", "gloves": "화살통", "silencer": "화살촉"},
 	"lmg": {"gloves": "탄띠"},
 	"flame": {"weapon": "노즐", "gloves": "연료통", "ring": "분사관"},
 	"gl": {"gloves": "탄 주머니", "ring": "신관"},
 }
 const PART_SHORT := {"weapon": "총열", "gloves": "탄창", "ring": "조준경", "silencer": "소음기"}
-## 화살촉: ambush damage per level; 분사관: flame reach; 신관: blast radius.
-const AMBUSH_PER_LEVEL := 0.03
+## 분사관: flame reach; 신관: blast radius.
 const REACH_PER_LEVEL := 0.01
 const REACH_CAP := 0.6
 const BLAST_PER_LEVEL := 0.01
@@ -347,7 +342,7 @@ static func set_step(pieces: int) -> int:
 ## part adds MAG_SIZE_PER_LEVEL of the base magazine per level. Damage is
 ## raised by mag_comp so a base magazine keeps the old sustained DPS.
 const MAGAZINE := {"pistol": [12, 1.4], "smg": [30, 2.0], "rifle": [24, 2.2], "shotgun": [8, 2.4],
-	"crossbow": [1, 2.0], "lmg": [80, 4.5], "sniper": [5, 3.0], "flame": [60, 3.0], "gl": [1, 1.9]}
+	"lmg": [80, 4.5], "sniper": [5, 3.0], "flame": [60, 3.0], "gl": [1, 1.9]}
 const MAG_SIZE_PER_LEVEL := 0.02
 
 ## Detection (이드): zombies see the survivor in plain sight within
@@ -359,7 +354,7 @@ const SIGHT := 360.0
 const SIGHT_RUNNING := 460.0
 const CHASE_MULT := 1.35
 const ALERT_SPREAD := 170.0
-const GUN_NOISE := {"pistol": 280.0, "smg": 260.0, "rifle": 340.0, "shotgun": 380.0, "crossbow": 40.0, "lmg": 400.0, "sniper": 460.0, "flame": 200.0, "gl": 420.0}
+const GUN_NOISE := {"pistol": 280.0, "smg": 260.0, "rifle": 340.0, "shotgun": 380.0, "lmg": 400.0, "sniper": 460.0, "flame": 200.0, "gl": 420.0}
 ## Footstep reach grows as (speed / sneak speed) ^ STEP_NOISE_POWER.
 const STEP_NOISE_POWER := 1.3
 
@@ -793,7 +788,7 @@ const CODEX_BOSS_STARS: Array[int] = [1, 10, 50, 200]
 ## Each zombie star adds this much 화력, for good.
 const CODEX_ATK_PER_STAR := 0.005
 ## Gear entries: each gun type and armor piece, by the best grade found.
-const CODEX_GEAR: Array[String] = ["gun:pistol", "gun:smg", "gun:rifle", "gun:crossbow", "gun:shotgun", "gun:lmg", "gun:sniper", "gun:flame", "gun:gl", "helmet", "shoulder", "armor", "hands", "knee", "boots"]
+const CODEX_GEAR: Array[String] = ["gun:pistol", "gun:smg", "gun:rifle", "gun:shotgun", "gun:lmg", "gun:sniper", "gun:flame", "gun:gl", "helmet", "shoulder", "armor", "hands", "knee", "boots"]
 ## Each grade step found (F counts 1 .. SSS 9) adds this much 체력.
 const CODEX_HP_PER_GRADE := 0.003
 
