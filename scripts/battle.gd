@@ -113,6 +113,9 @@ const SEPARATE_SPEED := 70.0
 
 func _ready() -> void:
 	_rng.randomize()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("zoom="):
+			zoom = float(arg.substr(5))
 	_world2d = Node2D.new()
 	add_child(_world2d)
 	_ground_fx = Node2D.new()
@@ -340,17 +343,38 @@ var _told_kinds := {}
 
 ## A screen point (for announcements) in world pixels.
 func _scr(p: Vector2) -> Vector2:
-	return p + scroll
+	return to_world(p)
+
+
+## Camera zoom: 1 shows the floor at its base scale; higher brings the
+## survivor closer (debug "-- zoom=1.25"). Everything zooms about the
+## middle of the screen, VIEW_C.
+static var zoom := 1.0
+const VIEW_C := Vector2(360, 640)
+
+
+## World pixel -> screen pixel.
+func to_screen(p: Vector2) -> Vector2:
+	return VIEW_C + (p - scroll - VIEW_C) * zoom
+
+
+## Screen pixel -> world pixel.
+func to_world(sp: Vector2) -> Vector2:
+	return (sp - VIEW_C) / zoom + VIEW_C + scroll
 
 
 ## Keep the survivor a little below the middle of the battle area.
 func _follow(delta: float, snap := false) -> void:
-	var want := hero.position - Vector2(360, 640)
-	want.x = clampf(want.x, -20.0, FloorMap.SIZE.x - 700.0)
+	var want := hero.position - VIEW_C
+	# Zoomed in, less of the floor is on screen, so the edges may come
+	# closer to the survivor.
+	var m := VIEW_C * (1.0 - 1.0 / zoom)
+	want.x = clampf(want.x, -20.0 - m.x, FloorMap.SIZE.x - 700.0 + m.x)
 	# Extra room past the bottom edge so the yard clears the bottom buttons.
-	want.y = clampf(want.y, -AREA_TOP - 20.0, FloorMap.SIZE.y - AREA_BOTTOM + 260.0)
+	want.y = clampf(want.y, -AREA_TOP - 20.0 - m.y, FloorMap.SIZE.y - AREA_BOTTOM + 260.0 + m.y)
 	scroll = want if snap else scroll.lerp(want, minf(delta * 4.0, 1.0))
-	_world2d.position = -scroll
+	_world2d.scale = Vector2.ONE * zoom
+	_world2d.position = VIEW_C - (scroll + VIEW_C) * zoom
 
 
 func _process(delta: float) -> void:
