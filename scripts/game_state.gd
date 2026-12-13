@@ -90,12 +90,9 @@ func _notification(what: int) -> void:
 # --- Derived stats ---------------------------------------------------------
 
 func attack_power() -> float:
-	var equip_levels := 0
-	for s in Balance.ATTACK_SLOTS:
-		equip_levels += int(equip[s])
 	return Balance.base_attack(level) \
 		* (1.0 + Balance.STAT_BONUS_PER_POINT * int(stats["atk"])) \
-		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
+		* Balance.barrel_mult(int(equip["weapon"])) \
 		* gun_power(weapon) \
 		* (1.0 + opt("dmg")) \
 		* (1.0 + codex_atk_bonus()) \
@@ -137,14 +134,16 @@ func item_rating(it: Dictionary) -> float:
 ## option (grade, level, gun type, attack parts, 공격력 option).
 func gun_item_power(it: Dictionary) -> float:
 	var parts := gun_parts(it)
-	var lv := 0
-	for s in Balance.ATTACK_SLOTS:
-		lv += int(parts.get(s, 0))
 	var dmg := 0.0
 	for o in it.get("opts", []):
 		if o[0] == "dmg":
 			dmg += float(o[2]) / 100.0
-	return item_rating(it) * (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * lv) * (1.0 + dmg)
+	var reload := Balance.reload_time(str(it["type"]), int(parts["gloves"])) / Balance.reload_time(str(it["type"]))
+	var mag := float(Balance.mag_size(str(it["type"]), int(parts["gloves"]))) / float(Balance.mag_size(str(it["type"]), 0))
+	# Sustained fire: more rounds and a quicker reload cut the downtime.
+	var fire := float(Balance.MAGAZINE[it["type"]][0]) * float(Balance.WEAPONS[it["type"]]["interval"])
+	var sustain := (fire + Balance.reload_time(str(it["type"]))) / (fire + Balance.reload_time(str(it["type"])) * reload / mag)
+	return item_rating(it) * Balance.barrel_mult(int(parts["weapon"])) * sustain * (1.0 + dmg)
 
 
 func _best_item_of(key: String) -> Dictionary:
@@ -600,8 +599,17 @@ func crit_mult() -> float:
 
 ## Seconds between shots with the extended magazine.
 func fire_interval() -> float:
-	var faster := minf(Balance.MAG_RATE_PER_LEVEL * int(equip["gloves"]), Balance.MAG_RATE_CAP)
-	return float(weapon_info()["interval"]) * (1.0 - faster) / float(suit_info()["rate"]) / (1.0 + opt("rate"))
+	return float(weapon_info()["interval"]) / float(suit_info()["rate"]) / (1.0 + opt("rate"))
+
+
+## How fast the gun swings onto a target (조준경 part x suit).
+func aim_mult() -> float:
+	return Balance.scope_aim_mult(int(equip["ring"])) * float(suit_info()["aim"])
+
+
+## Highest level a part of this gun can reach: the gun's level cap.
+func part_cap(it: Dictionary) -> int:
+	return mini(item_cap(it), Balance.EQUIP_MAX_LEVEL) if not it.is_empty() else 0
 
 
 ## Gunshots carry this share of their normal distance.
@@ -813,7 +821,7 @@ func upgrade_part(id: int, slot: String) -> bool:
 	if it.is_empty() or it["kind"] != "gun" or not slot in Balance.GUN_PARTS:
 		return false
 	var lv := int(gun_parts(it)[slot])
-	if lv >= Balance.EQUIP_MAX_LEVEL:
+	if lv >= part_cap(it):
 		return false
 	var cost := upgrade_cost(slot, id)
 	var need := upgrade_scrap_cost(slot, id)

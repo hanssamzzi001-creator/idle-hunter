@@ -21,6 +21,7 @@ func _initialize() -> void:
 	_test_gun_parts()
 	_test_record()
 	_test_merge_all()
+	_test_part_roles()
 	_test_zone_specials()
 	_test_agent_skills()
 	_test_magazine()
@@ -485,6 +486,26 @@ func _test_gun_parts() -> void:
 	st.free()
 	st2.free()
 	st3.free()
+
+
+func _test_part_roles() -> void:
+	var st := _new_state()
+	st.gold = 1e12
+	st.scrap = 1000000
+	var gid := int(st.worn["gun"])
+	var a0: float = st.attack_power()
+	var m0 := Balance.mag_size("pistol", 0)
+	var aim0: float = st.aim_mult()
+	check(st.upgrade_part(gid, "gloves"), "magazine levels")
+	check(is_equal_approx(st.attack_power(), a0), "magazine does not add damage")
+	check(st.upgrade_part(gid, "weapon"), "barrel levels")
+	check(st.attack_power() > a0 * 1.1, "barrel raises damage")
+	check(Balance.reload_time("pistol", 10) < Balance.reload_time("pistol", 0) and Balance.mag_size("pistol", 10) > m0, "magazine: more rounds, quicker reload")
+	check(st.upgrade_part(gid, "ring") and st.aim_mult() > aim0, "scope speeds up aiming")
+	for i in 30:
+		st.upgrade_part(gid, "silencer")
+	check(int(st.gun_parts(st.item_by_id(gid))["silencer"]) == Balance.item_level_cap(0), "an F gun's parts stop at its level cap")
+	st.free()
 
 
 func _test_merge_all() -> void:

@@ -8,7 +8,11 @@ extends MenuScreen
 
 const CARD_Y := 196.0
 const ARMOR_CARD_Y := 304.0
-const GUN_ART_H := 136.0
+const GUN_ART_H := 112.0
+const GUN_ART_W := 290.0
+## Four part stat bars under the gun's header (총열·탄창·조준경·소음기).
+const STAT_ROW_H := 31.0
+const STATS_Y := 92.0
 const OPT_ROW_H := 31.0
 ## Armor picture on the card's right, above the option rows.
 const ARMOR_ART := 124.0
@@ -209,7 +213,7 @@ func _card_height(it: Dictionary) -> float:
 	if it.is_empty():
 		return 100.0
 	var rows: int = it["opts"].size() + (1 if it["opts"].size() < Balance.OPT_LINES[-1] and int(it["grade"]) < Balance.GRADE_LETTERS.size() - 1 else 0)
-	var top := 88.0 + (GUN_ART_H + 6.0 + 34.0 if it["kind"] == "gun" else 38.0) + 26.0
+	var top := (STATS_Y + 4 * STAT_ROW_H + 10.0 if it["kind"] == "gun" else 88.0 + 38.0) + 26.0
 	if it["kind"] != "gun":
 		top = maxf(top, ARMOR_OPTS_Y)
 	return maxf(top + rows * OPT_ROW_H + 16.0, 0.0 if it["kind"] == "gun" else 200.0)
@@ -242,31 +246,32 @@ func _build_card(it: Dictionary) -> void:
 	sub.position = Vector2(92, 54)
 	_body.add_child(sub)
 	# Merge (and scrap for bag items) on the card's top right.
-	var bx := 672.0 - 24.0
+	var sal: Button = null
 	if not worn:
-		var sal := _small_button("분해", Color("2a2a30"))
-		bx -= 96.0
-		sal.position = Vector2(bx, 20)
+		sal = _small_button("분해", Color("2a2a30"))
+		sal.position = Vector2(672.0 - 24.0 - 96.0, 20)
 		sal.pressed.connect(_salvage.bind(int(it["id"])))
 		_body.add_child(sal)
 
 	var y := 88.0
 	if it["kind"] == "gun":
+		# The picture sits top right; the 분해 button moves down beside the options.
 		var gv := GunView.new()
-		gv.custom_minimum_size = Vector2(620, GUN_ART_H)
-		gv.size = Vector2(620, GUN_ART_H)
-		gv.position = Vector2(26, y)
-		gv.add_hint()
+		gv.custom_minimum_size = Vector2(GUN_ART_W, GUN_ART_H)
+		gv.size = Vector2(GUN_ART_W, GUN_ART_H)
+		gv.position = Vector2(672 - 16 - GUN_ART_W, 2)
 		gv.show_gun(str(it["type"]), GameState.gun_parts(it), int(it["grade"]))
 		gv.mouse_filter = Control.MOUSE_FILTER_STOP
 		gv.gui_input.connect(_gun_input.bind(int(it["id"])))
 		_body.add_child(gv)
-		y += GUN_ART_H + 6.0
-		var info: Dictionary = Balance.WEAPONS[it["type"]]
-		var stat := UiKit.label("초당 피해 x%.2f · 사거리 %d · 탄창 %d · 재장전 %.1f초" % [gs.item_rating(it), int(info["range"]), Balance.mag_size(str(it["type"]), int(GameState.gun_parts(it)["gloves"])), Balance.reload_time(str(it["type"]))], 20, Color("c8c8d0"))
-		stat.position = Vector2(24, y)
-		_body.add_child(stat)
-		y += 34.0
+		_body.move_child(gv, 0)
+		y = STATS_Y
+		for slot in Balance.GUN_PARTS:
+			_body.add_child(_stat_bar(it, slot, y))
+			y += STAT_ROW_H
+		y += 10.0
+		if sal != null:
+			sal.position = Vector2(672.0 - 24.0 - 96.0, y - 4.0)
 	else:
 		var lv := int(it["level"])
 		var tr := UiKit.art_rect(UiKit.armor_art(str(it["kind"]), int(it["grade"])), ARMOR_ART)
@@ -403,6 +408,68 @@ static func opt_row(kind: String, o: Array, tail: String) -> Control:
 	return row
 
 
+## One part's stat on the gun card: name, a bar filled to its level
+## (out of the gun's cap) and the value; the picked part shows its next
+## level in green and the others dim.
+func _stat_bar(it: Dictionary, slot: String, y: float) -> Control:
+	var gs := GameState
+	var key := str(it["type"])
+	var lv := int(gs.gun_parts(it)[slot])
+	var cap := maxi(gs.part_cap(it), 1)
+	var picked := _part == slot
+	var row := Control.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiKit.place(row, Vector2(24, y), Vector2(624, STAT_ROW_H))
+	if _part != "" and not picked:
+		row.modulate.a = 0.45
+	var name: String = {"weapon": "피해", "gloves": "장탄·장전", "ring": "조준", "silencer": "총소리"}[slot]
+	var col: Color = {"weapon": Color("ff8a65"), "gloves": Color("ffd54f"), "ring": Color("4fc3f7"), "silencer": Color("b39ddb")}[slot]
+	var nl := UiKit.label(name, 19, UiKit.WHITE)
+	nl.position = Vector2(0, 2)
+	row.add_child(nl)
+	var bg := Panel.new()
+	bg.add_theme_stylebox_override("panel", UiKit.box(Color("26262c"), 6, 0))
+	UiKit.place(bg, Vector2(100, 11), Vector2(250, 12))
+	row.add_child(bg)
+	var nxt := mini(lv + 1, cap)
+	if picked and nxt > lv:
+		var gb := Panel.new()
+		gb.add_theme_stylebox_override("panel", UiKit.box(Color(0.37, 0.82, 0.41, 0.7), 6, 0))
+		UiKit.place(gb, Vector2(100, 11), Vector2(250.0 * nxt / cap, 12))
+		row.add_child(gb)
+	var fg := Panel.new()
+	fg.add_theme_stylebox_override("panel", UiKit.box(col, 6, 0))
+	UiKit.place(fg, Vector2(100, 11), Vector2(maxf(250.0 * minf(float(lv) / cap, 1.0), 6.0), 12))
+	row.add_child(fg)
+	var txt := _stat_text(key, slot, lv, it)
+	if picked and nxt > lv:
+		txt += "  →  " + _stat_text(key, slot, nxt, it)
+	var vl := RichTextLabel.new()
+	vl.bbcode_enabled = true
+	vl.fit_content = true
+	vl.scroll_active = false
+	vl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	vl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vl.add_theme_font_size_override("normal_font_size", 18)
+	vl.text = "[right]%s[/right]" % (txt.replace("  →  ", "  →  [color=#5fd068]") + ("[/color]" if "→" in txt else ""))
+	UiKit.place(vl, Vector2(362, 3), Vector2(262, 26))
+	row.add_child(vl)
+	return row
+
+
+## The value a part gives at a level, as shown on the card.
+func _stat_text(key: String, slot: String, lv: int, it: Dictionary) -> String:
+	match slot:
+		"weapon":
+			return "+%d%%" % roundi(lv * Balance.BARREL_DMG_PER_LEVEL * 100.0)
+		"gloves":
+			return "%d발 · %.2f초" % [Balance.mag_size(key, lv), Balance.reload_time(key, lv)]
+		"ring":
+			return "+%d%% · 헤드샷 +%.1f%%" % [roundi(lv * Balance.SCOPE_AIM_PER_LEVEL * 100.0), lv * Balance.SCOPE_CRIT_PER_LEVEL * 100.0]
+		_:
+			return "-%d%%" % roundi(minf(Balance.SILENCER_PER_LEVEL * lv, Balance.SILENCER_CAP) * 100.0)
+
+
 func _gun_input(e: InputEvent, id: int) -> void:
 	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 		var it := GameState.item_by_id(id)
@@ -439,7 +506,8 @@ func _build_row(y: float) -> void:
 		var names := {"weapon": ["barrel", "총열"], "gloves": ["mag", "탄창"], "ring": ["scope", "조준경"], "silencer": ["sil", "소음기"]}
 		for n in Balance.GUN_PARTS.size():
 			var slot: String = Balance.GUN_PARTS[n]
-			var b := _row_tile(names[slot][0], "%s\nLv.%d" % [names[slot][1], int(GameState.gun_parts(_gun_for_parts())[slot])], slot == _part)
+			var gp := _gun_for_parts()
+			var b := _row_tile(names[slot][0], "%s\nLv.%d / %d" % [names[slot][1], int(GameState.gun_parts(gp)[slot]), GameState.part_cap(gp)], slot == _part)
 			UiKit.place(b, at(24 + n * 172, y), Vector2(156, 90))
 			b.pressed.connect(_pick_part.bind(slot))
 			_row.add_child(b)
@@ -591,9 +659,10 @@ func _build_action(it: Dictionary) -> void:
 		var lv := int(GameState.gun_parts(_gun_for_parts())[_part])
 		var cost := gs.upgrade_cost(_part, gid)
 		var need := gs.upgrade_scrap_cost(_part, gid)
-		var maxed := lv >= Balance.EQUIP_MAX_LEVEL
+		var maxed := lv >= gs.part_cap(_gun_for_parts())
 		var short: String = {"weapon": "총열", "gloves": "탄창", "ring": "조준경", "silencer": "소음기"}[_part]
-		action.text = "%s 최고" % short if maxed else "%s 강화 · 고철 %d · %s G" % [short, need, Balance.format_num(cost)]
+		var top := lv >= Balance.EQUIP_MAX_LEVEL or int(_gun_for_parts()["grade"]) >= Balance.GRADE_LETTERS.size() - 1
+		action.text = ("%s 최고" % short if top else "%s 상한 · 합성으로 등급 업" % short) if maxed else "%s 강화 · 고철 %d · %s G" % [short, need, Balance.format_num(cost)]
 		action.disabled = maxed or gs.gold < cost or gs.scrap < need
 	elif it.is_empty():
 		action.text = "장비 없음"

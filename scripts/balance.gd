@@ -257,7 +257,7 @@ const SUITS := {
 ## part adds MAG_SIZE_PER_LEVEL of the base magazine per level. Damage is
 ## raised by mag_comp so a base magazine keeps the old sustained DPS.
 const MAGAZINE := {"pistol": [12, 1.4], "smg": [30, 2.0], "rifle": [24, 2.2], "shotgun": [8, 2.4]}
-const MAG_SIZE_PER_LEVEL := 0.01
+const MAG_SIZE_PER_LEVEL := 0.02
 
 ## Detection (이드): zombies see the survivor in plain sight within
 ## SIGHT (farther while he runs), hear footsteps that carry farther the
@@ -277,8 +277,17 @@ static func mag_size(gun: String, part_level: int) -> int:
 	return roundi(float(MAGAZINE[gun][0]) * (1.0 + MAG_SIZE_PER_LEVEL * part_level))
 
 
-static func reload_time(gun: String) -> float:
-	return float(MAGAZINE[gun][1])
+## Reload seconds; the 탄창 part cuts it (part_level -1 = base).
+static func reload_time(gun: String, part_level := 0) -> float:
+	return float(MAGAZINE[gun][1]) * (1.0 - minf(MAG_RELOAD_PER_LEVEL * maxi(part_level, 0), MAG_RELOAD_CAP))
+
+
+static func barrel_mult(part_level: int) -> float:
+	return 1.0 + BARREL_DMG_PER_LEVEL * part_level
+
+
+static func scope_aim_mult(part_level: int) -> float:
+	return 1.0 + SCOPE_AIM_PER_LEVEL * part_level
 
 
 static func mag_comp(gun: String) -> float:
@@ -286,8 +295,14 @@ static func mag_comp(gun: String) -> float:
 	return (fire + reload_time(gun)) / fire
 
 
-const MAG_RATE_PER_LEVEL := 0.01
-const MAG_RATE_CAP := 0.25
+## Gun parts (이드 2026-12-13, option A): each part raises its own stat.
+## 총열 = damage, 탄창 = rounds + reload speed, 조준경 = aim speed +
+## headshot, 소음기 = gunshot noise. A part goes no higher than the gun's
+## level cap (its grade).
+const BARREL_DMG_PER_LEVEL := 0.15
+const MAG_RELOAD_PER_LEVEL := 0.01
+const MAG_RELOAD_CAP := 0.5
+const SCOPE_AIM_PER_LEVEL := 0.02
 const SCOPE_CRIT_PER_LEVEL := 0.005
 const SILENCER_PER_LEVEL := 0.03
 const SILENCER_CAP := 0.6

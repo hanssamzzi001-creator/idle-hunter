@@ -134,7 +134,7 @@ func _build_stats() -> void:
 		["헤드샷 피해", "x%.1f" % gs.crit_mult()],
 		["받는 피해", _cut_text(1.0 - gs.damage_taken_mult(false))],
 		["연사 간격", "%.2f초" % gs.fire_interval()],
-		["재장전", "%.1f초" % (Balance.reload_time(gs.weapon) * gs.reload_mult())],
+		["재장전", "%.1f초" % (Balance.reload_time(gs.weapon, int(gs.equip["gloves"])) * gs.reload_mult())],
 		["이동 속도", "x%.2f" % gs.move_speed_mult()],
 		["발소리", "x%.2f" % (float(gs.suit_info()["noise"]) * gs.step_noise_mult())],
 		["총소리", "x%.2f" % gs.shot_noise_mult()],

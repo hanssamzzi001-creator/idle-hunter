@@ -219,11 +219,11 @@ static func part_effect(slot: String, lv: int) -> String:
 	var b := roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)
 	match slot:
 		"weapon":
-			return "화력 +%d%%" % b
+			return "피해 +%d%%" % roundi(lv * Balance.BARREL_DMG_PER_LEVEL * 100.0)
 		"gloves":
-			return "화력 +%d%% · 연사 +%d%% · 탄창 +%d%%" % [b, roundi(minf(lv * Balance.MAG_RATE_PER_LEVEL, Balance.MAG_RATE_CAP) * 100.0), roundi(lv * Balance.MAG_SIZE_PER_LEVEL * 100.0)]
+			return "장탄수 +%d%% · 재장전 -%d%%" % [roundi(lv * Balance.MAG_SIZE_PER_LEVEL * 100.0), roundi(minf(lv * Balance.MAG_RELOAD_PER_LEVEL, Balance.MAG_RELOAD_CAP) * 100.0)]
 		"ring":
-			return "화력 +%d%% · 헤드샷 +%.1f%%" % [b, lv * Balance.SCOPE_CRIT_PER_LEVEL * 100.0]
+			return "조준 빠르기 +%d%% · 헤드샷 +%.1f%%" % [roundi(lv * Balance.SCOPE_AIM_PER_LEVEL * 100.0), lv * Balance.SCOPE_CRIT_PER_LEVEL * 100.0]
 		"silencer":
 			return "총소리 거리 -%d%%" % roundi(minf(lv * Balance.SILENCER_PER_LEVEL, Balance.SILENCER_CAP) * 100.0)
 		"boots":
