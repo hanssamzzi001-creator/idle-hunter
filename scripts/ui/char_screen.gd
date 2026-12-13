@@ -111,8 +111,8 @@ func refresh() -> void:
 	var spent := maxi(1, int(gs.stats["atk"]) + int(gs.stats["hp"]) + int(gs.stats["crit"]))
 	var crit := gs.crit_chance()
 	var r := {
-		"atk": [Balance.format_num(gs.attack_power()), "보너스 +%d%%" % (gs.stats["atk"] * 5), float(gs.stats["atk"]) / spent],
-		"hp": [Balance.format_num(gs.max_hp()), "보너스 +%d%%" % (gs.stats["hp"] * 5), float(gs.stats["hp"]) / spent],
+		"atk": [Balance.format_num(gs.attack_power()), "보너스 +%d%%" % roundi(gs.stats["atk"] * Balance.STAT_BONUS_PER_POINT * 100.0), float(gs.stats["atk"]) / spent],
+		"hp": [Balance.format_num(gs.max_hp()), "보너스 +%d%%" % roundi(gs.stats["hp"] * Balance.STAT_BONUS_PER_POINT * 100.0), float(gs.stats["hp"]) / spent],
 		"crit": ["%d%%" % roundi(crit * 100.0), "최대 %d%%" % roundi(Balance.CRIT_CAP * 100.0), crit / Balance.CRIT_CAP],
 	}
 	for key in _rings:

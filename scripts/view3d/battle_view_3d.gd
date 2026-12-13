@@ -28,6 +28,7 @@ var hero3d: Character3D
 var _zombies := {}
 var _dying: Array[Dictionary] = []
 var _mines := {}
+var _loot: Node3D
 var _time := 0.0
 var _last_hp := 1.0
 var _hero_dead := 0.0
@@ -114,7 +115,9 @@ func _ready() -> void:
 			hp = ground(battle.turret.position)
 		if "zombies" in OS.get_cmdline_user_args():
 			hp = ground(Vector2(360, 330))
-		if "front" in OS.get_cmdline_user_args():
+		if "mid" in OS.get_cmdline_user_args():
+			close.look_at_from_position(hp + Vector3(1.2, 2.6, 2.8), hp + Vector3(0, 0.45, 0))
+		elif "front" in OS.get_cmdline_user_args():
 			close.look_at_from_position(hp + Vector3(0.8, 2.0, -1.6), hp + Vector3(0, 0.35, -0.3))
 		else:
 			close.look_at_from_position(hp + Vector3(1.6, 2.4, 2.2), hp + Vector3(0, 0.4, -0.8))
@@ -143,6 +146,79 @@ func _ground_ray(cam: Camera3D, p: Vector2) -> Vector3:
 	var origin := cam.project_ray_origin(p)
 	var dir := cam.project_ray_normal(p)
 	return origin + dir * (-origin.y / dir.y)
+
+
+## The crouch and walk clips twist the chest, so the gun (carried on the
+## chest) is turned every frame in world space. It follows the survivor's
+## aim heading (which swings at the gun's turn rate) and tilts to the
+## target's chest height; a red laser runs from the muzzle to where it
+## points, with a dot that lights up once it lies on the zombie.
+func _point_gun(_yaw: float) -> void:
+	if _gun == null or not _gun.is_inside_tree():
+		return
+	var h := battle.hero
+	var end2d := battle.laser_end()
+	var end3d := ground(end2d) + Vector3(0, HERO_HEIGHT * 0.62, 0)
+	var tg: Zombie = battle.aim_subject
+	if tg != null:
+		var c: Character3D = _zombies.get(tg.get_instance_id())
+		if c:
+			end3d.y = c.global_position.y + c.height * 0.6
+	var dir := end3d - _gun.global_position
+	if dir.length() < 0.3:
+		dir = ground(h.position + Vector2.from_angle(h.aim_angle) * 60.0) - ground(h.position)
+	var sc := _gun.global_basis.get_scale()
+	# The gun's barrel runs along its -Z.
+	_gun.global_basis = Basis.looking_at(dir.normalized(), Vector3.UP).scaled(sc)
+	_sync_laser(end3d)
+
+
+var _laser: MeshInstance3D
+var _laser_dot: MeshInstance3D
+
+
+func _laser_mat(alpha: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_color = Color(1.0, 0.12, 0.12, alpha)
+	m.no_depth_test = false
+	return m
+
+
+func _sync_laser(end3d: Vector3) -> void:
+	if _gun_tip == null:
+		return
+	if _laser == null:
+		_laser = MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.03, 0.03, 1.0)
+		_laser.mesh = bm
+		_laser.material_override = _laser_mat(0.55)
+		_laser.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		hero3d.get_parent().add_child(_laser)
+		_laser_dot = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.06
+		sm.height = 0.12
+		_laser_dot.mesh = sm
+		_laser_dot.material_override = _laser_mat(0.95)
+		_laser_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		hero3d.get_parent().add_child(_laser_dot)
+	var from := _gun_tip.global_position
+	var v := end3d - from
+	# Only while the gun is on a zombie it can see (not into empty rooms).
+	var show := v.length() > 0.2 and _hero_dead <= 0.0 and battle.aim_subject != null
+	_laser.visible = show
+	_laser_dot.visible = show
+	if not show:
+		return
+	_laser.global_transform = Transform3D(Basis.looking_at(v.normalized(), Vector3.UP).scaled_local(Vector3(1, 1, v.length())), from + v / 2.0)
+	_laser_dot.global_position = end3d
+	var lock := battle.aim_locked
+	_laser_dot.scale = Vector3.ONE * (1.5 if lock else 0.7)
+	(_laser.material_override as StandardMaterial3D).albedo_color.a = 0.95 if lock else 0.6
 
 
 ## World pixel -> screen pixel, for 2D things drawn over the view.
@@ -263,7 +339,7 @@ func _room_mat(tex: Texture2D, color := Color.WHITE) -> StandardMaterial3D:
 
 ## Ground quad under a rectangle of the battle field; UVs follow world
 ## meters so tiles keep one size.
-func _floor_quad(r: Rect2, mat: Material, tile := 1.6) -> void:
+func _floor_quad(r: Rect2, mat: Material, tile := 1.6, parent: Node3D = null) -> MeshInstance3D:
 	var pts: Array[Vector3] = [ground(r.position), ground(Vector2(r.end.x, r.position.y)), ground(r.end), ground(Vector2(r.position.x, r.end.y))]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -275,32 +351,51 @@ func _floor_quad(r: Rect2, mat: Material, tile := 1.6) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = mat
-	world.add_child(mi)
+	(parent if parent else world).add_child(mi)
+	return mi
 
 
 ## A wall along the floor between two field points: black block with a
-## grey rim, like a floor plan.
-func _wall(a: Vector2, b: Vector2) -> void:
+## grey rim, like a floor plan. Boxes are collected and merged into a few
+## meshes (big generated floors have well over a hundred walls).
+func _wall(a: Vector2, b: Vector2, boxes: Dictionary) -> void:
 	var p := ground(a)
 	var q := ground(b)
 	var len := p.distance_to(q)
-	var node := Node3D.new()
-	world.add_child(node)
-	node.position = (p + q) / 2.0
-	node.rotation.y = _heading(p, q)
-	_box(Vector3(0.2, 0.5, len + 0.2), Vector3(0, 0.25, 0), _wall_rim, node)
-	_box(Vector3(0.12, 0.5, len + 0.12), Vector3(0, 0.255, 0), _wall_top, node)
+	var t := Transform3D(Basis(Vector3.UP, _heading(p, q)), (p + q) / 2.0)
+	boxes["rim"].append([Vector3(0.2, 0.5, len + 0.2), t * Transform3D(Basis(), Vector3(0, 0.25, 0))])
+	boxes["top"].append([Vector3(0.12, 0.5, len + 0.12), t * Transform3D(Basis(), Vector3(0, 0.255, 0))])
 	# Unseen, tall shadow caster so the flashlight stops at walls.
-	var sc := _box(Vector3(0.14, 3.0, len), Vector3(0, 1.5, 0), _wall_top, node)
-	if sc:
-		sc.set_meta("shadow_only", true)
+	boxes["shadow"].append([Vector3(0.14, 3.0, len), t * Transform3D(Basis(), Vector3(0, 1.5, 0))])
+
+
+## One mesh from many boxes ([size, transform]).
+func _merged(boxes: Array, mat: Material, parent: Node3D) -> MeshInstance3D:
+	if boxes.is_empty():
+		return null
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for bx in boxes:
+		var bm := BoxMesh.new()
+		bm.size = bx[0]
+		st.append_from(bm, 0, bx[1])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
 
 
 var _wall_rim: StandardMaterial3D
+var _floor_root: Node3D
 var _wall_top: StandardMaterial3D
 
 
 func _build_floor() -> void:
+	_floor_root = Node3D.new()
+	world.add_child(_floor_root)
+	world.move_child(_floor_root, 0)
+	_rooms.clear()
 	_wall_rim = StandardMaterial3D.new()
 	_wall_rim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_wall_rim.albedo_color = Color("6c6c70")
@@ -313,25 +408,222 @@ func _build_floor() -> void:
 		if not textures.has(kind):
 			textures[kind] = _floor_texture(kind)
 		var m := _room_mat(textures[kind])
-		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6)
+		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root).layers = room_layer(i)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
+	if FloorMap.YARD.has_area():
+		# The street outside: dark asphalt in a dim street light.
+		var street := _room_mat(_floor_texture("concrete"), Color("6a6a70"))
+		street.emission_energy_multiplier = 0.12
+		_floor_quad(FloorMap.YARD, street, 1.6, _floor_root).layers = room_layer(FloorMap.START)
+	var wall_boxes := {"rim": [], "top": [], "shadow": []}
 	for seg in FloorMap.walls():
-		_wall(seg[0], seg[1])
-	# Furniture, grey, part of its room's light.
+		_wall(seg[0], seg[1], wall_boxes)
+	_merged(wall_boxes["rim"], _wall_rim, _floor_root)
+	_merged(wall_boxes["top"], _wall_top, _floor_root)
+	var sc := _merged(wall_boxes["shadow"], _wall_top, _floor_root)
+	if sc:
+		sc.set_meta("shadow_only", true)
+	# Door frames: a light post across the wall at each side of every
+	# doorway, so an open door reads as a gap (light through it is real).
+	var jambs := {"rim": [], "top": [], "shadow": []}
+	var gaps: Array = []
+	for i in FloorMap.DOORS.size():
+		if i != FloorMap.HALL:
+			gaps.append([FloorMap.DOORS[i], FloorMap.door_vertical(i)])
+	if FloorMap.ENTRANCE != Vector2.INF:
+		gaps.append([FloorMap.ENTRANCE, false])
+	for g in gaps:
+		var along := Vector2(0, 1) if g[1] else Vector2(1, 0)
+		var across := Vector2(along.y, along.x)
+		for sgn in [-1.0, 1.0]:
+			var e: Vector2 = g[0] + along * sgn * (FloorMap.DOOR_WIDTH / 2.0 - 3.0)
+			_wall(e - across * 16.0, e + across * 16.0, jambs)
+	var jamb_mat := StandardMaterial3D.new()
+	jamb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	jamb_mat.albedo_color = Color("b4b4ba")
+	_merged(jambs["rim"], jamb_mat, _floor_root)
+	# Furniture, grey, part of its room's light: one mesh per room and look.
 	var grey := _floor_texture("concrete")
 	var rug := _floor_texture("check")
+	var per_room := {}
 	for f in FloorMap.FURNITURE:
-		var room: Dictionary = _rooms[f[0]]
 		var rr: Rect2 = f[1]
 		var h: float = f[2]
 		var p := ground(rr.position)
 		var q := ground(rr.end)
-		var m := _room_mat(rug if h < 0.05 else grey, Color(0.5, 0.5, 0.54) if h < 0.05 else Color(0.8, 0.8, 0.82))
-		room["mats"].append(m)
-		_box(Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0), m)
-	for n in world.find_children("*", "MeshInstance3D", true, false):
+		var k := Vector2i(int(f[0]), 1 if h < 0.05 else 0)
+		if not per_room.has(k):
+			per_room[k] = []
+		per_room[k].append([Vector3(absf(q.x - p.x), h, absf(q.z - p.z)), Transform3D(Basis(), Vector3((p.x + q.x) / 2.0, h / 2.0, (p.z + q.z) / 2.0))])
+	for k in per_room:
+		var is_rug: bool = k.y == 1
+		var m := _room_mat(rug if is_rug else grey, Color(0.5, 0.5, 0.54) if is_rug else Color(0.8, 0.8, 0.82))
+		_rooms[k.x]["mats"].append(m)
+		_merged(per_room[k], m, _floor_root).layers = room_layer(k.x)
+	for n in _floor_root.find_children("*", "MeshInstance3D", true, false):
 		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
 				if n.has_meta("shadow_only") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_build_hazards()
+
+
+# --- Zone themes ----------------------------------------------------------------
+
+var _water_mat: StandardMaterial3D
+var _fire_mats: Array[StandardMaterial3D] = []
+var _lamp_mat: StandardMaterial3D
+
+
+## Flat quads over the floor at height y (field rects), merged in one mesh.
+func _flat(rects: Array, y: float, mat: Material, tile := 1.0) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for r in rects:
+		var rr: Rect2 = r
+		var pts: Array[Vector3] = [ground(rr.position), ground(Vector2(rr.end.x, rr.position.y)), ground(rr.end), ground(Vector2(rr.position.x, rr.end.y))]
+		var uvs: Array[Vector2] = [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
+		for i in [0, 1, 2, 0, 2, 3]:
+			var p: Vector3 = pts[i]
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2(p.x, p.z) / tile if tile > 0.0 else uvs[i])
+			st.add_vertex(Vector3(p.x, y, p.z))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_floor_root.add_child(mi)
+	return mi
+
+
+func _build_hazards() -> void:
+	_fire_mats.clear()
+	_lamp_mat = null
+	if not FloorMap.WATER.is_empty():
+		# Dark standing water: glossy, so the flashlight glints on it.
+		_water_mat = StandardMaterial3D.new()
+		_water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_water_mat.albedo_color = Color(0.16, 0.19, 0.23, 0.7)
+		_water_mat.metallic = 0.4
+		_water_mat.roughness = 0.05
+		_water_mat.emission_enabled = true
+		_water_mat.emission = Color(0.2, 0.26, 0.32)
+		_water_mat.emission_energy_multiplier = 0.35
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.04
+		var nt := NoiseTexture2D.new()
+		nt.width = 128
+		nt.height = 128
+		nt.seamless = true
+		nt.as_normal_map = true
+		nt.bump_strength = 6.0
+		nt.noise = noise
+		_water_mat.normal_enabled = true
+		_water_mat.normal_texture = nt
+		_water_mat.normal_scale = 0.6
+		_flat(FloorMap.WATER, 0.03, _water_mat, 2.5)
+	if not FloorMap.FIRES.is_empty():
+		var glow := _radial_texture()
+		for r in FloorMap.FIRES:
+			# Wide red glow on the floor, then a hot core.
+			for layer in 2:
+				var m := StandardMaterial3D.new()
+				m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				m.albedo_texture = glow
+				m.albedo_color = Color(1.0, 0.22, 0.06, 0.9) if layer == 0 else Color(1.0, 0.65, 0.3, 1.0)
+				m.set_meta("base", m.albedo_color)
+				m.set_meta("phase", randf() * TAU)
+				var rr: Rect2 = r.grow(40.0) if layer == 0 else r.grow(-r.size.x * 0.15)
+				_flat([rr], 0.04 + 0.01 * layer, m, 0.0)
+				_fire_mats.append(m)
+			# Flames: small additive flakes rising and fading.
+			var fl := CPUParticles3D.new()
+			fl.amount = 26
+			fl.lifetime = 1.0
+			fl.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+			var c := ground(r.get_center())
+			var half := (ground(r.end) - ground(r.position)).abs() / 2.0
+			fl.emission_box_extents = Vector3(half.x * 0.8, 0.02, half.z * 0.8)
+			fl.direction = Vector3.UP
+			fl.spread = 12.0
+			fl.gravity = Vector3(0, 0.6, 0)
+			fl.initial_velocity_min = 0.4
+			fl.initial_velocity_max = 0.9
+			fl.scale_amount_min = 0.6
+			fl.scale_amount_max = 1.2
+			var curve := Curve.new()
+			curve.add_point(Vector2(0, 0.4))
+			curve.add_point(Vector2(0.3, 1.0))
+			curve.add_point(Vector2(1, 0.0))
+			fl.scale_amount_curve = curve
+			var grad := Gradient.new()
+			grad.set_color(0, Color(1.0, 0.85, 0.4, 1.0))
+			grad.set_color(1, Color(0.9, 0.08, 0.05, 0.0))
+			fl.color_ramp = grad
+			var q := QuadMesh.new()
+			q.size = Vector2(0.4, 0.6)
+			var fm := StandardMaterial3D.new()
+			fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			fm.vertex_color_use_as_albedo = true
+			fm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+			fm.albedo_texture = glow
+			q.material = fm
+			fl.mesh = q
+			fl.position = c + Vector3(0, 0.05, 0)
+			fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_floor_root.add_child(fl)
+		# Charred floor under each fire.
+		var soot := StandardMaterial3D.new()
+		soot.albedo_color = Color(0.03, 0.03, 0.03, 0.55)
+		soot.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		soot.albedo_texture = glow
+		_flat(FloorMap.FIRES.map(func(r: Rect2) -> Rect2: return r.grow(25.0)), 0.025, soot, 0.0)
+
+
+var _radial: ImageTexture
+
+
+## Soft round spot, bright in the middle.
+func _radial_texture() -> ImageTexture:
+	if _radial:
+		return _radial
+	var n := 64
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var d := Vector2(x + 0.5 - n / 2.0, y + 0.5 - n / 2.0).length() / (n / 2.0)
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, a * a))
+	_radial = ImageTexture.create_from_image(img)
+	return _radial
+
+
+## Fires flicker, lamps pulse, water drifts; darker floors reach less.
+func _sync_hazards() -> void:
+	for m in _fire_mats:
+		var base: Color = m.get_meta("base")
+		var ph: float = m.get_meta("phase")
+		var f := 0.75 + 0.25 * sin(_time * 2.2) if m.has_meta("slow") \
+				else 0.7 + 0.18 * sin(_time * 13.0 + ph) + 0.12 * sin(_time * 29.0 + ph * 2.0)
+		m.albedo_color = Color(base.r, base.g, base.b, base.a * f)
+	if _water_mat and not FloorMap.WATER.is_empty():
+		_water_mat.uv1_offset = Vector3(_time * 0.02, _time * 0.013, 0)
+	var reach := FloorMap.reach_mult()
+	_flash.spot_range = 16.0 * reach
+	_beam_length = 7.0 * reach
+
+
+var _beam_length := 7.0
+
+
+## A new stage in another building: swap the floor, walls and furniture.
+func rebuild_floor() -> void:
+	if _floor_root:
+		_floor_root.queue_free()
+		_floor_root = null
+	_build_floor()
 
 
 ## Rooms ahead light up as the stage's kills come in; a new stage is a
@@ -339,7 +631,7 @@ func _build_floor() -> void:
 func _sync_rooms(delta: float) -> void:
 	for i in _rooms.size():
 		var r := _rooms[i]
-		var on: bool = not _dark or battle.room_cleared(i)
+		var on: bool = not _dark or (battle.room_cleared(i) and (FloorMap.HAZARD != "blackout" or i == FloorMap.START))
 		var want: float = r["lit"] if on else 0.0
 		r["level"] = move_toward(r["level"], want, delta * (0.8 if on else 2.0))
 		var flicker := 1.0
@@ -473,9 +765,39 @@ func _sync_defenses(delta: float) -> void:
 		_turret_head.rotation.y = _heading(_turret_root.position, target) + PI
 		_turret_head.get_child(0).position.z = tu.recoil * 12.0
 	_turret_light.light_energy = tu.flash * 3.0
+	_turret_light.light_cull_mask = _room_mask(_turret_root.global_position)
 	if _turret_head:
 		_turret_light.position = Vector3(0, 0.5, 0) + Vector3(0, 0, -0.8).rotated(Vector3.UP, _turret_head.rotation.y)
 
+	# Floor loot: a small grey case with a white glowing band, bobbing.
+	if battle.loot_pos != Vector2.INF:
+		if _loot == null:
+			_loot = Node3D.new()
+			var box := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.42, 0.22, 0.3)
+			box.mesh = bm
+			var m := StandardMaterial3D.new()
+			m.albedo_color = Color("6c6c72")
+			box.material_override = m
+			box.position.y = 0.11
+			_loot.add_child(box)
+			var band := MeshInstance3D.new()
+			var bb := BoxMesh.new()
+			bb.size = Vector3(0.44, 0.05, 0.32)
+			band.mesh = bb
+			var bmat := StandardMaterial3D.new()
+			bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			bmat.albedo_color = Color("f2f2f2")
+			band.material_override = bmat
+			band.position.y = 0.16
+			_loot.add_child(band)
+			world.add_child(_loot)
+		_loot.visible = true
+		_loot.position = ground(battle.loot_pos) + Vector3(0, 0.04 + 0.04 * sin(_time * 3.0), 0)
+		_loot.rotation.y = _time * 0.8
+	elif _loot:
+		_loot.visible = false
 	# Mines.
 	var lv := int(GameState.defenses["mine"])
 	var seen := {}
@@ -491,7 +813,7 @@ func _sync_defenses(delta: float) -> void:
 		n.scale = Vector3.ONE * 0.008 * m.scale.x
 		var led := n.find_child("led", true, false) as Node3D
 		if led:
-			led.visible = m.armed and fmod(_time + float(id % 7) * 0.1, 0.8) < 0.4
+			led.visible = false  # 이드: no red dots on the floor
 	for id in _mines.keys():
 		if not seen.has(id):
 			(_mines[id] as Node3D).queue_free()
@@ -506,8 +828,22 @@ func _place(root: Node3D, n: Node2D, on: bool, delta: float) -> void:
 	root.visible = k > 0.01
 
 
+## Render layer of a room's floor and furniture. Lights without shadows
+## (muzzle flash, halo, turret, blasts) light only their own room's layer
+## plus layer 1 (characters, walls), so they never shine through a wall.
+static func room_layer(room: int) -> int:
+	if room < 0:
+		room = FloorMap.START
+	return 1 << (1 + room % 19)
+
+
+func _room_mask(p: Vector3) -> int:
+	return 1 | room_layer(FloorMap.room_of(to_floor(p)))
+
+
 func _flash_at(pos: Vector3, color: Color, energy: float, radius: float, time: float) -> void:
 	var l := OmniLight3D.new()
+	l.light_cull_mask = _room_mask(pos)
 	l.light_color = color
 	l.light_energy = energy
 	l.omni_range = radius
@@ -606,23 +942,35 @@ func _attach_gun() -> void:
 	_gun_home = gun.position
 	_gun_k = k
 	_build_gun_mesh()
-	# Both arms reach forward to hold it.
+	# Both hands hold it at all times (grip points set per gun).
 	_arm_aim = ArmAim.new()
-	_arm_aim.grip_offset = Vector3(0, -0.1, 0.42) * k
-	_arm_aim.influence = 0.0
+	_arm_aim.influence = 1.0
+	_arm_aim.right_grip = _right_grip
+	_arm_aim.left_grip = _left_grip
 	skel.add_child(_arm_aim)
 	_build_armor()
 	GameState.changed.connect(_on_gear_changed)
 
 
 var _gun_kind := ""
+## Where the hands hold the current gun (children of _gun).
+var _right_grip: Node3D
+var _left_grip: Node3D
+const GRIPS := {
+	"pistol": [Vector3(0.0, -0.08, -0.29), Vector3(0.0, -0.09, -0.31)],
+	"smg": [Vector3(0.0, -0.06, -0.1), Vector3(0.0, -0.02, -0.36)],
+	"shotgun": [Vector3(0.0, -0.04, 0.06), Vector3(0.0, -0.06, -0.46)],
+	"rifle": [Vector3(0.0, -0.07, -0.04), Vector3(0.0, -0.03, -0.4)],
+}
 var _helmet_tier := -1
 var _vest_tier := -1
+var _boots_grade := -1
+var _gun_grade := -1
 var _armor_nodes: Array[Node3D] = []
 
 
 func _gun_signature() -> String:
-	var sig := GameState.weapon
+	var sig := GameState.weapon + str(GameState.gun_grade(GameState.weapon))
 	for p in Balance.GUN_PARTS:
 		sig += str(Balance.part_tier(GameState.equip[p]))
 	return sig
@@ -631,7 +979,8 @@ func _gun_signature() -> String:
 func _on_gear_changed() -> void:
 	if _gun_signature() != _gun_kind:
 		_build_gun_mesh()
-	if Balance.armor_tier(GameState.equip["helmet"]) != _helmet_tier or Balance.armor_tier(GameState.equip["armor"]) != _vest_tier or GameState.suit != _suit:
+	if GameState.armor_grade("helmet") != _helmet_tier or GameState.armor_grade("armor") != _vest_tier \
+			or GameState.armor_grade("boots") != _boots_grade or GameState.suit != _suit:
 		_build_armor()
 
 
@@ -695,6 +1044,23 @@ func _build_gun_mesh() -> void:
 	_gun_tip = Node3D.new()
 	_gun_tip.position = Vector3(0, 0.03, tip)
 	_gun.add_child(_gun_tip)
+	var grips: Array = GRIPS.get(GameState.weapon, GRIPS["rifle"])
+	_right_grip = Node3D.new()
+	_right_grip.position = grips[0]
+	_gun.add_child(_right_grip)
+	_left_grip = Node3D.new()
+	_left_grip.position = grips[1]
+	_gun.add_child(_left_grip)
+	if _arm_aim:
+		_arm_aim.right_grip = _right_grip
+		_arm_aim.left_grip = _left_grip
+	# Gun grade: a stripe along the receiver in the grade colour (glowing from S).
+	var gg := GameState.gun_grade(GameState.weapon)
+	if gg >= 1:
+		var gm := _grade_mat(gg, 0.85)
+		_box(Vector3(0.068, 0.014 + 0.002 * gg, 0.12 + 0.02 * gg), Vector3(0, 0.068, -0.12), gm, _gun)
+		if gg >= 4:
+			_box(Vector3(0.066, 0.03, 0.02), Vector3(0, 0.0, -0.06), gm, _gun)
 	_muzzle_fx = _make_muzzle_flash()
 	_gun_tip.add_child(_muzzle_fx)
 
@@ -705,8 +1071,9 @@ func _build_armor() -> void:
 	for n in _armor_nodes:
 		n.queue_free()
 	_armor_nodes.clear()
-	_helmet_tier = Balance.armor_tier(GameState.equip["helmet"])
-	_vest_tier = Balance.armor_tier(GameState.equip["armor"])
+	_helmet_tier = GameState.armor_grade("helmet")
+	_vest_tier = GameState.armor_grade("armor")
+	_boots_grade = GameState.armor_grade("boots")
 	_suit = GameState.suit
 	var k := (HERO_HEIGHT / 1.85) / hero3d.model_scale
 	# The suit sets the outline seen from above: a dark slim scout, the
@@ -732,51 +1099,81 @@ func _build_armor() -> void:
 		return
 	var big := 1.4 if _suit == "heavy" else 1.0
 	if _suit == "heavy":
-		_helmet_tier = maxi(_helmet_tier, 1)
-		_vest_tier = maxi(_vest_tier, 1)
+		_helmet_tier = maxi(_helmet_tier, 0)
+		_vest_tier = maxi(_vest_tier, 0)
 		var back := _part("mixamorig_Spine2", Vector3(0, -0.02, -0.17), k)
 		if back:
 			_box(Vector3(0.5, 0.5, 0.1), Vector3.ZERO, _mat(Color("8a8d94"), 0.9), back)
 			_box(Vector3(0.36, 0.03, 0.02), Vector3(0, 0.12, -0.045), _mat(RED, 0.5), back)
-	var shell := _mat(Color("44474d"), 0.95)
-	var plate := _mat(Color("7a7d84") if _suit == "heavy" else Color("2c2e33"), 0.95)
-	var red := _mat(RED, 0.5)
-	if _helmet_tier > 0:
+	_build_graded_armor(k, big)
+
+
+## Helmet, shoulder plates and shin guards by letter grade (-1 = none):
+## the shell takes the grade colour, more pieces come with each grade
+## (brim from D, band from B, crest from S), and from S they glow.
+func _build_graded_armor(k: float, big: float) -> void:
+	var g := _helmet_tier
+	if g >= 0:
 		var node := _part("mixamorig_Head", Vector3(0, 0.135, -0.015), k)
 		if node:
-			var r := ([0.0, 0.122, 0.128, 0.134][_helmet_tier] as float) * (1.12 if big > 1.0 else 1.0)
+			var r := (0.12 + 0.003 * g) * (1.12 if big > 1.0 else 1.0)
+			var shell := _grade_mat(g, 0.35)
 			var dome := MeshInstance3D.new()
 			var sm := SphereMesh.new()
 			sm.radius = r
 			sm.height = r * 1.6
-			sm.is_hemisphere = false
 			dome.mesh = sm
 			dome.material_override = shell
 			node.add_child(dome)
-			if _helmet_tier >= 2:
+			if g >= 2:
 				_box(Vector3(r * 2.1, 0.025, r * 1.6), Vector3(0, -0.06, 0.0), shell, node)
-			if _helmet_tier >= 3:
+			if g >= 4:
 				var band := MeshInstance3D.new()
 				var tm := TorusMesh.new()
 				tm.inner_radius = r * 0.93
 				tm.outer_radius = r * 1.03
 				band.mesh = tm
-				band.material_override = red
+				band.material_override = _grade_mat(g, 1.0)
 				band.position = Vector3(0, -0.035, 0)
 				band.scale = Vector3(1, 0.6, 1)
 				node.add_child(band)
-	if _vest_tier > 0:
+			if g >= Balance.GRADE_GLOW_FROM:
+				_box(Vector3(0.025, 0.05 + 0.01 * (g - 6), r * 1.5), Vector3(0, r * 0.75, 0), _grade_mat(g, 1.0), node)
+	var v := _vest_tier
+	if v >= 0:
 		# The model already wears a backpack and webbing, so the vest shows
 		# where the top-down camera sees it: plates riding the upper arms.
-		var t := _vest_tier
+		var plate := _grade_mat(v, 0.3)
 		for arm in ["mixamorig_LeftArm", "mixamorig_RightArm"]:
 			var node := _part(arm, Vector3(0, 0.035, 0), k)
 			if node == null:
 				continue
-			var w := ([0.0, 0.1, 0.12, 0.14][t] as float) * big
-			_box(Vector3(w, (0.03 + t * 0.012) * big, (0.1 + t * 0.015) * big), Vector3.ZERO, plate, node)
-			if t >= 3:
-				_box(Vector3(w * 0.9, 0.012, 0.025), Vector3(0, 0.03, 0), red, node)
+			var w := (0.095 + 0.006 * v) * big
+			_box(Vector3(w, (0.032 + v * 0.005) * big, (0.1 + v * 0.007) * big), Vector3.ZERO, plate, node)
+			if v >= 3:
+				_box(Vector3(w * 0.9, 0.012, 0.025), Vector3(0, 0.03 + v * 0.002, 0), _grade_mat(v, 1.0), node)
+	var b := _boots_grade
+	if b >= 0:
+		var guard := _grade_mat(b, 0.3)
+		for leg in ["mixamorig_LeftLeg", "mixamorig_RightLeg"]:
+			var node := _part(leg, Vector3(0, 0.2, 0.06), k)
+			if node == null:
+				continue
+			_box(Vector3(0.07 + 0.004 * b, 0.16 + 0.01 * b, 0.03), Vector3.ZERO, guard, node)
+			if b >= 4:
+				_box(Vector3(0.06, 0.015, 0.032), Vector3(0, 0.05, 0.005), _grade_mat(b, 1.0), node)
+
+
+## Material in a grade's colour: `amount` of the colour over dark steel;
+## S and above glow.
+func _grade_mat(g: int, amount: float) -> StandardMaterial3D:
+	var c := Balance.grade_color(g)
+	var m := _mat(Color("2c2e33").lerp(c, amount), 0.55, 0.3)
+	if g >= Balance.GRADE_GLOW_FROM:
+		m.emission_enabled = true
+		m.emission = c
+		m.emission_energy_multiplier = [0.6, 0.5, 0.3][mini(g - Balance.GRADE_GLOW_FROM, 2)]
+	return m
 
 
 ## A node riding a bone, offset in meters in the model's rest frame, with
@@ -864,6 +1261,25 @@ func _make_muzzle_flash() -> MeshInstance3D:
 
 
 ## Floor point (world px) under a 3D point.
+## Lights stay this far (px) from a wall in front: closer, the wall's
+## shadow caster no longer catches the light and it leaks through.
+const WALL_GAP := 34.0
+
+
+## base + offset on the floor, pulled back (behind base if need be) to
+## stay WALL_GAP short of the first wall ahead.
+func _short_of_wall(base: Vector3, offset: Vector3) -> Vector3:
+	var a := to_floor(base)
+	var b := to_floor(base + offset)
+	var probe := b + (b - a).normalized() * WALL_GAP
+	var hit := FloorMap.clip(a, probe)
+	if hit == probe:
+		return base + offset
+	var want := a.distance_to(b)
+	var room := a.distance_to(hit) - WALL_GAP
+	return base + offset * (room / maxf(want, 0.001))
+
+
 func to_floor(v: Vector3) -> Vector2:
 	var d := v - _g0
 	var det := _gx.x * _gy.z - _gx.z * _gy.x
@@ -874,7 +1290,7 @@ func to_floor(v: Vector3) -> Vector2:
 func _update_beam(origin: Vector3, yaw: float) -> void:
 	_beam_im.clear_surfaces()
 	_beam_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	var length := 7.0
+	var length := _beam_length
 	var half := deg_to_rad(21.0)
 	var steps := 18
 	var o2 := to_floor(Vector3(origin.x, 0, origin.z))
@@ -977,14 +1393,24 @@ func _sync_hero(delta: float) -> void:
 	var target := ground(h.position + Vector2.from_angle(h.aim_angle) * 120.0)
 	hero3d.rotation.y = lerp_angle(hero3d.rotation.y, _heading(hero3d.position, target), minf(delta * 14.0, 1.0))
 	_hero_light.light_energy = move_toward(_hero_light.light_energy, 0.0, delta * 14.0)
-	_hero_light.position = hero3d.position + Vector3(0, 0.8, 0) + Vector3(0, 0, 0.6).rotated(Vector3.UP, hero3d.rotation.y)
+	_hero_light.position = _short_of_wall(hero3d.position, Vector3(0, 0, 0.6).rotated(Vector3.UP, hero3d.rotation.y)) + Vector3(0, 0.8, 0)
 	_halo.position = hero3d.position + Vector3(0, HERO_HEIGHT * 1.8, 0.3)
+	_halo.light_cull_mask = _room_mask(hero3d.position)
+	_hero_light.light_cull_mask = _halo.light_cull_mask
 	var yaw := hero3d.rotation.y
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
-	_flash.position = hero3d.position + Vector3(0, HERO_HEIGHT * 0.9, 0) + fwd * 0.5
+	# The lamp sits a little ahead of the survivor, but never past a wall
+	# he stands against (it would light the room behind it).
+	_flash.position = _short_of_wall(hero3d.position, fwd * 0.5) + Vector3(0, HERO_HEIGHT * 0.9, 0)
 	_flash.look_at(hero3d.position + fwd * 6.0, Vector3.UP)
 	_update_beam(hero3d.position + fwd * 0.1, yaw)
+	# Hiding: flashlight off.
+	var dark := battle.hiding()
+	_flash.visible = not dark
+	if _beam:
+		_beam.visible = not dark
 	_sync_shot_fx(delta)
+	_point_gun(yaw)
 	if h.hp_ratio < _last_hp - 0.001:
 		_hurt_flash = 1.0
 	_last_hp = h.hp_ratio
@@ -998,9 +1424,7 @@ func _sync_hero(delta: float) -> void:
 		# Crouched sneak; the clip covers about 0.32 m/s on this body.
 		hero3d.play("cwalk", 0.25, clampf(walk_speed / 0.32, 0.5, 2.5))
 	else:
-		hero3d.play("crouch" if any_target else "idle", 0.3)
-	if _arm_aim:
-		_arm_aim.influence = move_toward(_arm_aim.influence, 1.0 if any_target or battle.hero_moving() else 0.0, delta * 4.0)
+		hero3d.play("crouch" if any_target or battle.hiding() else "idle", 0.3)
 	# Recoil: the rifle kicks back along its own axis on each shot.
 	if _gun:
 		if _gun_rest == Vector3.ZERO:
@@ -1033,16 +1457,48 @@ func _new_zombie(z: Zombie) -> Character3D:
 		height *= 1.45
 	elif z.is_boss:
 		height *= 1.3
+	elif z.kind == "brute":
+		height *= 1.35
+	elif z.kind == "runner":
+		height *= 0.9
+	elif z.kind == "bloater":
+		height *= 1.15
 	var c := Character3D.new(ZOMBIE_SCENE, height)
 	world.add_child(c)
 	c.position = ground(z.position)
 	c.rotation.y = 0.0
-	c.override_material(_boss_mat if z.is_boss else _shade_mat)
-	_add_eyes(c, z.is_boss)
+	c.override_material(_boss_mat if z.is_boss else _kind_mat(z.kind))
+	if z.kind == "bloater":
+		c.scale = Vector3(1.45, 1.0, 1.45)  # swollen
+	_add_eyes(c, z.is_boss or z.kind == "brute" or z.kind == "bloater")
 	c.play("run" if _is_charger(z) else "walk", 0.0)
 	if c.anim:
 		c.anim.seek(randf() * c.anim.current_animation_length, true)
 	return c
+
+
+var _kind_mats := {}
+
+
+## Zone specials: burners glow like embers, bloaters are a sickly
+## grey-green, shadows are pure black.
+func _kind_mat(kind: String) -> Material:
+	if not kind in ["burner", "bloater", "shadow"]:
+		return _shade_mat
+	if not _kind_mats.has(kind):
+		var m := _shade_mat.duplicate() as StandardMaterial3D
+		match kind:
+			"burner":
+				m.albedo_color = Color("2a1208")
+				m.emission_enabled = true
+				m.emission = Color("ff5a10")
+				m.emission_energy_multiplier = 0.28
+			"bloater":
+				m.albedo_color = Color("3c4636")
+			"shadow":
+				m.albedo_color = Color("050505")
+		_kind_mats[kind] = m
+	return _kind_mats[kind]
 
 
 func _add_eyes(c: Character3D, big: bool) -> void:
@@ -1112,7 +1568,7 @@ func _sync_blood(delta: float) -> void:
 
 
 func _is_charger(z: Zombie) -> bool:
-	return z.is_boss and z.boss_kind != Balance.BOSS_TANK["name"]
+	return (z.is_boss and z.boss_kind != Balance.BOSS_TANK["name"]) or z.kind == "runner"
 
 
 func _sync_zombies(delta: float) -> void:
@@ -1136,6 +1592,8 @@ func _sync_zombies(delta: float) -> void:
 			if hd.length() > 1.0:
 				c.rotation.y = lerp_angle(c.rotation.y, _heading(pos, ground(z.position + hd.normalized() * 40.0)), minf(delta * 6.0, 1.0))
 			var mv := z.current_speed()
+			var hidden := z.kind == "shadow" and z.position.distance_to(battle.hero.position) > Balance.SHADOW_REVEAL
+			c.visible = not hidden
 			for e in c.get_meta("eyes", []):
 				(e as Node3D).visible = not z.lurking
 			if z.lurking:
@@ -1190,4 +1648,5 @@ func _process(delta: float) -> void:
 	_sync_zombies(delta)
 	_sync_defenses(delta)
 	_sync_rooms(delta)
+	_sync_hazards()
 	_sync_blood(delta)

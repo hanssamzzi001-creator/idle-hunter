@@ -55,25 +55,43 @@ var _rng := RandomNumberGenerator.new()
 
 
 var boss_kind := ""
+## Floor zombie kind (Balance.ZOMBIE_KINDS key); bosses keep "walker".
+var kind := "walker"
+## Multiplier on hits against the wall (brutes smash cover).
+var wall_mult := 1.0
 
 
-func setup(hp_value: float, boss: bool, shirt_index: int, kind := "") -> void:
+func setup(hp_value: float, boss: bool, shirt_index: int, kind_name := "") -> void:
 	max_hp = hp_value
 	hp = hp_value
 	is_boss = boss
-	boss_kind = kind
+	boss_kind = kind_name if boss else ""
 	_size = 1.8 if boss else 1.0
 	_shirt = SHIRTS[shirt_index % SHIRTS.size()]
 	speed = randf_range(62.0, 78.0)
 	wander_speed = randf_range(10.0, 16.0)
-	if boss and kind == Balance.BOSS_TANK["name"]:
+	if boss and kind_name == Balance.BOSS_TANK["name"]:
 		_size = 2.0
 		_shirt = Color("6b7a5a")
-		speed = 26.0
+		speed = 44.0  # 이드: bosses faster (was 26)
 	elif boss:
 		_size = 1.6
 		_shirt = Color("c0392b")
-		speed = 58.0
+		speed = 92.0  # was 58
+	if not boss and Balance.ZOMBIE_KINDS.has(kind_name):
+		kind = kind_name
+		var k: Dictionary = Balance.ZOMBIE_KINDS[kind]
+		speed *= float(k["speed"])
+		wall_mult = float(k["wall_dmg"])
+		if kind == "brute":
+			_size = 1.35
+			_shirt = Color("6a4a3a")
+		elif kind == "runner":
+			_size = 0.9
+		elif kind == "bloater":
+			_size = 1.3
+		elif kind == "burner":
+			_shirt = Color("d35400")
 	_rng.randomize()
 
 
@@ -113,7 +131,7 @@ func current_speed() -> float:
 		return 0.0
 	if state == State.WANDER:
 		return 0.0 if _pause > 0.0 or lurking else wander_speed
-	return speed * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0)
+	return speed * Balance.CHASE_MULT * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0)
 
 
 func _process(delta: float) -> void:
@@ -157,7 +175,7 @@ func _wander(delta: float) -> void:
 	var d := _wander_to - position
 	if d.length() < 4.0:
 		_pause = _rng.randf_range(1.0, 3.5)
-		_wander_to = FloorMap.random_spot(home_room, _rng)
+		_wander_to = FloorMap.wander_spot(home_room, position, _rng)
 		return
 	position += d.normalized() * minf(wander_speed * delta, d.length())
 
@@ -208,6 +226,24 @@ func take_hit(damage: float, from := Vector2.ZERO) -> bool:
 
 
 ## Damage over time (barbed wire): no flash or knockback.
+## Blinded (flashbang): stands still, no attacks, for t seconds.
+## Lost the survivor: back to shuffling around its room.
+func calm() -> void:
+	if not alive or is_boss:
+		return
+	state = State.WANDER
+	lurking = false
+	windup = 0.0
+	lunge = 0.0
+	_wander_to = FloorMap.random_spot(home_room, _rng)
+	_pause = _rng.randf_range(0.3, 1.2)
+
+
+func stun(t: float) -> void:
+	if alive:
+		_stagger = maxf(_stagger, t)
+
+
 func take_dot(amount: float) -> bool:
 	if not alive:
 		return false
