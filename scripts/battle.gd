@@ -92,6 +92,8 @@ var _touching := false
 var _manual_idle := 0.0
 var _stick_draw: Node2D
 var _range_ring: Node2D
+var _lock_mark: Node2D
+var _lock_lost := 0.0
 ## True while the laser sight lies on the target (the gun may fire).
 var aim_locked := false
 ## The zombie the gun is swinging toward this frame (null: none in sight).
@@ -136,6 +138,9 @@ func _ready() -> void:
 
 	_fx_layer = Node2D.new()
 	_world2d.add_child(_fx_layer)
+	_lock_mark = Node2D.new()
+	_lock_mark.draw.connect(_draw_lock)
+	_world2d.add_child(_lock_mark)
 	_stick_draw = Node2D.new()
 	_stick_draw.draw.connect(_draw_stick)
 	# Drawn over the bottom control bar, and not shaken with the field.
@@ -1528,6 +1533,42 @@ func _can_see(z: Zombie, reach := -1.0) -> bool:
 	return true
 
 
+## Target lock: the current target stays locked while it lives, is
+## within LOCK_KEEP_MULT of the gun's range, and has not been out of sight
+## for longer than LOCK_LOS_GRACE. Moving (even running away) keeps it.
+func _lock_holds(delta: float) -> bool:
+	var z := _target
+	if z == null or not is_instance_valid(z) or not z.alive or z.lurking:
+		return false
+	var reach := GameState.weapon_range() * FloorMap.reach_mult() * Balance.LOCK_KEEP_MULT
+	if z.position.distance_to(hero.position) > reach:
+		return false
+	if FloorMap.line_clear(hero.position, z.position):
+		_lock_lost = 0.0
+	else:
+		_lock_lost += delta
+		if _lock_lost > Balance.LOCK_LOS_GRACE:
+			return false
+	return true
+
+
+## Red corner brackets around the locked target.
+func _draw_lock() -> void:
+	var z := _target
+	if z == null or not is_instance_valid(z) or not z.alive or _hide_left > 0.0:
+		return
+	var c := _aim_point(z) + Vector2(0, 6)
+	var r := 26.0 * z.scale.x * (1.6 if z.is_boss else 1.0)
+	r *= 1.0 + 0.08 * sin(Time.get_ticks_msec() / 120.0)
+	var col := Color(1.0, 0.16, 0.18, 0.95 if aim_locked else 0.6)
+	var k := r * 0.45
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			var corner := c + Vector2(sx * r, sy * r)
+			_lock_mark.draw_line(corner, corner - Vector2(sx * k, 0), col, 3.0, true)
+			_lock_mark.draw_line(corner, corner - Vector2(0, sy * k), col, 3.0, true)
+
+
 ## Nearest zombie the gun (or the turret, with its own reach) can hit.
 func _closest_threat(reach := -1.0) -> Zombie:
 	if in_boss and boss != null and boss.alive and _can_see(boss, reach):
@@ -1566,9 +1607,11 @@ func _process_hero(delta: float) -> void:
 	_hero_hp = minf(_hero_hp + _hero_hp_max * (Balance.HERO_REGEN_PER_SEC + GameState.opt("regen")) * delta, _hero_hp_max)
 	hero.hp_ratio = _hero_hp / _hero_hp_max
 	visited[FloorMap.room_of(hero.position)] = true
-	if _target == null or not is_instance_valid(_target) or not _target.alive or not _can_see(_target):
+	if not _lock_holds(delta):
 		_target = _closest_threat()
+		_lock_lost = 0.0
 		aim_locked = false
+	_lock_mark.queue_redraw()
 	var alert_count := 0
 	for z in _zombies():
 		if z.is_alert():

@@ -31,6 +31,11 @@ const TURRET_RANGE := 320.0
 ## its middle, scaled by its size).
 const AIM_TURN := {"pistol": 5.5, "smg": 4.5, "rifle": 3.4, "shotgun": 4.0}
 const AIM_LOCK_PX := 14.0
+## Target lock: once a zombie is taken as the target it stays the target
+## while it is within this share of the gun's range (so fleeing and
+## firing keeps the same zombie), and through walls for a short moment.
+const LOCK_KEEP_MULT := 1.3
+const LOCK_LOS_GRACE := 0.6
 const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
 const BOSS_TIME_LIMIT := 30.0
@@ -75,13 +80,13 @@ const EQUIP_NAMES := {
 ## (beating a chapter boss). Later guns are a little stronger overall.
 const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun"]
 const WEAPONS := {
-	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게",
+	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 340, "desc": "한 발씩 정확하게",
 		"trait": "헤드샷 확률 +10%, 헤드샷 피해 2.5배"},
-	"smg": {"name": "기관단총", "dmg": 0.76, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 230, "desc": "빠른 연사, 짧은 사거리",
+	"smg": {"name": "기관단총", "dmg": 0.76, "interval": 0.5, "pellets": 1, "unlock": 6, "range": 300, "desc": "빠른 연사, 짧은 사거리",
 		"trait": "러너에게 피해 +50%"},
-	"rifle": {"name": "돌격소총", "dmg": 1.3, "interval": 0.85, "pellets": 1, "unlock": 16, "range": 380, "desc": "강한 연사, 긴 사거리",
+	"rifle": {"name": "돌격소총", "dmg": 1.3, "interval": 0.85, "pellets": 1, "unlock": 16, "range": 480, "desc": "강한 연사, 긴 사거리",
 		"trait": "브루트에게 피해 +50%, 보스에게 +20%"},
-	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께",
+	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 230, "desc": "가까이 몰린 좀비 여럿을 함께",
 		"trait": "멀수록 약해짐 (사거리 끝 -60%)"},
 }
 
