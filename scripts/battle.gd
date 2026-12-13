@@ -47,9 +47,31 @@ const FIGHT_COOLDOWN := 1.2
 ## The 3D view, when use_3d is on.
 var view: BattleView3D
 var hero: Hero
-var wall: Wall
-var wire: BarbedWire
-var turret: Turret
+## The 진지 pieces set up from the camp board (GameState.camp_layout).
+var walls: Array[Wall] = []
+var wires: Array[BarbedWire] = []
+var turrets: Array[Turret] = []
+## Older single-piece names: the first piece set up, else a packed-away
+## stand-in, so code written for one wall/wire/turret still runs.
+var wall: Wall:
+	get:
+		return walls[0] if not walls.is_empty() else _spare_wall
+var wire: BarbedWire:
+	get:
+		return wires[0] if not wires.is_empty() else _spare_wire
+var turret: Turret:
+	get:
+		return turrets[0] if not turrets.is_empty() else _spare_turret
+var _spare_wall := Wall.new()
+var _spare_wire := BarbedWire.new()
+var _spare_turret := Turret.new()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for n in [_spare_wall, _spare_wire, _spare_turret]:
+			if is_instance_valid(n):
+				n.free()
 var in_boss := false
 var boss: Zombie = null
 ## Rooms the survivor has walked into on this floor.
@@ -121,8 +143,8 @@ func _ready() -> void:
 	add_child(_world2d)
 	_ground_fx = Node2D.new()
 	_world2d.add_child(_ground_fx)
-	wire = BarbedWire.new()
-	_world2d.add_child(wire)
+	_wire_layer = Node2D.new()
+	_world2d.add_child(_wire_layer)
 	_range_ring = Node2D.new()
 	_range_ring.draw.connect(_draw_range)
 	# The range circle is no longer shown (이드: keep the field clean).
@@ -132,11 +154,6 @@ func _ready() -> void:
 	_entities.y_sort_enabled = true
 	_world2d.add_child(_entities)
 
-	wall = Wall.new()
-	_entities.add_child(wall)
-	wall.broke.connect(_on_wall_broke)
-	turret = Turret.new()
-	_entities.add_child(turret)
 	hero = Hero.new()
 	hero.scale = Vector2.ONE * 1.25
 	hero.position = FloorMap.START_SPOT
@@ -164,7 +181,7 @@ func _ready() -> void:
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
 	_sync_defenses()
-	wall.refill()
+	_refill_walls()
 	GameState.changed.connect(_sync_defenses)
 	GameState.item_dropped.connect(_on_item_dropped)
 	GameState.weapon_unlocked.connect(func(key: String) -> void:
@@ -200,10 +217,23 @@ func _sync_defenses() -> void:
 	if not is_equal_approx(new_max, _hero_hp_max):
 		_hero_hp = _hero_hp / _hero_hp_max * new_max
 		_hero_hp_max = new_max
-	wall.setup(int(GameState.defenses["wall"]), _hero_hp_max)
-	wire.level = int(GameState.defenses["wire"])
-	wire.queue_redraw()
-	turret.level = int(GameState.defenses["turret"])
+	_camp_dirty = true
+	for w in walls:
+		w.setup(int(GameState.defenses["wall"]), _hero_hp_max, Balance.WALL_PIECE_HP)
+	for w in wires:
+		w.level = int(GameState.defenses["wire"])
+		w.queue_redraw()
+	for t in turrets:
+		t.level = int(GameState.defenses["turret"])
+
+
+## Set when the 진지 may have changed (levels, board); checked next frame.
+var _camp_dirty := false
+
+
+func _refill_walls() -> void:
+	for w in walls:
+		w.refill()
 
 
 ## Survivor damage per second, used to scale turret and wire (balance v2).
@@ -399,9 +429,10 @@ func _process(delta: float) -> void:
 	_process_turret(delta)
 	_process_mines(delta)
 	_process_skills(delta)
-	if (wire.level > 0 and not wire.deployed) or (turret.level > 0 and not turret.deployed) \
-			or (int(GameState.defenses["mine"]) > 0 and _mine_spots.is_empty()):
-		_build_camp()
+	if _camp_dirty:
+		_camp_dirty = false
+		if _camp_sig() != _deployed_sig:
+			_build_camp()
 	_process_grace(delta)
 	_process_hero(delta)
 	_process_reload(delta)
@@ -600,8 +631,9 @@ func _process_zombies(delta: float) -> void:
 		# otherwise straight at the survivor.
 		var dest := hero.position
 		z.reach = 34.0 * (1.4 if z.is_boss else 1.0)
-		if at_camp() and wall.blocks(z.position):
-			dest = wall.front_point(z.position)
+		var cover := _blocking_wall(z.position) if at_camp() else null
+		if cover != null:
+			dest = cover.front_point(z.position)
 			z.reach = 8.0
 		var way := FloorMap.path(z.position, dest)
 		z.goal = way[0]
@@ -665,10 +697,11 @@ func _on_zombie_attack(z: Zombie) -> void:
 	var dmg := Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * float(Balance.ZOMBIE_KINDS[z.kind]["dmg"])
 	if z.is_boss:
 		dmg = Balance.boss_damage(GameState.stage) * float(Balance.boss_type(GameState.stage)["atk"])
-	if wall.deployed and not wall.broken and z.position.distance_to(wall.front_point(z.position)) < 20.0:
-		wall.take_damage(dmg * z.wall_mult)
-		return
-	if wall.deployed and not wall.broken and at_camp():
+	for w in walls:
+		if w.deployed and not w.broken and z.position.distance_to(w.front_point(z.position)) < 20.0:
+			w.take_damage(dmg * z.wall_mult)
+			return
+	if _wall_standing() and at_camp():
 		# Fighting from behind standing cover.
 		dmg *= 1.0 - Balance.WALL_COVER_REDUCTION
 	dmg *= GameState.damage_taken_mult(z.lunge > 0.0)
@@ -680,8 +713,8 @@ func _on_zombie_attack(z: Zombie) -> void:
 		_on_hero_down()
 
 
-func _on_wall_broke() -> void:
-	DamagePopup.spawn(_fx_layer, wall.position + Vector2(0, -50), "방벽 붕괴!", Color("ffb4b4"), true)
+func _on_wall_broke(w: Wall) -> void:
+	DamagePopup.spawn(_fx_layer, w.position + Vector2(0, -50), "방벽 붕괴!", Color("ffb4b4"), true)
 	_shake = 10.0
 
 
@@ -715,59 +748,110 @@ func _build_camp() -> void:
 	_origin = _camp
 	_deploy_gear(Vector2.UP)
 var _mine_rearm: Array[float] = []
+var _wire_layer: Node2D
 
 
-## Set the outpost up around the survivor (once per spot).
+## Set the 진지 up around the survivor from the camp board, turned so the
+## board's front faces the busiest way in. A piece whose cell falls in a
+## wall or on top of another piece is left out on this floor.
 func _deploy_gear(dir: Vector2) -> void:
+	_clear_pieces()
 	var routes := _approach_routes()
 	var main := dir
 	if not routes.is_empty():
 		main = routes[0]["dir"]
 	_threat_dir = main
 	var rot := Vector2.UP.angle_to(main)
-	wall.position = _fit(_origin + main * 52.0, _origin + main * 40.0)
-	wall.rotation = rot
-	wall.deployed = true
-	wall.visible = true
-	if wire.level > 0:
-		var w := _wire_spot(routes, main)
-		wire.position = w[0]
-		wire.rotation = Vector2.UP.angle_to(w[1])
-		wire.deployed = true
-		wire.visible = true
-	if turret.level > 0:
-		turret.position = _turret_spot(main)
-		turret.deployed = true
-		turret.visible = true
-	_mine_spots.clear()
-	_mine_rearm.clear()
-	if int(GameState.defenses["mine"]) > 0 and _camp_at_door():
-		# Camp on the street: the mines go in the yard between the wire
-		# at the door and the barricade, never inside behind the wall.
-		for off in [Vector2(0, 40), Vector2(-50, 44), Vector2(50, 44)]:
-			var spot: Vector2 = FloorMap.ENTRANCE + off
-			if _mine_spots.size() < Balance.MINE_SPOTS and FloorMap.walkable(spot):
-				_mine_spots.append(spot)
-	if int(GameState.defenses["mine"]) > 0 and _mine_spots.is_empty():
-		for r in routes:
-			if _mine_spots.size() >= Balance.MINE_SPOTS:
-				break
-			# Spread out: a route too close to one already mined goes deeper.
-			var spot: Vector2 = r["mine"]
-			for dist in [170.0, 230.0, 120.0]:
-				spot = _along(r["way"], dist)
-				var crowded := false
-				for o in _mine_spots:
-					if o.distance_to(spot) < 70.0:
-						crowded = true
-				if not crowded:
-					_mine_spots.append(spot)
-					break
-		if _mine_spots.is_empty():
-			_mine_spots.append(_fit(_origin + main * 170.0, _origin + main * 120.0))
+	var taken: Array[Vector2] = [_origin]
+	for cell in _camp_cells():
+		var key: String = GameState.camp_layout[cell]
+		var c := Balance.camp_cell(cell) - Balance.CAMP_HERO
+		var want := _origin + (Vector2(c) * Balance.CAMP_CELL).rotated(rot)
+		var p := _fit(want, _origin)
+		if p.distance_to(want) > Balance.CAMP_CELL * 0.6:
+			continue
+		var crowded := false
+		for o in taken:
+			if o.distance_to(p) < Balance.CAMP_CELL * 0.7:
+				crowded = true
+		if crowded:
+			continue
+		taken.append(p)
+		match key:
+			"wall":
+				var w := Wall.new()
+				w.half_width = Balance.CAMP_CELL / 2.0
+				w.broke.connect(_on_wall_broke.bind(w))
+				_entities.add_child(w)
+				walls.append(w)
+				w.position = p
+				w.rotation = rot
+				w.deployed = true
+			"wire":
+				var w := BarbedWire.new()
+				w.half_width = Balance.CAMP_CELL / 2.0
+				_wire_layer.add_child(w)
+				wires.append(w)
+				w.position = p
+				w.rotation = rot
+				w.deployed = true
+			"turret":
+				var t := Turret.new()
+				_entities.add_child(t)
+				turrets.append(t)
+				t.position = p
+				t.aim_angle = main.angle()
+				t.deployed = true
+			"mine":
+				_mine_spots.append(p)
+	_sync_defenses()
+	_refill_walls()
 	for i in _mine_spots.size():
 		_mine_rearm.append(0.0)
 		_place_mine(i)
+	_deployed_sig = _camp_sig()
+
+
+## Board cells with a built kind on an open cell, front rows first.
+func _camp_cells() -> Array[String]:
+	var out: Array[String] = []
+	for cell in Balance.CAMP_CELL_ORDER:
+		if GameState.camp_layout.has(cell) and GameState.camp_cell_open(cell) \
+				and int(GameState.defenses.get(GameState.camp_layout[cell], 0)) > 0:
+			out.append(cell)
+	return out
+
+
+## What the deployed 진지 was built from; when it changes (board edited,
+## a kind built, a new cell opened) the camp is set up again.
+var _deployed_sig := ""
+
+
+func _camp_sig() -> String:
+	var parts: Array[String] = []
+	for cell in _camp_cells():
+		parts.append(cell + "=" + str(GameState.camp_layout[cell]))
+	return ",".join(parts)
+
+
+## The standing wall piece a zombie at p has to break through first.
+func _blocking_wall(p: Vector2) -> Wall:
+	var best: Wall = null
+	var best_d := INF
+	for w in walls:
+		if w.blocks(p):
+			var d := w.position.distance_to(p)
+			if d < best_d:
+				best_d = d
+				best = w
+	return best
+
+
+func _wall_standing() -> bool:
+	for w in walls:
+		if w.deployed and not w.broken:
+			return true
+	return false
 
 
 ## True when the camp stands on the street right outside the front door.
@@ -775,18 +859,26 @@ func _camp_at_door() -> bool:
 	return FloorMap.ENTRANCE != Vector2.INF and _origin.distance_to(FloorMap.ENTRANCE) < 200.0
 
 
-func _pack_gear() -> void:
-	_end_decoy()
-	wall.deployed = false
-	wall.visible = false
-	wire.deployed = false
-	wire.visible = false
-	turret.deployed = false
-	turret.visible = false
+func _clear_pieces() -> void:
+	for n in walls:
+		n.queue_free()
+	for n in wires:
+		n.queue_free()
+	for n in turrets:
+		n.queue_free()
+	walls.clear()
+	wires.clear()
+	turrets.clear()
 	for m in _mines():
 		m.queue_free()
 	_mine_spots.clear()
 	_mine_rearm.clear()
+
+
+func _pack_gear() -> void:
+	_end_decoy()
+	_clear_pieces()
+	_deployed_sig = ""
 
 
 ## Ways in to the survivor, busiest first: for each room with zombies
@@ -830,46 +922,6 @@ func _along(way: Array, dist: float) -> Vector2:
 		left -= seg
 		p = q
 	return _fit(p, _origin)
-
-
-## Wire across the doorway the main route goes through (if one is close),
-## else across the way in, a little ahead of the barricade.
-func _wire_spot(routes: Array, main: Vector2) -> Array:
-	# The camp's wire goes across the building's front door.
-	if _camp_at_door():
-		return [FloorMap.ENTRANCE + Vector2(0, 14), Vector2.UP]
-	if not routes.is_empty():
-		var way: Array = routes[0]["way"]
-		var prev := _origin
-		for q in way:
-			for dpos in FloorMap.DOORS:
-				if dpos.x < 0.0:
-					continue
-				var d: float = _origin.distance_to(dpos)
-				if d < 110.0 or d > 340.0:
-					continue
-				# The door lies on this leg of the path.
-				if Geometry2D.get_closest_point_to_segment(dpos, prev, q).distance_to(dpos) < 30.0:
-					return [dpos, (q - prev).normalized()]
-			prev = q
-	var spot := _along(routes[0]["way"], 130.0) if not routes.is_empty() else _fit(_origin + main * 130.0, _origin + main * 90.0)
-	return [spot, main]
-
-
-## Beside the survivor, on the side with a wall closer, a step back.
-func _turret_spot(main: Vector2) -> Vector2:
-	var best := _origin - main * 30.0
-	var best_d := INF
-	for side in [-1.0, 1.0]:
-		var side_dir: Vector2 = main.rotated(side * PI / 2.0)
-		var p := _origin + side_dir * 58.0 - main * 14.0
-		if not _clear_spot(p, 18.0):
-			continue
-		var reach := FloorMap.clip(p, p + side_dir * 400.0).distance_to(p)
-		if reach < best_d:
-			best_d = reach
-			best = p
-	return best
 
 
 ## Clear floor (inside the map, off furniture) at p, with room to spare.
@@ -1314,10 +1366,15 @@ func _lured(z: Zombie) -> bool:
 
 func _process_wire(delta: float) -> void:
 	for z in _zombies():
-		if wire.covers(z.position):
-			z.speed_mult = 1.0 - Balance.wire_slow(wire.level)
-			if z.take_dot(_hero_dps() * Balance.wire_ratio(wire.level) * delta):
-				wire.twang()
+		var on: BarbedWire = null
+		for w in wires:
+			if w.covers(z.position):
+				on = w
+				break
+		if on != null:
+			z.speed_mult = 1.0 - Balance.wire_slow(on.level)
+			if z.take_dot(_hero_dps() * Balance.wire_ratio(on.level) * delta):
+				on.twang()
 				_on_zombie_dead(z, z.is_boss)
 		else:
 			z.speed_mult = 1.0
@@ -1346,38 +1403,39 @@ var _burn_tick := 0.0
 
 
 func _process_turret(delta: float) -> void:
-	if turret.level <= 0 or not turret.deployed:
-		return
-	var z := _flank_threat()
-	if z == null:
-		return
-	var aim := _aim_point(z)
-	turret.turn_towards(aim, delta)
-	turret.timer += delta
-	if turret.timer >= Balance.TURRET_INTERVAL:
-		turret.timer = 0.0
-		turret.kick()
-		var dmg := _hero_dps() * Balance.turret_ratio(turret.level) * Balance.TURRET_INTERVAL
-		Bullet.fire(_fx_layer, view.turret_muzzle() if view else turret.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
+	for tu in turrets:
+		if tu.level <= 0 or not tu.deployed:
+			continue
+		var z := _flank_threat(tu)
+		if z == null:
+			continue
+		var aim := _aim_point(z)
+		tu.turn_towards(aim, delta)
+		tu.timer += delta
+		if tu.timer >= Balance.TURRET_INTERVAL:
+			tu.timer = 0.0
+			tu.kick()
+			var dmg := _hero_dps() * Balance.turret_ratio(tu.level) * Balance.TURRET_INTERVAL
+			Bullet.fire(_fx_layer, view.turret_muzzle(tu) if view else tu.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
 
 
 ## The turret watches the flanks: a zombie well off the survivor's line of
 ## fire comes first, otherwise the nearest one in reach.
-func _flank_threat() -> Zombie:
+func _flank_threat(tu: Turret) -> Zombie:
 	var best: Zombie = null
 	var best_score := INF
 	for z in _zombies():
-		var d := z.position.distance_to(turret.position)
-		if d > Balance.TURRET_RANGE or z.lurking or not z.is_alert() or not FloorMap.line_clear(turret.position, z.position):
+		var d := z.position.distance_to(tu.position)
+		if d > Balance.TURRET_RANGE or z.lurking or not z.is_alert() or not FloorMap.line_clear(tu.position, z.position):
 			continue
-		var off := absf(_threat_dir.angle_to(z.position - turret.position))
+		var off := absf(_threat_dir.angle_to(z.position - tu.position))
 		var score := d * (0.4 if off > 0.9 else 1.0)
 		if z == _target:
 			score *= 1.5
 		if score < best_score:
 			best_score = score
 			best = z
-	if best == null and in_boss and boss != null and boss.alive and boss.position.distance_to(turret.position) <= Balance.TURRET_RANGE and FloorMap.line_clear(turret.position, boss.position):
+	if best == null and in_boss and boss != null and boss.alive and boss.position.distance_to(tu.position) <= Balance.TURRET_RANGE and FloorMap.line_clear(tu.position, boss.position):
 		best = boss
 	return best
 
@@ -1669,7 +1727,8 @@ func _nearest_charger() -> Zombie:
 func _process_hero(delta: float) -> void:
 	aim_subject = null
 	if _nearest_charger() == null and not in_boss:
-		wall.repair(delta)
+		for w in walls:
+			w.repair(delta)
 	_hero_hp = minf(_hero_hp + _hero_hp_max * (Balance.HERO_REGEN_PER_SEC + GameState.opt("regen")) * delta, _hero_hp_max)
 	hero.hp_ratio = _hero_hp / _hero_hp_max
 	visited[FloorMap.room_of(hero.position)] = true
@@ -1766,7 +1825,7 @@ func _process_manual(delta: float) -> void:
 
 func _any_at_wall() -> bool:
 	for z in _zombies():
-		if z.is_at_cover() and wall.blocks(z.position):
+		if z.is_at_cover() and _blocking_wall(z.position) != null:
 			return true
 	return false
 
@@ -1936,8 +1995,9 @@ func _burst(z: Zombie) -> void:
 	Explosion.spawn(_fx_layer, at, Balance.BLOATER_BURST_RADIUS)
 	_shake = maxf(_shake, 7.0)
 	if at.distance_to(hero.position) <= Balance.BLOATER_BURST_RADIUS:
-		if wall.deployed and not wall.broken and wall.blocks(at):
-			wall.take_damage(dmg)
+		var cover := _blocking_wall(at)
+		if cover != null:
+			cover.take_damage(dmg)
 		else:
 			dmg *= GameState.damage_taken_mult(false)
 			_hero_hp -= dmg
@@ -1967,7 +2027,7 @@ func restart_run() -> void:
 		skill_cd[k] = 0.0
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
-	wall.refill()
+	_refill_walls()
 	_new_floor()
 	boss_ended.emit(false)
 
@@ -1984,7 +2044,7 @@ func _on_hero_down() -> void:
 	GameState.retreat_stage()
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
-	wall.refill()
+	_refill_walls()
 	_new_floor()
 	if was_boss:
 		boss_ended.emit(false)
@@ -1997,7 +2057,7 @@ func _start_boss() -> void:
 	_boss_time = Balance.boss_time_limit(GameState.stage)
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
-	wall.refill()
+	_refill_walls()
 	boss = _spawn_zombie(true, FloorMap.BOSS_SPAWN)
 	_target = boss
 	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 360)), "%s형 보스" % boss.boss_kind, Color("ff8a8e"), true)
@@ -2025,7 +2085,7 @@ func _end_boss(cleared: bool) -> void:
 	in_boss = false
 	if cleared:
 		GameState.boss_cleared()
-		wall.refill()
+		_refill_walls()
 	else:
 		GameState.boss_failed()
 		if boss != null and boss.alive:

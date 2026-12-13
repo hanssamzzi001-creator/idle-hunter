@@ -34,21 +34,11 @@ var _last_hp := 1.0
 var _hero_dead := 0.0
 var _hurt_flash := 0.0
 
-var _wall_root: Node3D
-var _wall_model: Node3D
-var _wall_tier := -1
-var _rubble: Node3D
-var _wire_root: Node3D
-var _wire_tier := -1
-var _turret_root: Node3D
-var _turret_head: Node3D
-var _turret_tier := -1
 var _hero_light: OmniLight3D
 var _gun_tip: Node3D
 var _gun: Node3D
 var _arm_aim: ArmAim
 var _gun_rest := Vector3.ZERO
-var _turret_light: OmniLight3D
 var _env: Environment
 ## The survivor's flashlight: the only real shadowed light in the scene.
 var _flash: SpotLight3D
@@ -682,95 +672,145 @@ func _model_width(n: Node3D) -> float:
 
 
 func _build_defenses() -> void:
-	_wall_root = Node3D.new()
-	world.add_child(_wall_root)
-	_rubble = Node3D.new()
-	_wall_root.add_child(_rubble)
+	pass
+
+
+## 3D look of one 진지 piece (keyed by the 2D piece's instance id).
+var _pieces := {}
+
+
+func _rubble_for(root: Node3D, half_width: float) -> Node3D:
+	var rubble := Node3D.new()
+	root.add_child(rubble)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
-	var hw := Wall.HALF_WIDTH * _px_m()
+	var hw := half_width * _px_m()
 	var stone := _mat(Color("5f5a52"))
-	for i in 14:
-		var s := rng.randf_range(0.12, 0.25)
-		var r := _box(Vector3(s, s * 0.6, s), Vector3(rng.randf_range(-hw, hw), s * 0.3, rng.randf_range(-0.4, 0.4)), stone, _rubble)
+	for i in 6:
+		var s := rng.randf_range(0.1, 0.2)
+		var r := _box(Vector3(s, s * 0.6, s), Vector3(rng.randf_range(-hw, hw), s * 0.3, rng.randf_range(-0.3, 0.3)), stone, rubble)
 		r.rotation = Vector3(rng.randf(), rng.randf() * 3.0, rng.randf())
-	_rubble.visible = false
-
-	_wire_root = Node3D.new()
-	world.add_child(_wire_root)
-
-	_turret_root = Node3D.new()
-	world.add_child(_turret_root)
-	_turret_light = OmniLight3D.new()
-	_turret_light.light_color = Color("ffc070")
-	_turret_light.omni_range = 4.0
-	_turret_light.light_energy = 0.0
-	_turret_light.position = Vector3(0, 0.8, -1.0)
-	_turret_root.add_child(_turret_light)
+	rubble.visible = false
+	return rubble
 
 
 func _sync_defenses(delta: float) -> void:
-	var w := battle.wall
-	var tier := 1 if w.level < 5 else 2 if w.level < 10 else 3 if w.level < 20 else 4 if w.level < 40 else 5
-	if tier != _wall_tier:
-		_wall_tier = tier
-		if _wall_model:
-			_wall_model.queue_free()
-		_wall_model = _load_model("cover_lv%d.glb" % tier)
-		_wall_root.add_child(_wall_model)
-		var ws := Wall.HALF_WIDTH * 2.0 * _px_m() / _model_width(_wall_model)
-		_wall_model.scale = Vector3(ws, ws * PROP_SCALE, ws * PROP_SCALE)
-	# Portable gear: follows the battle's placement, pops up when set out.
-	_place(_wall_root, w, w.deployed, delta)
-	_place(_wire_root, battle.wire, battle.wire.deployed and battle.wire.level > 0, delta)
-	_place(_turret_root, battle.turret, battle.turret.deployed and battle.turret.level > 0, delta)
-	_turret_root.rotation.y = 0.0
-	_wall_model.visible = not w.broken
-	_rubble.visible = w.broken
-	_wall_model.position.x = randf_range(-1.0, 1.0) * w._shake * 0.06
+	var seen := {}
+	var wl := int(GameState.defenses["wall"])
+	var wall_tier := 1 if wl < 5 else 2 if wl < 10 else 3 if wl < 20 else 4 if wl < 40 else 5
+	for w in battle.walls:
+		if not is_instance_valid(w) or w.is_queued_for_deletion():
+			continue
+		var id := w.get_instance_id()
+		seen[id] = true
+		var p: Dictionary = _pieces.get(id, {})
+		if p.is_empty():
+			var root := Node3D.new()
+			root.scale = Vector3.ONE * 0.001
+			world.add_child(root)
+			p = {"root": root, "tier": -1, "model": null, "rubble": _rubble_for(root, w.half_width)}
+			_pieces[id] = p
+		if int(p["tier"]) != wall_tier:
+			p["tier"] = wall_tier
+			if p["model"]:
+				(p["model"] as Node3D).queue_free()
+			var m := _load_model("cover_lv%d.glb" % wall_tier)
+			(p["root"] as Node3D).add_child(m)
+			# Width from the board cell; height and depth as a full wall's.
+			var full := Wall.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
+			var ws := w.half_width * 2.0 * _px_m() / _model_width(m)
+			m.scale = Vector3(ws * 1.08, full * PROP_SCALE, full * PROP_SCALE)
+			p["model"] = m
+		_place(p["root"], w, w.deployed, delta)
+		(p["model"] as Node3D).visible = not w.broken
+		(p["rubble"] as Node3D).visible = w.broken
+		(p["model"] as Node3D).position.x = randf_range(-1.0, 1.0) * w._shake * 0.06
 
-	var wire_lv := battle.wire.level
+	var wire_lv := int(GameState.defenses["wire"])
 	var wt := 0 if wire_lv <= 0 else 1 if wire_lv < 10 else 2 if wire_lv < 30 else 3
-	if wt != _wire_tier:
-		_wire_tier = wt
-		for c in _wire_root.get_children():
-			c.queue_free()
-		if wt > 0:
-			var m := _load_model("wire_lv%d.glb" % wt)
-			_wire_root.add_child(m)
-			var s := BarbedWire.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
-			m.scale = Vector3(s, s * PROP_SCALE, s * PROP_SCALE)
-	_wire_root.rotation.z = sin(_time * 30.0) * battle.wire._wobble * 0.03
-
-	var tu := battle.turret
-	var tt := 0 if tu.level <= 0 else 1 if tu.level < 10 else 2 if tu.level < 30 else 3
-	if tt != _turret_tier:
-		_turret_tier = tt
-		for c in _turret_root.get_children():
-			if c != _turret_light:
+	for w in battle.wires:
+		if not is_instance_valid(w) or w.is_queued_for_deletion():
+			continue
+		var id := w.get_instance_id()
+		seen[id] = true
+		var p: Dictionary = _pieces.get(id, {})
+		if p.is_empty():
+			var root := Node3D.new()
+			root.scale = Vector3.ONE * 0.001
+			world.add_child(root)
+			p = {"root": root, "tier": -1}
+			_pieces[id] = p
+		var root: Node3D = p["root"]
+		if int(p["tier"]) != wt:
+			p["tier"] = wt
+			for c in root.get_children():
 				c.queue_free()
-		_turret_head = null
-		if tt > 0:
-			var holder := Node3D.new()
-			holder.scale = Vector3.ONE * 0.011 * 0.65
-			_turret_root.add_child(holder)
-			holder.add_child(_load_model("turret_base.glb"))
-			_turret_head = Node3D.new()
-			holder.add_child(_turret_head)
-			var head := _load_model("turret_head_lv%d.glb" % tt)
-			# The exported head carries a stray 90-degree tilt on its root that
-			# points the barrel at the sky; its height (58) is already built in.
-			if head.get_child_count() > 0 and head.get_child(0) is Node3D:
-				(head.get_child(0) as Node3D).rotation = Vector3.ZERO
-			_turret_head.add_child(head)
-	if _turret_head:
-		var target := ground(tu.position + Vector2(0, -14) + Vector2.from_angle(tu.aim_angle) * 80.0)
-		_turret_head.rotation.y = _heading(_turret_root.position, target) + PI
-		_turret_head.get_child(0).position.z = tu.recoil * 12.0
-	_turret_light.light_energy = tu.flash * 3.0
-	_turret_light.light_cull_mask = _room_mask(_turret_root.global_position)
-	if _turret_head:
-		_turret_light.position = Vector3(0, 0.5, 0) + Vector3(0, 0, -0.8).rotated(Vector3.UP, _turret_head.rotation.y)
+			if wt > 0:
+				var m := _load_model("wire_lv%d.glb" % wt)
+				root.add_child(m)
+				var full := BarbedWire.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
+				var s := w.half_width * 2.0 * _px_m() / _model_width(m)
+				m.scale = Vector3(s * 1.05, full * PROP_SCALE, full * PROP_SCALE)
+		_place(root, w, w.deployed and w.level > 0, delta)
+		root.rotation.z = sin(_time * 30.0) * w._wobble * 0.03
+
+	var tl := int(GameState.defenses["turret"])
+	var tt := 0 if tl <= 0 else 1 if tl < 10 else 2 if tl < 30 else 3
+	for tu in battle.turrets:
+		if not is_instance_valid(tu) or tu.is_queued_for_deletion():
+			continue
+		var id := tu.get_instance_id()
+		seen[id] = true
+		var p: Dictionary = _pieces.get(id, {})
+		if p.is_empty():
+			var root := Node3D.new()
+			root.scale = Vector3.ONE * 0.001
+			world.add_child(root)
+			var light := OmniLight3D.new()
+			light.light_color = Color("ffc070")
+			light.omni_range = 4.0
+			light.light_energy = 0.0
+			light.position = Vector3(0, 0.8, -1.0)
+			root.add_child(light)
+			p = {"root": root, "tier": -1, "head": null, "light": light}
+			_pieces[id] = p
+		var root: Node3D = p["root"]
+		var light: OmniLight3D = p["light"]
+		if int(p["tier"]) != tt:
+			p["tier"] = tt
+			for c in root.get_children():
+				if c != light:
+					c.queue_free()
+			p["head"] = null
+			if tt > 0:
+				var holder := Node3D.new()
+				holder.scale = Vector3.ONE * 0.011 * 0.65
+				root.add_child(holder)
+				holder.add_child(_load_model("turret_base.glb"))
+				var head_root := Node3D.new()
+				holder.add_child(head_root)
+				var head := _load_model("turret_head_lv%d.glb" % tt)
+				# The exported head carries a stray 90-degree tilt on its root that
+				# points the barrel at the sky; its height (58) is already built in.
+				if head.get_child_count() > 0 and head.get_child(0) is Node3D:
+					(head.get_child(0) as Node3D).rotation = Vector3.ZERO
+				head_root.add_child(head)
+				p["head"] = head_root
+		_place(root, tu, tu.deployed and tu.level > 0, delta)
+		root.rotation.y = 0.0
+		var head_node: Node3D = p["head"]
+		if head_node:
+			var target := ground(tu.position + Vector2(0, -14) + Vector2.from_angle(tu.aim_angle) * 80.0)
+			head_node.rotation.y = _heading(root.position, target) + PI
+			head_node.get_child(0).position.z = tu.recoil * 12.0
+			light.position = Vector3(0, 0.5, 0) + Vector3(0, 0, -0.8).rotated(Vector3.UP, head_node.rotation.y)
+		light.light_energy = tu.flash * 3.0
+		light.light_cull_mask = _room_mask(root.global_position)
+
+	for id in _pieces.keys():
+		if not seen.has(id):
+			(_pieces[id]["root"] as Node3D).queue_free()
+			_pieces.erase(id)
 
 	# Floor loot: a small grey case with a white glowing band, bobbing.
 	if battle.loot_pos != Vector2.INF:
@@ -803,10 +843,10 @@ func _sync_defenses(delta: float) -> void:
 		_loot.visible = false
 	# Mines.
 	var lv := int(GameState.defenses["mine"])
-	var seen := {}
+	var seen_mines := {}
 	for m in battle.mines():
 		var id := m.get_instance_id()
-		seen[id] = true
+		seen_mines[id] = true
 		if not _mines.has(id):
 			var node := _load_model("mine_lv%d.glb" % (1 if lv < 20 else 3))
 			world.add_child(node)
@@ -818,7 +858,7 @@ func _sync_defenses(delta: float) -> void:
 		if led:
 			led.visible = false  # 이드: no red dots on the floor
 	for id in _mines.keys():
-		if not seen.has(id):
+		if not seen_mines.has(id):
 			(_mines[id] as Node3D).queue_free()
 			_mines.erase(id)
 
@@ -1213,10 +1253,12 @@ func aim_point(z: Zombie) -> Vector2:
 
 
 ## Screen point of the turret's barrel end.
-func turret_muzzle() -> Vector2:
-	if _turret_head:
-		return battle.to_world(camera.unproject_position(_turret_root.global_position + _turret_light.position))
-	return battle.turret.position
+func turret_muzzle(tu: Turret) -> Vector2:
+	var p: Dictionary = _pieces.get(tu.get_instance_id(), {})
+	if not p.is_empty() and p["head"] != null:
+		var light: OmniLight3D = p["light"]
+		return battle.to_world(camera.unproject_position((p["root"] as Node3D).global_position + light.position))
+	return tu.position
 
 
 ## A short star of fire ahead of the muzzle (shown for a blink per shot).

@@ -474,6 +474,80 @@ const DEFENSE_NAMES := {
 const DEFENSE_UNLOCK := {"wall": 1, "wire": 3, "turret": 5, "mine": 8}
 const DEFENSE_BASE_COST := {"wall": 60.0, "wire": 120.0, "turret": 250.0, "mine": 500.0}
 const DEFENSE_COST_GROWTH := 1.20
+# --- 진지 편성판 (camp board) --------------------------------------------------
+# The 진지 is laid out once on a 5x5 board around the survivor and set up
+# the same way on every floor, turned toward where the zombies come from.
+# Cells are "i,j": i -2..2 left to right, j -2..2 front (zombie side) to
+# back; the survivor stands on CAMP_HERO.
+const CAMP_HERO := Vector2i(0, 1)
+## World distance between board cells.
+const CAMP_CELL := 46.0
+## Cells in the order they open (nearest the front first).
+const CAMP_CELL_ORDER: Array[String] = [
+	"0,0", "-1,0", "1,0", "-1,1", "1,1", "0,-1", "-1,-1", "1,-1", "0,-2", "-1,-2", "1,-2",
+	"-2,0", "2,0", "-2,1", "2,1", "-2,-1", "2,-1", "0,2", "-1,2", "1,2",
+	"-2,-2", "2,-2", "-2,2", "2,2",
+]
+const CAMP_CELLS_START := 11
+## One more cell every this many stages reached.
+const CAMP_CELL_EVERY := 5
+## First layout (kinds not built yet are skipped until they are).
+const CAMP_DEFAULT := {
+	"-1,0": "wall", "0,0": "wall", "1,0": "wall",
+	"-1,-1": "wire", "0,-1": "wire", "1,-1": "wire",
+	"1,1": "turret",
+	"-1,-2": "mine", "0,-2": "mine", "1,-2": "mine",
+}
+## Each wall piece holds this share of a full wall's durability.
+const WALL_PIECE_HP := 0.5
+
+
+static func camp_cells_open(reached: int) -> int:
+	return mini(CAMP_CELLS_START + maxi(reached - 1, 0) / CAMP_CELL_EVERY, CAMP_CELL_ORDER.size())
+
+
+## Stage at which cell number n (0-based, in CAMP_CELL_ORDER) opens.
+static func camp_cell_stage(n: int) -> int:
+	return 1 + maxi(n - CAMP_CELLS_START + 1, 0) * CAMP_CELL_EVERY
+
+
+## How many of a kind may go on the board at this level.
+static func camp_max(key: String, lv: int) -> int:
+	match key:
+		"wall":
+			return 3 + (1 if lv >= 10 else 0) + (1 if lv >= 30 else 0)
+		"wire":
+			return 3 + (1 if lv >= 20 else 0)
+		"turret":
+			return 1 + (1 if lv >= 20 else 0)
+		"mine":
+			return 3 + (1 if lv >= 15 else 0)
+	return 0
+
+
+## Next level that lets one more of a kind on the board (0: none).
+static func camp_max_next(key: String, lv: int) -> int:
+	for l in range(lv + 1, 61):
+		if camp_max(key, l) > camp_max(key, lv):
+			return l
+	return 0
+
+
+## Level at which a kind's look changes next (0: no more), matching the
+## 3D models' tiers.
+static func defense_next_look(key: String, lv: int) -> int:
+	var steps: Array = {"wall": [5, 10, 20, 40], "wire": [10, 30], "turret": [10, 30], "mine": [20]}[key]
+	for s in steps:
+		if lv < int(s):
+			return int(s)
+	return 0
+
+
+static func camp_cell(key: String) -> Vector2i:
+	var p := key.split(",")
+	return Vector2i(int(p[0]), int(p[1]))
+
+
 ## Behind a standing wall the survivor takes this much less damage.
 const WALL_COVER_REDUCTION := 0.4
 ## Share of the wall's durability repaired per second when no zombie is coming.

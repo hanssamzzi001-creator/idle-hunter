@@ -9,6 +9,9 @@ signal rebuilt
 
 const HALF_WIDTH := 62.0
 
+## Half the width of this piece (a 진지 board cell, or a full wall).
+var half_width := HALF_WIDTH
+
 var level := 1
 var max_hp := 1.0
 var hp := 1.0
@@ -21,10 +24,10 @@ var _rebuild_timer := 0.0
 
 
 ## Durability follows the survivor's max health (balance v2).
-func setup(lvl: int, hero_max_hp: float) -> void:
+func setup(lvl: int, hero_max_hp: float, share := 1.0) -> void:
 	var ratio := hp / max_hp if max_hp > 0.0 else 1.0
 	level = lvl
-	max_hp = hero_max_hp * Balance.wall_hp_ratio(level)
+	max_hp = hero_max_hp * Balance.wall_hp_ratio(level) * share
 	hp = max_hp * ratio
 	queue_redraw()
 
@@ -43,13 +46,13 @@ func blocks(p: Vector2) -> bool:
 	if not deployed or broken:
 		return false
 	var local := (p - position).rotated(-rotation)
-	return absf(local.x) <= HALF_WIDTH + 14.0 and local.y < 0.0
+	return absf(local.x) <= half_width + 4.0 and local.y < 0.0
 
 
 ## Spot on the cover's front a zombie at p walks up to.
 func front_point(p: Vector2) -> Vector2:
 	var local := (p - position).rotated(-rotation)
-	return position + Vector2(clampf(local.x, -HALF_WIDTH + 10.0, HALF_WIDTH - 10.0), -26.0).rotated(rotation)
+	return position + Vector2(clampf(local.x, -half_width + 6.0, half_width - 6.0), -26.0).rotated(rotation)
 
 
 func take_damage(amount: float) -> void:
@@ -95,7 +98,7 @@ func tier() -> int:
 
 func _draw() -> void:
 	var o := Vector2(randf_range(-3.0, 3.0), randf_range(-1.5, 1.5)) * _shake
-	var w := HALF_WIDTH
+	var w := half_width
 	if Battle.use_3d:
 		if broken:
 			_draw_bar(Color("e5534b"), 1.0 - _rebuild_timer / Balance.WALL_REBUILD_SEC, "재건 중")
@@ -104,16 +107,17 @@ func _draw() -> void:
 		return
 	if broken:
 		for i in 9:
-			var x := -w + 20.0 + i * (2.0 * w - 40.0) / 8.0
+			var x := -w * 0.7 + i * (1.4 * w) / 8.0
 			draw_circle(o + Vector2(x, 8.0 + (i % 3) * 3.0), 9.0 + (i % 2) * 4.0, Color("8a8378"))
 		_draw_bar(Color("e5534b"), 1.0 - _rebuild_timer / Balance.WALL_REBUILD_SEC, "재건 중")
 		return
 	draw_rect(Rect2(o + Vector2(-w, 10), Vector2(2 * w, 12)), Color(0, 0, 0, 0.18))
 	match tier():
 		0:
-			for i in 9:
+			var bags := maxi(int(2.0 * w / 37.5), 1)
+			for i in bags:
 				_bag(o + Vector2(-w + 19 + i * 37.5, 6), 40, 22)
-			for i in 8:
+			for i in bags - 1:
 				_bag(o + Vector2(-w + 38 + i * 37.5, -10), 40, 22)
 		1:
 			draw_rect(Rect2(o + Vector2(-w, -22), Vector2(2 * w, 40)), Color("a5713d"))
@@ -131,7 +135,7 @@ func _draw() -> void:
 		3:
 			draw_rect(Rect2(o + Vector2(-w, -28), Vector2(2 * w, 46)), Color("9c9a94"))
 			draw_rect(Rect2(o + Vector2(-w, -28), Vector2(2 * w, 10)), Color("bdbab3"))
-			for i in 5:
+			for i in int(2.0 * w / 70.0):
 				draw_line(o + Vector2(-w + 30 + i * 70, -18), o + Vector2(-w + 30 + i * 70, 18), Color("7f7d77"), 2.0)
 	_draw_bar(Color("c8c8cc") if Battle.use_3d else Color("4f8cff"), hp / max_hp, "")
 
@@ -139,7 +143,8 @@ func _draw() -> void:
 func _draw_bar(color: Color, ratio: float, _label: String) -> void:
 	# Kept level on screen, just above the cover, however the cover turns.
 	draw_set_transform(Vector2.ZERO, -rotation)
-	var r := Rect2(Vector2(-40, -46), Vector2(80, 7))
+	var bw := minf(half_width * 1.3, 80.0)
+	var r := Rect2(Vector2(-bw / 2.0, -46), Vector2(bw, 6))
 	draw_rect(r, Color(0, 0, 0, 0.45))
 	draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(ratio, 0.0, 1.0), r.size.y)), color)
 	draw_set_transform(Vector2.ZERO)

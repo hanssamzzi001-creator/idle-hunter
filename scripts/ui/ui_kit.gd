@@ -240,13 +240,13 @@ static func defense_effect(key: String, lv: int) -> String:
 	var show := maxi(lv, 1)
 	match key:
 		"wall":
-			return "내구도 체력의 %d%% · 뒤에서 받는 피해 -%d%% · 전투 뒤 자동 수리" % [roundi(Balance.wall_hp_ratio(show) * 100.0), roundi(Balance.WALL_COVER_REDUCTION * 100.0)]
+			return "한 칸 내구도 체력의 %d%% · 방벽 뒤에선 받는 피해 -%d%% · 전투 뒤 자동 수리" % [roundi(Balance.wall_hp_ratio(show) * Balance.WALL_PIECE_HP * 100.0), roundi(Balance.WALL_COVER_REDUCTION * 100.0)]
 		"turret":
-			return "요원 옆 벽 쪽에 설치 · 옆·뒤로 오는 좀비 우선 · 화력의 %d%%" % roundi(Balance.turret_ratio(show) * 100.0)
+			return "옆·뒤로 오는 좀비 우선 · 화력의 %d%%로 자동 사격" % roundi(Balance.turret_ratio(show) * 100.0)
 		"mine":
-			return "좀비가 오는 길목마다 1개 (최대 %d) · 화력 x%.1f 폭발 · %d초 뒤 재설치" % [Balance.MINE_SPOTS, Balance.mine_mult(show), int(Balance.MINE_REARM)]
+			return "밟으면 화력 x%.1f 폭발 · %d초 뒤 재설치" % [Balance.mine_mult(show), int(Balance.MINE_REARM)]
 		"wire":
-			return "좀비가 들어오는 문·통로에 설치 · 속도 -%d%% · 가시 피해 %.1f%%" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
+			return "지나가는 좀비 속도 -%d%% · 가시 피해 %.1f%%" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
 	return ""
 
 
