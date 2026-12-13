@@ -84,7 +84,7 @@ func _init() -> void:
 
 
 ## parts: that gun's own part levels (default: the gun in hand).
-func open(key: String, parts := {}) -> void:
+func open(key: String, parts := {}, grade := -1) -> void:
 	var gs := GameState
 	var info: Dictionary = Balance.WEAPONS[key]
 	_name.text = str(info["name"])
@@ -92,7 +92,11 @@ func open(key: String, parts := {}) -> void:
 	var lv := {}
 	for slot in Balance.GUN_PARTS:
 		lv[slot] = int(parts.get(slot, gs.equip[slot]))
-	_view.show_gun(key, lv)
+	if grade < 0:
+		var w := gs.worn_item("gun")
+		if not w.is_empty() and str(w["type"]) == key:
+			grade = int(w["grade"])
+	_view.show_gun(key, lv, grade)
 	for slot in _rows:
 		var r: Array = _rows[slot]
 		var level: int = lv[slot]
@@ -103,5 +107,9 @@ func open(key: String, parts := {}) -> void:
 			if level < need and GunView.part_look(key, slot, need) != r[1].text:
 				nxt = need
 				break
-		r[2].text = "Lv.%d에 외형 변화" % nxt if nxt > 0 else "최종 외형"
+		if grade >= 0:
+			# The picture follows the gun's grade now; parts only name their stage.
+			r[2].text = "다음 단계 Lv.%d" % nxt if nxt > 0 else "최종 단계"
+		else:
+			r[2].text = "Lv.%d에 외형 변화" % nxt if nxt > 0 else "최종 외형"
 	visible = true

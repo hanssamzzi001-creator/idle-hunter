@@ -20,6 +20,8 @@ func _initialize() -> void:
 	_test_gun_grades()
 	_test_gun_parts()
 	_test_record()
+	_test_merge_all()
+	_test_part_roles()
 	_test_zone_specials()
 	_test_agent_skills()
 	_test_magazine()
@@ -398,15 +400,19 @@ func _test_gun_grades() -> void:
 	check(not st.can_merge(gun_id, [int(a["id"]), int(d["id"])]), "different grades do not merge")
 	check(not st.can_merge(gun_id, [int(a["id"]), gun_id]), "base is not its own material")
 	check(st.can_merge(gun_id, [int(a["id"]), int(c["id"])]), "same grade merges")
-	var out: Dictionary = st.merge(gun_id, [int(a["id"]), int(c["id"])])
+	var out: Dictionary = st.merge(gun_id, [int(a["id"]), int(c["id"])])["item"]
 	check(int(out["grade"]) == 1 and st.item_by_id(int(a["id"])).is_empty(), "merged to E, materials used")
 	check(out["opts"].size() == Balance.OPT_LINES[1] and out["opts"][0][0] == before[0][0], "E keeps the option (F and E both 1 line)")
 	check(int(out["level"]) == Balance.item_level_cap(0) and st.item_cap(out) == Balance.item_level_cap(1), "level kept, cap raised")
-	var e: Dictionary = st.new_item("gun", "smg", 1)
+	var e: Dictionary = st.new_item("gun", "pistol", 1)
 	var f: Dictionary = st.new_item("gun", "pistol", 1)
+	var sm: Dictionary = st.new_item("gun", "smg", 1)
 	st.items.append(e)
 	st.items.append(f)
+	st.items.append(sm)
+	check(not st.can_merge(gun_id, [int(sm["id"]), int(d["id"])]), "a pistol and an smg do not merge")
 	st.merge(gun_id, [int(e["id"]), int(d["id"])])
+	st.items.erase(sm)
 	check(st.worn_item("gun")["opts"].size() == Balance.OPT_LINES[2], "D adds a second option line")
 	check(not st.salvage(gun_id), "worn gun cannot be scrapped")
 	var s0: int = st.scrap
@@ -474,7 +480,7 @@ func _test_gun_parts() -> void:
 	check(int(st.equip["silencer"]) == 0 and int(st.gun_parts(st.item_by_id(p_id))["silencer"]) == 1, "bag upgrade leaves the gun in hand alone")
 	# Merge keeps the best part levels of the three.
 	var a: Dictionary = st.new_item("gun", "rifle", 0)
-	var b: Dictionary = st.new_item("gun", "smg", 0)
+	var b: Dictionary = st.new_item("gun", "rifle", 0)
 	a["parts"]["ring"] = 5
 	b["parts"]["weapon"] = 3
 	st.items.append(a)
@@ -504,6 +510,69 @@ func _test_gun_parts() -> void:
 	st.free()
 	st2.free()
 	st3.free()
+
+
+func _test_part_roles() -> void:
+	var st := _new_state()
+	st.gold = 1e12
+	st.scrap = 1000000
+	var gid := int(st.worn["gun"])
+	var a0: float = st.attack_power()
+	var m0 := Balance.mag_size("pistol", 0)
+	var aim0: float = st.aim_mult()
+	check(st.upgrade_part(gid, "gloves"), "magazine levels")
+	check(is_equal_approx(st.attack_power(), a0), "magazine does not add damage")
+	check(st.upgrade_part(gid, "weapon"), "barrel levels")
+	check(st.attack_power() > a0 * 1.1, "barrel raises damage")
+	check(Balance.reload_time("pistol", 10) < Balance.reload_time("pistol", 0) and Balance.mag_size("pistol", 10) > m0, "magazine: more rounds, quicker reload")
+	check(st.upgrade_part(gid, "ring") and st.aim_mult() > aim0, "scope speeds up aiming")
+	for i in 30:
+		st.upgrade_part(gid, "silencer")
+	check(int(st.gun_parts(st.item_by_id(gid))["silencer"]) == Balance.item_level_cap(0), "an F gun's parts stop at its level cap")
+	st.free()
+
+
+func _test_merge_all() -> void:
+	var st := _new_state()
+	st.auto_merge = false
+	var pid := int(st.worn["gun"])
+	# Two more F pistols and two F smgs, plus helmet+vest+boots F.
+	var p2: Dictionary = st.new_item("gun", "pistol", 0)
+	var p3: Dictionary = st.new_item("gun", "pistol", 0, 6)
+	var s1: Dictionary = st.new_item("gun", "smg", 0)
+	var s2: Dictionary = st.new_item("gun", "smg", 0)
+	st.items.append_array([p2, p3, s1, s2])
+	for k in ["helmet", "armor", "boots"]:
+		st.items.append(st.new_item(k, "", 0))
+	check(st.merge_sets() == 1, "one set: the pistols (smg x2, mixed armor do not count)")
+	var sc0 := int(st.scrap)
+	var res: Array = st.merge_all()
+	check(res.size() == 1 and int(res[0]["item"]["id"]) == pid and int(res[0]["item"]["grade"]) == 1, "worn pistol is the base and goes to E")
+	check(int(st.worn["gun"]) == pid, "worn gun stays worn")
+	check(int(res[0]["refund"]) == st.level_refund(p3) and int(st.scrap) - sc0 == int(res[0]["refund"]) and int(res[0]["refund"]) > 0, "material levels come back as scrap")
+	check(st.merge_sets() == 0, "nothing left to merge")
+	# Chain: six F rifles + an E rifle become one D rifle line.
+	for i in 6:
+		st.items.append(st.new_item("gun", "rifle", 0))
+	st.items.append(st.new_item("gun", "rifle", 1))
+	var n0: int = st.items.size()
+	res = st.merge_all()
+	check(res.size() == 1 and int(res[0]["from"]) == 0 and int(res[0]["item"]["grade"]) == 2, "F x6 + E chain into one D: " + str(res.size()))
+	check(st.items.size() == n0 - 6, "six rifles used")
+	check(bool(res[0]["equipped"]) and int(st.worn["gun"]) == int(res[0]["item"]["id"]), "a stronger result is put on")
+	# Auto merge on drop.
+	st.auto_merge = true
+	var got := []
+	st.auto_merged.connect(func(r: Array) -> void: got.append_array(r))
+	st.add_item(st.new_item("boots", "", 0))
+	st.add_item(st.new_item("boots", "", 0))
+	check(got.size() == 1 and str(got[0]["item"]["kind"]) == "boots" and int(got[0]["item"]["grade"]) == 1, "auto merge fires when the third boots drop")
+	var st2 := _new_state()
+	st.auto_merge = false
+	st2.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(not st2.auto_merge, "auto merge switch is saved")
+	st.free()
+	st2.free()
 
 
 func _test_record() -> void:

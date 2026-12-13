@@ -1,15 +1,16 @@
 class_name ItemCell
 extends Button
 ## A bag square for one gun or armor piece: grade-coloured frame and
-## letter, the gun's outline (or the armor icon), its level, and marks
-## for worn, selected and "can merge".
+## letter, the rendered gun or armor picture, its level, and marks
+## for worn and selected. "n/3" on the top right counts the same item of
+## the same grade in the bag (gold at 3: ready to merge).
 
 const SIZE := 104.0
 
 var item_id := -1
 
 
-func _init(it: Dictionary, selected: bool, worn: bool, mergeable: bool, sz := SIZE) -> void:
+func _init(it: Dictionary, selected: bool, worn: bool, same := 0, sz := SIZE) -> void:
 	item_id = int(it["id"])
 	custom_minimum_size = Vector2(sz, sz)
 	size = Vector2(sz, sz)
@@ -22,7 +23,7 @@ func _init(it: Dictionary, selected: bool, worn: bool, mergeable: bool, sz := SI
 	add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	var art: Control
 	if it["kind"] == "gun":
-		art = UiKit.gun_shape(str(it["type"]), sz * 0.8, true, Color(1, 1, 1, 0.92))
+		art = UiKit.art_rect(UiKit.gun_art(str(it["type"]), g), sz * 0.94)
 	else:
 		art = UiKit.art_rect(UiKit.armor_art(str(it["kind"]), g), sz * 0.74)
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -40,16 +41,18 @@ func _init(it: Dictionary, selected: bool, worn: bool, mergeable: bool, sz := SI
 	add_child(lv)
 	if worn:
 		var tag := UiKit.label("장착", 15, Color.WHITE)
-		tag.add_theme_stylebox_override("normal", UiKit.box(UiKit.ACCENT, 8, 0))
-		tag.get_theme_stylebox("normal").content_margin_left = 6
-		tag.get_theme_stylebox("normal").content_margin_right = 6
-		tag.position = Vector2(sz - 44, 4)
+		tag.add_theme_stylebox_override("normal", UiKit.box(UiKit.ACCENT, 7, 0))
+		tag.get_theme_stylebox("normal").content_margin_left = 5
+		tag.get_theme_stylebox("normal").content_margin_right = 5
+		tag.position = Vector2(7, sz - 27)
 		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(tag)
-	elif mergeable:
-		var dot := Panel.new()
-		dot.add_theme_stylebox_override("panel", UiKit.box(UiKit.GOLD, 7, 0))
-		dot.size = Vector2(14, 14)
-		dot.position = Vector2(sz - 22, 8)
-		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(dot)
+	if same > 0:
+		var ready := same >= Balance.MERGE_COUNT
+		var n := UiKit.label("%d/%d" % [mini(same, Balance.MERGE_COUNT), Balance.MERGE_COUNT], 15, Color("111114") if ready else Color("d8d8de"))
+		n.add_theme_stylebox_override("normal", UiKit.box(UiKit.GOLD if ready else Color("3a3a42"), 9, 0))
+		n.get_theme_stylebox("normal").content_margin_left = 6
+		n.get_theme_stylebox("normal").content_margin_right = 6
+		n.position = Vector2(sz - 42, 3)
+		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(n)

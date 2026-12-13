@@ -955,7 +955,7 @@ func reload_now() -> void:
 func _start_reload() -> void:
 	if reload_left > 0.0:
 		return
-	reload_left = Balance.reload_time(GameState.weapon) * GameState.reload_mult()
+	reload_left = Balance.reload_time(GameState.weapon, int(GameState.equip["gloves"])) * GameState.reload_mult()
 	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87), true)
 
 
@@ -972,7 +972,7 @@ func _process_reload(delta: float) -> void:
 		if reload_left <= 0.0:
 			reload_left = 0.0
 			ammo = mag_size()
-	var r := 1.0 - reload_left / (Balance.reload_time(GameState.weapon) * GameState.reload_mult()) if reload_left > 0.0 else 0.0
+	var r := 1.0 - reload_left / (Balance.reload_time(GameState.weapon, int(GameState.equip["gloves"])) * GameState.reload_mult()) if reload_left > 0.0 else 0.0
 	var a := float(ammo) / float(maxi(mag_size(), 1))
 	if not is_equal_approx(r, hero.reload_ratio) or not is_equal_approx(a, hero.ammo_ratio):
 		hero.reload_ratio = r
@@ -1721,7 +1721,7 @@ func _swing_aim(z: Zombie, delta: float) -> bool:
 		aim_subject = z
 	var v := z.position - hero.position
 	var want := v.angle()
-	hero.aim_angle = rotate_toward(hero.aim_angle, want, float(Balance.AIM_TURN[GameState.weapon]) * float(GameState.suit_info()["aim"]) * delta)
+	hero.aim_angle = rotate_toward(hero.aim_angle, want, float(Balance.AIM_TURN[GameState.weapon]) * GameState.aim_mult() * delta)
 	hero.face_towards(Vector2.from_angle(hero.aim_angle))
 	var half := Balance.AIM_LOCK_PX * z.scale.x * (1.6 if z.is_boss else 1.0)
 	var tol := maxf(atan2(half, maxf(v.length(), 1.0)), 0.03)

@@ -141,7 +141,7 @@ func _build_stats() -> void:
 		["헤드샷 피해", "x%.1f" % gs.crit_mult()],
 		["받는 피해", _cut_text(1.0 - gs.damage_taken_mult(false))],
 		["연사 간격", "%.2f초" % gs.fire_interval()],
-		["재장전", "%.1f초" % (Balance.reload_time(gs.weapon) * gs.reload_mult())],
+		["재장전", "%.1f초" % (Balance.reload_time(gs.weapon, int(gs.equip["gloves"])) * gs.reload_mult())],
 		["이동 속도", "x%.2f" % gs.move_speed_mult()],
 		["발소리", "x%.2f" % (float(gs.suit_info()["noise"]) * gs.step_noise_mult())],
 		["총소리", "x%.2f" % gs.shot_noise_mult()],
@@ -325,8 +325,10 @@ func _gear_card(e: String) -> Panel:
 	var p := _card(150, gc)
 	var art: Control
 	if e.begins_with("gun:"):
-		art = UiKit.gun_shape(e.substr(4), 120, true, Color(1, 1, 1, 0.9) if known else Color(0, 0, 0, 0.9))
-		art.position = Vector2((162 - art.size.x) / 2.0, 34)
+		art = UiKit.art_rect(UiKit.gun_art(e.substr(4), g), 136)
+		art.position = Vector2(13, -10)
+		if not known:
+			art.modulate = Color(0, 0, 0, 0.9)
 	else:
 		art = UiKit.art_rect(UiKit.armor_art(e, g), 84)
 		art.position = Vector2(39, 10)
