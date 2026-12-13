@@ -223,7 +223,7 @@ func _sync_laser(end3d: Vector3) -> void:
 
 ## World pixel -> screen pixel, for 2D things drawn over the view.
 func to_screen(p: Vector2) -> Vector2:
-	return p - battle.scroll
+	return battle.to_screen(p)
 
 
 func _heading(from: Vector3, to: Vector3) -> float:
@@ -260,6 +260,9 @@ func _build_lights_and_camera() -> void:
 	_gx /= 100.0
 	_gy = _ground_ray(camera, Vector2(0, 100)) - _g0
 	_gy /= 100.0
+	# Zoom about the middle of the view (the floor mapping above stays at
+	# the base scale; Battle.to_screen/to_world add the zoom).
+	camera.size /= Battle.zoom
 
 
 func _mat(color: Color, rough := 0.9, metal := 0.0) -> StandardMaterial3D:
@@ -1197,7 +1200,7 @@ func _part(bone: String, offset_m: Vector3, k: float) -> Node3D:
 ## Screen point of the rifle's muzzle, for tracers.
 func hero_muzzle() -> Vector2:
 	if _gun_tip:
-		return camera.unproject_position(_gun_tip.global_position) + battle.scroll
+		return battle.to_world(camera.unproject_position(_gun_tip.global_position))
 	return battle.hero.position + Vector2(0, -20)
 
 
@@ -1205,14 +1208,14 @@ func hero_muzzle() -> Vector2:
 func aim_point(z: Zombie) -> Vector2:
 	var c: Character3D = _zombies.get(z.get_instance_id())
 	if c:
-		return camera.unproject_position(c.global_position + Vector3(0, c.height * 0.75, 0)) + battle.scroll
+		return battle.to_world(camera.unproject_position(c.global_position + Vector3(0, c.height * 0.75, 0)))
 	return z.position + Vector2(0, -20)
 
 
 ## Screen point of the turret's barrel end.
 func turret_muzzle() -> Vector2:
 	if _turret_head:
-		return camera.unproject_position(_turret_root.global_position + _turret_light.position) + battle.scroll
+		return battle.to_world(camera.unproject_position(_turret_root.global_position + _turret_light.position))
 	return battle.turret.position
 
 
