@@ -138,6 +138,10 @@ func _debug_args() -> void:
 		_debug_bag(1, 18)
 		GameState.defenses = {"wall": 4, "turret": 0, "mine": 0, "wire": 0}
 		GameState.changed.emit()
+	for a in args:
+		if a.begins_with("formation="):
+			GameState.max_stage = maxi(GameState.max_stage, int(Balance.FORMATIONS[a.substr(10)]["from"]))
+			GameState.set_formation(a.substr(10))
 	if "late" in args:
 		# Stage 35: runners and brutes on the floor, all defenses built.
 		GameState.level = 30
