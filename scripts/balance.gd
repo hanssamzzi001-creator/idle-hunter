@@ -95,13 +95,13 @@ const WEAPONS := {
 	# New types (이드 2026-12-13; crossbow later dropped). "dmg" / "interval" is the gun's
 	# sustained damage per second like the others; "shot" is what one round
 	# (or one flame tick) really does, reloads included.
-	"lmg": {"name": "경기관총", "dmg": 0.56, "interval": 0.34, "shot": 0.7, "pellets": 1, "unlock": 40, "range": 340, "desc": "오래 쏠수록 빨라지는 탄막, 무겁다",
+	"lmg": {"name": "경기관총", "dmg": 0.56, "interval": 0.34, "shot": 0.7, "pellets": 1, "unlock": 40, "range": 440, "desc": "오래 쏠수록 빨라지는 탄막, 무겁다",
 		"trait": "계속 쏘면 연사 가속 · 쏘는 동안 이동 -30%", "spin_from": 0.55, "spin_time": 3.0, "move_mult": 0.7},
-	"sniper": {"name": "저격소총", "dmg": 3.3, "interval": 1.7, "shot": 3.8, "pellets": 1, "unlock": 50, "range": 520, "desc": "느리지만 멀리서 크게, 줄 선 좀비를 관통",
+	"sniper": {"name": "저격소총", "dmg": 3.3, "interval": 1.7, "shot": 3.8, "pellets": 1, "unlock": 50, "range": 640, "desc": "느리지만 멀리서 크게, 줄 선 좀비를 관통",
 		"trait": "관통: 뒤 좀비 2마리까지 70% · 방패 무시", "pierce": 2, "pierce_mult": 0.7},
-	"flame": {"name": "화염방사기", "dmg": 0.197, "interval": 0.15, "shot": 0.26, "pellets": 1, "unlock": 65, "range": 165, "desc": "앞쪽 부채꼴을 한꺼번에 태운다",
+	"flame": {"name": "화염방사기", "dmg": 0.197, "interval": 0.15, "shot": 0.26, "pellets": 1, "unlock": 65, "range": 200, "desc": "앞쪽 부채꼴을 한꺼번에 태운다",
 		"trait": "60° 부채꼴 전부 + 불붙음 3초 · 불 좀비에겐 안 통함", "cone": 30.0, "crowd": 1.8, "burn_time": 3.0, "burn_dps": 0.4},
-	"gl": {"name": "유탄 권총", "dmg": 0.44, "interval": 0.3, "shot": 2.8, "pellets": 1, "unlock": 80, "range": 300, "desc": "포물선으로 날아가 범위 폭발",
+	"gl": {"name": "유탄 권총", "dmg": 0.44, "interval": 0.3, "shot": 2.8, "pellets": 1, "unlock": 80, "range": 390, "desc": "포물선으로 날아가 범위 폭발",
 		"trait": "반경 90 폭발 · 방패 위로 넘어감 · 80 안쪽은 피해 절반", "blast": 90.0, "crowd": 1.8, "min_range": 80.0},
 }
 
