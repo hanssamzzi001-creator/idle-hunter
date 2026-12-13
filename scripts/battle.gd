@@ -59,6 +59,11 @@ var _entities: Node2D
 var _ground_fx: Node2D
 var _fx_layer: Node2D
 var _attack_timer := 0.0
+## LMG wind-up (0..1) and seconds since the last shot.
+var _spin := 0.0
+var _since_shot := 99.0
+## Burning zombies (flamethrower): zombie -> seconds left.
+var _burns := {}
 ## Magazine: rounds left, reload time left, and the gun/part they are for.
 var ammo := 0
 var reload_left := 0.0
@@ -201,6 +206,8 @@ func _draw() -> void:
 
 ## A fresh floor: dark rooms, zombies placed in them, survivor at the door.
 func _new_floor() -> void:
+	_burns.clear()
+	_spin = 0.0
 	for z in _zombies():
 		z.retreat()
 	for m in _mines():
@@ -372,6 +379,7 @@ func _process(delta: float) -> void:
 	if _god:
 		_hero_hp = _hero_hp_max  # debug: screenshots of late kinds
 	_process_reload(delta)
+	_process_gun_state(delta)
 	_process_loot()
 
 
@@ -981,7 +989,12 @@ func _process_reload(delta: float) -> void:
 
 
 func _fire_interval() -> float:
-	return GameState.fire_interval() / (Balance.FOCUS_RATE if _focus_left > 0.0 else 1.0)
+	var i := GameState.fire_interval() / (Balance.FOCUS_RATE if _focus_left > 0.0 else 1.0)
+	var w := GameState.weapon_info()
+	if w.has("spin_from"):
+		# Light machine gun: starts slow, winds up while it keeps firing.
+		i *= lerpf(float(w["spin_from"]) / float(w["interval"]), 1.0, _spin)
+	return i
 
 
 func _process_skills(delta: float) -> void:
@@ -1511,6 +1524,8 @@ func _move_manual(delta: float) -> bool:
 	var run := amount >= STICK_RUN_FROM or not _tour.is_empty()
 	var speed := RUN_SPEED if run else SNEAK_SPEED * clampf(amount / STICK_RUN_FROM, 0.4, 1.0)
 	speed *= float(GameState.suit_info()["speed"]) * FloorMap.speed_at(hero.position) * GameState.move_speed_mult()
+	if _since_shot < 0.6:
+		speed *= float(GameState.weapon_info().get("move_mult", 1.0))
 	if in_acid(hero.position):
 		speed *= Balance.ACID_SLOW
 	var step := stick.normalized() * speed * delta
@@ -1745,35 +1760,199 @@ func _aim_point(z: Zombie) -> Vector2:
 
 
 func _fire_at(z: Zombie) -> void:
+	var w := GameState.weapon_info()
 	hero.shoot()
 	ammo -= 1
 	if ammo <= 0:
 		_start_reload()
-	var w := GameState.weapon_info()
+	_since_shot = 0.0
 	var from := view.hero_muzzle() if view else hero.muzzle_position()
-	var pellets := int(w["pellets"])
-	# Shotgun pellets spread over the target and up to two zombies near it.
-	var targets: Array[Zombie] = [z]
-	if pellets > 1:
-		for other in _zombies():
-			if other != z and targets.size() < 3 and other.position.distance_to(z.position) < 130.0 \
-					and FloorMap.line_clear(hero.position, other.position):
-				targets.append(other)
-	for i in pellets:
-		var t: Zombie = targets[0] if i < 3 or targets.size() == 1 else targets[1 + i % (targets.size() - 1)]
-		var crit := randf() < GameState.crit_chance()
-		var dmg := GameState.attack_power() * float(w["dmg"]) * Balance.mag_comp(GameState.weapon) * randf_range(0.9, 1.1) * (GameState.crit_mult() if crit else 1.0)
-		dmg *= _trait_mult(t)
-		if _god:
-			dmg *= 6.0  # debug screenshots: late kinds fall in a few shots
-		if t.is_boss:
-			dmg *= GameState.boss_damage_mult()
-		var to := _aim_point(t)
+	if w.has("cone"):
+		_flame_tick(z, w)
+	elif w.has("blast"):
+		_lob_grenade(from, z, w)
+	else:
+		var pellets := int(w["pellets"])
+		# Shotgun pellets spread over the target and up to two zombies near it.
+		var targets: Array[Zombie] = [z]
 		if pellets > 1:
-			to += Vector2(randf_range(-10, 10), randf_range(-8, 8))
-		Bullet.fire(_fx_layer, from, to, _on_bullet_hit.bind(t, dmg, crit, true))
-	_shake = maxf(_shake, 2.0 if pellets == 1 else 5.0)
+			for other in _zombies():
+				if other != z and targets.size() < 3 and other.position.distance_to(z.position) < 130.0 \
+						and FloorMap.line_clear(hero.position, other.position):
+					targets.append(other)
+		for i in pellets:
+			var t: Zombie = targets[0] if i < 3 or targets.size() == 1 else targets[1 + i % (targets.size() - 1)]
+			var crit := randf() < GameState.crit_chance()
+			var dmg := _round_dmg(t) * (GameState.crit_mult() if crit else 1.0)
+			var to := _aim_point(t)
+			if pellets > 1:
+				to += Vector2(randf_range(-10, 10), randf_range(-8, 8))
+			Bullet.fire(_fx_layer, from, to, _on_bullet_hit.bind(t, dmg, crit, true, w.has("pierce")))
+		if w.has("pierce"):
+			_pierce(z, w)
+		_shake = maxf(_shake, 2.0 if pellets == 1 else 5.0)
+		if w.has("pierce"):
+			_shake = maxf(_shake, 6.0)
 	_noise(hero.position, float(Balance.GUN_NOISE[GameState.weapon]) * GameState.shot_noise_mult())
+
+
+## One round's damage against z (before a headshot): attack, gun, trait,
+## boss bonus.
+func _round_dmg(t: Zombie) -> float:
+	var dmg := GameState.attack_power() * Balance.shot_mult(GameState.weapon) * randf_range(0.9, 1.1)
+	dmg *= _trait_mult(t)
+	if _god:
+		dmg *= 6.0  # debug screenshots: late kinds fall in a few shots
+	if t.is_boss:
+		dmg *= GameState.boss_damage_mult()
+	return dmg
+
+
+## Sniper: the round goes on through up to `pierce` zombies standing
+## behind the target on the same line (weaker), riot shields or not.
+func _pierce(first: Zombie, w: Dictionary) -> void:
+	var dir := (first.position - hero.position).normalized()
+	var reach := GameState.weapon_range()
+	var behind: Array = []
+	for o in _zombies():
+		if o == first:
+			continue
+		var v := o.position - hero.position
+		var along := v.dot(dir)
+		if along <= hero.position.distance_to(first.position) or along > reach:
+			continue
+		if absf(v.cross(dir)) > 22.0 * o.scale.x or not FloorMap.line_clear(first.position, o.position):
+			continue
+		behind.append([along, o])
+	behind.sort_custom(func(a, b): return a[0] < b[0])
+	for k in mini(int(w["pierce"]), behind.size()):
+		var o: Zombie = behind[k][1]
+		var dmg := _round_dmg(o) * float(w["pierce_mult"])
+		Bullet.fire(_fx_layer, _aim_point(first), _aim_point(o), _on_bullet_hit.bind(o, dmg, false, true, true))
+
+
+## Flamethrower: one tick burns every zombie in the cone in front.
+func _flame_tick(z: Zombie, w: Dictionary) -> void:
+	var reach := GameState.weapon_range()
+	var half := deg_to_rad(float(w["cone"]))
+	var aim := hero.aim_angle
+	_flame_fx(aim, reach, half)
+	for o in _zombies():
+		var v := o.position - hero.position
+		if v.length() > reach + 14.0 * o.scale.x or absf(angle_difference(aim, v.angle())) > half:
+			continue
+		if not FloorMap.line_clear(hero.position, o.position):
+			continue
+		if Balance.zombie_fireproof(o.kind):
+			if randf() < 0.15:
+				DamagePopup.spawn(_fx_layer, _aim_point(o) + Vector2(0, -40), "불 안 통함", Color("ffb347"))
+			continue
+		var dmg := _round_dmg(o)
+		_burns[o] = float(w["burn_time"])
+		var was_boss := o.is_boss
+		if randf() < 0.25:
+			DamagePopup.spawn(_fx_layer, _aim_point(o) + Vector2(randf_range(-10, 10), -40), Balance.format_num(dmg), Color("ffb347"))
+		# No stagger or knock-back per tick (that would pin them in place).
+		o.alert()
+		o.flash = 0.6
+		if o.take_dot(dmg):
+			_on_zombie_dead(o, was_boss)
+	if in_boss:
+		_emit_boss_update()
+
+
+## A short-lived fan of flame in front of the muzzle (a few flat
+## polygons; cheap on phones).
+func _flame_fx(aim: float, reach: float, half: float) -> void:
+	var from := view.hero_muzzle() if view else hero.muzzle_position()
+	var p := Polygon2D.new()
+	var pts := PackedVector2Array([Vector2.ZERO])
+	var n := 6
+	var r := reach * randf_range(0.85, 1.0)
+	for k in n + 1:
+		var a := aim - half * 0.8 + half * 1.6 * k / n
+		pts.append(Vector2.from_angle(a) * r * randf_range(0.8, 1.0))
+	p.polygon = pts
+	p.position = from
+	p.color = Color(1.0, randf_range(0.45, 0.6), 0.15, 0.55)
+	var core := Polygon2D.new()
+	core.polygon = PackedVector2Array([Vector2.ZERO, Vector2.from_angle(aim - half * 0.35) * r * 0.55, Vector2.from_angle(aim) * r * 0.7, Vector2.from_angle(aim + half * 0.35) * r * 0.55])
+	core.color = Color(1.0, 0.9, 0.5, 0.7)
+	p.add_child(core)
+	_fx_layer.add_child(p)
+	var t := p.create_tween()
+	t.tween_property(p, "modulate:a", 0.0, 0.2)
+	t.tween_callback(p.queue_free)
+
+
+func _process_gun_state(delta: float) -> void:
+	_since_shot += delta
+	var w := GameState.weapon_info()
+	if w.has("spin_time"):
+		if _since_shot < 0.8 and reload_left <= 0.0:
+			_spin = minf(_spin + delta / float(w["spin_time"]), 1.0)
+		else:
+			_spin = maxf(_spin - delta * 1.5, 0.0)
+	else:
+		_spin = 0.0
+	_process_burns(delta)
+
+
+## Burning zombies keep losing health for a few seconds.
+func _process_burns(delta: float) -> void:
+	if _burns.is_empty():
+		return
+	var w: Dictionary = Balance.WEAPONS["flame"]
+	var per_sec := GameState.attack_power() * float(w["burn_dps"])
+	for o in _burns.keys():
+		if not is_instance_valid(o) or not o.alive:
+			_burns.erase(o)
+			continue
+		_burns[o] = float(_burns[o]) - delta
+		if float(_burns[o]) <= 0.0:
+			_burns.erase(o)
+			continue
+		var was_boss: bool = o.is_boss
+		if o.take_dot(per_sec * delta * (GameState.boss_damage_mult() if was_boss else 1.0)):
+			_burns.erase(o)
+			_on_zombie_dead(o, was_boss)
+
+
+## Grenade pistol: the round arcs (over riot shields) and bursts where
+## the target stands; damage falls off to half at the edge.
+func _lob_grenade(from: Vector2, z: Zombie, w: Dictionary) -> void:
+	var at := z.position
+	var g := Polygon2D.new()
+	g.polygon = PackedVector2Array([Vector2(-4, 0), Vector2(0, -4), Vector2(4, 0), Vector2(0, 4)])
+	g.color = Color(0.55, 0.6, 0.45)
+	g.position = from
+	_fx_layer.add_child(g)
+	var dist := from.distance_to(at)
+	var time := clampf(dist / 650.0, 0.18, 0.5)
+	var t := g.create_tween()
+	t.tween_method(func(k: float) -> void:
+		g.position = from.lerp(at, k) + Vector2(0, -sin(k * PI) * dist * 0.35), 0.0, 1.0, time)
+	t.tween_callback(func() -> void:
+		g.queue_free()
+		# Too close: the round hardly arms (half damage), so it is never useless.
+		_gl_burst(at, float(w["blast"]) * GameState.blast_mult(), 0.5 if dist < float(w["min_range"]) else 1.0))
+
+
+func _gl_burst(at: Vector2, radius: float, scale := 1.0) -> void:
+	mine_exploded.emit(at)
+	Explosion.spawn(_fx_layer, at, radius)
+	_shake = maxf(_shake, 7.0)
+	for o in _zombies():
+		var d := o.position.distance_to(at)
+		if d > radius:
+			continue
+		var dmg := _round_dmg(o) * lerpf(1.0, 0.5, d / radius) * scale
+		DamagePopup.spawn(_fx_layer, _aim_point(o) + Vector2(0, -40), Balance.format_num(dmg), Color("ffb347"))
+		var was_boss := o.is_boss
+		if o.take_hit(dmg, at):
+			_on_zombie_dead(o, was_boss)
+	if in_boss:
+		_emit_boss_update()
 
 
 ## The equipped gun's trait against this zombie.
@@ -1789,10 +1968,14 @@ func _trait_mult(z: Zombie) -> float:
 		"shotgun":
 			var far := clampf(z.position.distance_to(hero.position) / GameState.weapon_range(), 0.0, 1.0)
 			return 1.0 - 0.6 * far / GameState.trait_scale()
+		"crossbow":
+			# Ambush: a zombie that has not noticed the survivor yet.
+			if not z.is_alert() and not z.is_boss:
+				return 1.0 + float(Balance.WEAPONS["crossbow"]["ambush"]) * GameState.trait_scale() + GameState.ambush_bonus()
 	return 1.0
 
 
-func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool) -> void:
+func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool, through_shield := false) -> void:
 	if not is_instance_valid(z) or not z.alive:
 		return
 	var at := _aim_point(z) + Vector2(0, -40)
@@ -1804,7 +1987,7 @@ func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool) -> void:
 		DamagePopup.spawn(_fx_layer, at, Balance.format_num(dmg), Color.WHITE if from_hero else Color("c8c8cc"))
 	_spark(_aim_point(z))
 	var was_boss := z.is_boss
-	if z.kind == "riot" and _shield_faces(z, hero.position if from_hero else turret.position):
+	if z.kind == "riot" and not through_shield and _shield_faces(z, hero.position if from_hero else turret.position):
 		dmg *= 1.0 - float(Balance.ZOMBIE_KINDS["riot"]["shield"])
 		DamagePopup.spawn(_fx_layer, at + Vector2(0, -22), "막힘", Color("8fa6d8"))
 	var killed := z.take_hit(dmg, hero.position)

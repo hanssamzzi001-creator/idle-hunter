@@ -94,6 +94,9 @@ func show_gun(key: String, part_levels: Dictionary, grade := -1) -> void:
 ## Names for what each part looks like now, for the detail window.
 static func part_look(gun_key: String, slot: String, lv: int) -> String:
 	var v := variants({slot: lv})
+	var own := _own_look(gun_key, slot, v)
+	if own != "":
+		return own
 	match slot:
 		"weapon":
 			return ["표준 총열", "보정기", "롱 배럴 + 제퇴기"][v["barrel"]]
@@ -107,4 +110,31 @@ static func part_look(gun_key: String, slot: String, lv: int) -> String:
 			return ["기본 가늠자", "레드닷", "홀로그램", "대형 도트" if gun_key == "pistol" else "4배율 스코프"][v["scope"]]
 		"silencer":
 			return ["없음", "소형 소음기", "중형 소음기", "대형 소음기"][v["sil"]]
+	return ""
+
+
+## Looks for the parts of the newer guns (석궁 / 경기관총 / 화염방사기 /
+## 유탄 권총); "" = the usual names.
+static func _own_look(gun_key: String, slot: String, v: Dictionary) -> String:
+	match [gun_key, slot]:
+		["crossbow", "weapon"]:
+			return ["나무 활대", "합판 활대", "카본 활대"][v["barrel"]]
+		["crossbow", "gloves"]:
+			return ["볼트 1발", "빠른 장전 레버", "크랭크 장전기"][v["mag"]]
+		["crossbow", "silencer"]:
+			return ["없음", "강철 화살촉", "날개 화살촉", "관통 화살촉"][v["sil"]]
+		["lmg", "gloves"]:
+			return ["탄띠 80발", "탄띠 상자", "대형 탄띠 상자"][v["mag"]]
+		["flame", "weapon"]:
+			return ["표준 노즐", "고압 노즐", "이중 노즐"][v["barrel"]]
+		["flame", "gloves"]:
+			return ["연료통", "대형 연료통", "이중 연료통"][v["mag"]]
+		["flame", "ring"]:
+			return ["기본 분사관", "연장 분사관", "가압 분사관", "장거리 분사관"][v["scope"]]
+		["gl", "gloves"]:
+			return ["탄 주머니", "탄 띠", "속사 장전기"][v["mag"]]
+		["gl", "ring"]:
+			return ["충격 신관", "근접 신관", "공중 폭발 신관", "확산 신관"][v["scope"]]
+		["sniper", "ring"]:
+			return ["기본 가늠자", "4배율 스코프", "8배율 스코프", "12배율 스코프"][v["scope"]]
 	return ""

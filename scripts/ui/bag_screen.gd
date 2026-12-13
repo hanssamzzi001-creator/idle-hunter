@@ -422,7 +422,8 @@ func _stat_bar(it: Dictionary, slot: String, y: float) -> Control:
 	UiKit.place(row, Vector2(24, y), Vector2(624, STAT_ROW_H))
 	if _part != "" and not picked:
 		row.modulate.a = 0.45
-	var name: String = {"weapon": "피해", "gloves": "장탄·장전", "ring": "조준", "silencer": "총소리"}[slot]
+	var name: String = {"weapon": "피해", "gloves": "장탄·장전", "ring": "조준", "silencer": "총소리",
+		"ambush": "기습", "reach": "사거리", "blast": "폭발 범위"}[Balance.part_role(key, slot)]
 	var col: Color = {"weapon": Color("ff8a65"), "gloves": Color("ffd54f"), "ring": Color("4fc3f7"), "silencer": Color("b39ddb")}[slot]
 	var nl := UiKit.label(name, 19, UiKit.WHITE)
 	nl.position = Vector2(0, 2)
@@ -459,6 +460,13 @@ func _stat_bar(it: Dictionary, slot: String, y: float) -> Control:
 
 ## The value a part gives at a level, as shown on the card.
 func _stat_text(key: String, slot: String, lv: int, it: Dictionary) -> String:
+	match Balance.part_role(key, slot):
+		"ambush":
+			return "+%d%%" % roundi(lv * Balance.AMBUSH_PER_LEVEL * 100.0)
+		"reach":
+			return "+%d%%" % roundi(minf(lv * Balance.REACH_PER_LEVEL, Balance.REACH_CAP) * 100.0)
+		"blast":
+			return "+%d%%" % roundi(minf(lv * Balance.BLAST_PER_LEVEL, Balance.BLAST_CAP) * 100.0)
 	match slot:
 		"weapon":
 			return "+%d%%" % roundi(lv * Balance.BARREL_DMG_PER_LEVEL * 100.0)
@@ -507,7 +515,7 @@ func _build_row(y: float) -> void:
 		for n in Balance.GUN_PARTS.size():
 			var slot: String = Balance.GUN_PARTS[n]
 			var gp := _gun_for_parts()
-			var b := _row_tile(names[slot][0], "%s\nLv.%d / %d" % [names[slot][1], int(GameState.gun_parts(gp)[slot]), GameState.part_cap(gp)], slot == _part)
+			var b := _row_tile(names[slot][0], "%s\nLv.%d / %d" % [Balance.part_name(str(gp.get("type", "rifle")), slot), int(GameState.gun_parts(gp)[slot]), GameState.part_cap(gp)], slot == _part)
 			UiKit.place(b, at(24 + n * 172, y), Vector2(156, 90))
 			b.pressed.connect(_pick_part.bind(slot))
 			_row.add_child(b)
@@ -660,7 +668,7 @@ func _build_action(it: Dictionary) -> void:
 		var cost := gs.upgrade_cost(_part, gid)
 		var need := gs.upgrade_scrap_cost(_part, gid)
 		var maxed := lv >= gs.part_cap(_gun_for_parts())
-		var short: String = {"weapon": "총열", "gloves": "탄창", "ring": "조준경", "silencer": "소음기"}[_part]
+		var short: String = Balance.part_name(str(_gun_for_parts().get("type", "rifle")), _part)
 		var top := lv >= Balance.EQUIP_MAX_LEVEL or int(_gun_for_parts()["grade"]) >= Balance.GRADE_LETTERS.size() - 1
 		action.text = ("%s 최고" % short if top else "%s 상한 · 합성으로 등급 업" % short) if maxed else "%s 강화 · 고철 %d · %s G" % [short, need, Balance.format_num(cost)]
 		action.disabled = maxed or gs.gold < cost or gs.scrap < need

@@ -964,6 +964,11 @@ const GRIPS := {
 	"smg": [Vector3(0.0, -0.06, -0.1), Vector3(0.0, -0.02, -0.36)],
 	"shotgun": [Vector3(0.0, -0.04, 0.06), Vector3(0.0, -0.06, -0.46)],
 	"rifle": [Vector3(0.0, -0.07, -0.04), Vector3(0.0, -0.03, -0.4)],
+	"crossbow": [Vector3(0.0, -0.07, -0.02), Vector3(0.0, -0.03, -0.34)],
+	"lmg": [Vector3(0.0, -0.08, -0.04), Vector3(0.0, -0.04, -0.42)],
+	"sniper": [Vector3(0.0, -0.07, -0.02), Vector3(0.0, -0.03, -0.42)],
+	"flame": [Vector3(0.0, -0.06, 0.04), Vector3(0.0, -0.05, -0.36)],
+	"gl": [Vector3(0.0, -0.09, -0.22), Vector3(0.0, -0.08, -0.36)],
 }
 var _helmet_tier := -1
 var _vest_tier := -1
@@ -1016,6 +1021,40 @@ func _build_gun_mesh() -> void:
 			_box(Vector3(0.075, 0.06, 0.16), Vector3(0, -0.03, -0.46), dark, _gun)
 			_box(Vector3(0.07, 0.11, 0.24), Vector3(0, -0.01, 0.2), dark, _gun)
 			tip = -0.7
+		"crossbow":
+			var wood := _mat(Color("5a3b24"), 0.7)
+			_box(Vector3(0.06, 0.07, 0.6), Vector3(0, 0.0, -0.14), wood, _gun)
+			_box(Vector3(0.46, 0.03, 0.04), Vector3(0, 0.03, -0.46), dark, _gun)  # bow limbs
+			_box(Vector3(0.44, 0.008, 0.008), Vector3(0, 0.035, -0.36), _mat(Color("d8d2c0"), 0.8), _gun)  # string
+			_box(Vector3(0.04, 0.12, 0.05), Vector3(0, -0.08, -0.06), wood, _gun)
+			tip = -0.5
+		"lmg":
+			_box(Vector3(0.08, 0.11, 0.7), Vector3(0, 0.02, -0.18), metal, _gun)
+			_box(Vector3(0.05, 0.05, 0.3), Vector3(0, 0.03, -0.66), metal, _gun)
+			_box(Vector3(0.1, 0.14, 0.14), Vector3(0, -0.11, -0.2), dark, _gun)  # ammo box
+			_box(Vector3(0.015, 0.18, 0.015), Vector3(0.04, -0.09, -0.6), dark, _gun)  # bipod
+			_box(Vector3(0.015, 0.18, 0.015), Vector3(-0.04, -0.09, -0.6), dark, _gun)
+			_box(Vector3(0.07, 0.11, 0.22), Vector3(0, 0.0, 0.26), dark, _gun)
+			tip = -0.82
+		"sniper":
+			_box(Vector3(0.055, 0.08, 0.7), Vector3(0, 0.02, -0.12), metal, _gun)
+			_box(Vector3(0.035, 0.035, 0.36), Vector3(0, 0.03, -0.64), metal, _gun)
+			_box(Vector3(0.05, 0.06, 0.26), Vector3(0, 0.1, -0.18), dark, _gun)  # scope
+			_box(Vector3(0.05, 0.12, 0.05), Vector3(0, -0.08, -0.04), dark, _gun)
+			_box(Vector3(0.06, 0.12, 0.24), Vector3(0, -0.01, 0.26), dark, _gun)
+			tip = -0.84
+		"flame":
+			_box(Vector3(0.05, 0.05, 0.78), Vector3(0, 0.03, -0.3), metal, _gun)  # wand
+			_box(Vector3(0.09, 0.09, 0.08), Vector3(0, 0.03, -0.68), dark, _gun)  # nozzle
+			_box(Vector3(0.1, 0.16, 0.2), Vector3(0, -0.1, -0.16), _mat(Color("8a2a1e"), 0.6), _gun)  # fuel tank
+			_box(Vector3(0.04, 0.12, 0.05), Vector3(0, -0.07, 0.02), dark, _gun)
+			_box(Vector3(0.06, 0.08, 0.18), Vector3(0, 0.0, 0.18), dark, _gun)
+			tip = -0.74
+		"gl":
+			_box(Vector3(0.1, 0.1, 0.3), Vector3(0, 0.03, -0.36), metal, _gun)  # fat barrel
+			_box(Vector3(0.06, 0.08, 0.16), Vector3(0, -0.01, -0.18), dark, _gun)
+			_box(Vector3(0.045, 0.12, 0.05), Vector3(0, -0.08, -0.2), dark, _gun)
+			tip = -0.52
 		_:
 			_box(Vector3(0.06, 0.09, 0.62), Vector3(0, 0.02, -0.16), metal, _gun)
 			_box(Vector3(0.04, 0.04, 0.22), Vector3(0, 0.03, -0.56), metal, _gun)

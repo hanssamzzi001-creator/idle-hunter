@@ -183,6 +183,40 @@ func _debug_args() -> void:
 				GameState.items.append(it)
 				GameState.note_gear(it, false)
 		GameState.changed.emit()
+	for a in args:
+		if a.begins_with("gun="):
+			# Hold a gun of this type: -- gun=sniper [ggrade=4] (part levels kept).
+			var key := a.substr(4)
+			var gg := 3
+			for b in args:
+				if b.begins_with("ggrade="):
+					gg = int(b.substr(7))
+			if Balance.WEAPONS.has(key):
+				var it := GameState.new_item("gun", key, gg, 12)
+				for p in Balance.GUN_PARTS:
+					it["parts"][p] = int(GameState.equip[p])
+				GameState.items.append(it)
+				GameState.max_stage = maxi(GameState.max_stage, int(Balance.WEAPONS[key]["unlock"]))
+				GameState.equip_item(int(it["id"]))
+				GameState.changed.emit()
+		if a.begins_with("snap="):
+			# Save a screenshot after a few seconds and quit: -- snap=/tmp/a.png [snapat=6]
+			var at := 6.0
+			for b in args:
+				if b.begins_with("snapat="):
+					at = float(b.substr(7))
+			var path := a.substr(5)
+			get_tree().create_timer(at).timeout.connect(func() -> void:
+				get_viewport().get_texture().get_image().save_png(path)
+				get_tree().quit())
+	if "newguns" in args:
+		# One of each newer gun type, mixed grades (bag picture check).
+		for k in ["crossbow", "lmg", "sniper", "flame", "gl"]:
+			for g in [0, 2, 4, 6, 8]:
+				var it := GameState.new_item("gun", k, g, 1)
+				GameState.items.append(it)
+				GameState.note_gear(it, false)
+		GameState.changed.emit()
 	if "ending" in args:
 		_show_ending_popup()
 	if "rebirthnow" in args:
