@@ -807,7 +807,7 @@ func _test_retention() -> void:
 	var daily: Node = root.get_node("Daily")
 	guide.reset()
 	check(not guide.is_open("bag") and not guide.is_open("char"), "guide: menus start locked")
-	check(guide.text() == "스틱을 밀어서 움직여 보세요", "guide: first step is moving")
+	check(guide.text() == "스틱을 밀어 움직이기", "guide: first step is moving")
 	check(not guide.is_ready() and guide.claim() == "", "guide: not ready before moving")
 	guide.note_moved()
 	var gold0: float = gs.gold

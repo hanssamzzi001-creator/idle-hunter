@@ -262,7 +262,7 @@ func _debug_args() -> void:
 	for a in args:
 		if a.begins_with("guide="):
 			Guide.step = int(a.substr(6))
-			Guide.opened = []
+			Guide.opened = Guide.opened.filter(func(f: String) -> bool: return f.begins_with("skill:"))
 			for i in mini(Guide.step, Guide.STEPS.size()):
 				if Guide.STEPS[i].has("open"):
 					Guide.opened.append(Guide.STEPS[i]["open"])

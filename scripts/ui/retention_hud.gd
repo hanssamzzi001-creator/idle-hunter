@@ -12,12 +12,14 @@ extends Control
 signal open_feature(feature: String)
 signal open_settings
 
-const BAR_POS := Vector2(14, 188)
-const BAR_SIZE := Vector2(524, 86)
-const COL_X := 52.0
-const COL_Y := 330.0
-const COL_STEP := 88.0
-const COL_D := 70.0
+## One slim line beside the kill count (이드: the first, two-line box
+## covered the field), in the strip the kill count already uses.
+const BAR_POS := Vector2(196, 124)
+const BAR_SIZE := Vector2(346, 46)
+const COL_X := 46.0
+const COL_Y := 218.0
+const COL_STEP := 74.0
+const COL_D := 62.0
 
 var main: Node
 var _bar: Button
@@ -83,25 +85,26 @@ func _build_bar() -> void:
 	_bar.set_meta("no_click", true)
 	_bar.pressed.connect(_on_bar)
 	add_child(_bar)
-	_bar_title = UiKit.label("", 17, UiKit.ACCENT)
-	UiKit.place(_bar_title, Vector2(18, 7), Vector2(300, 22))
+	_bar_title = UiKit.label("", 15, UiKit.ACCENT)
+	_bar_title.visible = false
 	_bar.add_child(_bar_title)
-	_bar_text = UiKit.label("", 24)
+	_bar_text = UiKit.label("", 19)
 	_bar_text.clip_text = true
-	UiKit.place(_bar_text, Vector2(18, 30), Vector2(370, 34))
+	_bar_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	UiKit.place(_bar_text, Vector2(14, 0), Vector2(236, 42))
 	_bar.add_child(_bar_text)
 	_bar_prog = ProgressBar.new()
 	_bar_prog.show_percentage = false
 	_bar_prog.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bar_prog.add_theme_stylebox_override("background", UiKit.box(Color("2e2e34"), 3, 0))
-	_bar_prog.add_theme_stylebox_override("fill", UiKit.box(UiKit.ACCENT, 3, 0))
-	UiKit.place(_bar_prog, Vector2(18, 70), Vector2(370, 6))
+	_bar_prog.add_theme_stylebox_override("background", UiKit.box(Color(1, 1, 1, 0.12), 2, 0))
+	_bar_prog.add_theme_stylebox_override("fill", UiKit.box(UiKit.ACCENT, 2, 0))
+	UiKit.place(_bar_prog, Vector2(14, 38), Vector2(318, 3))
 	_bar.add_child(_bar_prog)
-	_bar_reward = UiKit.label("", 19, UiKit.GOLD)
-	_bar_reward.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_bar_reward = UiKit.label("", 16, UiKit.GOLD)
+	_bar_reward.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_bar_reward.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_bar_reward.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UiKit.place(_bar_reward, Vector2(400, 12), Vector2(112, 62))
+	_bar_reward.clip_text = true
+	UiKit.place(_bar_reward, Vector2(240, 0), Vector2(94, 42))
 	_bar.add_child(_bar_reward)
 
 
@@ -118,7 +121,7 @@ func _on_bar() -> void:
 
 func _style_bar(ready: bool) -> void:
 	for st in ["normal", "hover", "pressed"]:
-		var sb := UiKit.box(Color(0.05, 0.05, 0.06, 0.86) if not ready else Color(UiKit.ACCENT, 0.28 if st != "pressed" else 0.45), 18, 0, 3, UiKit.ACCENT)
+		var sb := UiKit.box(Color(0, 0, 0, 0.55) if not ready else Color(UiKit.ACCENT, 0.75 if st != "pressed" else 0.95), 23, 0, 2 if ready else 0, UiKit.GOLD)
 		_bar.add_theme_stylebox_override(st, sb)
 	_bar.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 
@@ -127,15 +130,21 @@ func _style_bar(ready: bool) -> void:
 
 func _build_column() -> void:
 	for spec in [["attend", "calendar", "출석"], ["daily", "list", "미션"], ["settings", "gear", "설정"]]:
-		var b := UiKit.round_button(spec[1], spec[2], COL_D)
-		b.icon = UiKit.icon(spec[1], int(COL_D * 0.36), UiKit.WHITE, 2.0)
-		b.add_theme_font_size_override("font_size", 15)
+		# Icon + a tiny caption drawn as its own label, so the circle keeps
+		# its size (the button's own text made it grow into an oval).
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
 		for st in ["normal", "hover", "pressed"]:
-			var sb := b.get_theme_stylebox(st) as StyleBoxFlat
-			sb.content_margin_top = COL_D * 0.14
-			sb.content_margin_bottom = 0
-			sb.set_border_width_all(3)
-		b.size = Vector2(COL_D, COL_D)
+			b.add_theme_stylebox_override(st, UiKit.box(Color(0.04, 0.04, 0.05, 0.6) if st != "pressed" else Color(UiKit.ACCENT, 0.5), int(COL_D / 2.0), 0, 3, UiKit.WHITE))
+		b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		UiKit.place(b, Vector2.ZERO, Vector2(COL_D, COL_D))
+		var ic := UiKit.art_rect(UiKit.icon(spec[1], 24, UiKit.WHITE, 2.0), 24)
+		ic.position = Vector2((COL_D - 24) / 2.0, 9)
+		b.add_child(ic)
+		var cap := UiKit.label(spec[2], 13)
+		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		UiKit.place(cap, Vector2(0, 34), Vector2(COL_D, 18))
+		b.add_child(cap)
 		add_child(b)
 		_col[spec[0]] = b
 		if spec[0] != "settings":
@@ -196,8 +205,7 @@ func refresh() -> void:
 		return
 	var ready := Guide.is_ready()
 	_style_bar(ready)
-	_bar_title.text = Guide.title() + ("  ·  완료!" if ready else "")
-	_bar_title.add_theme_color_override("font_color", UiKit.GOLD if ready else UiKit.ACCENT)
+	_bar_title.text = Guide.title()
 	var s := Guide.current()
 	var t := Guide.text()
 	if Guide.show_count() and not ready:
@@ -205,9 +213,9 @@ func refresh() -> void:
 	_bar_text.text = t
 	_bar_prog.max_value = float(s["goal"])
 	_bar_prog.value = float(Guide.progress())
-	_bar_reward.text = "받기!" if ready else _short_reward(s["reward"])
+	_bar_reward.text = "받기 ›" if ready else _short_reward(s["reward"])
 	_bar_reward.add_theme_color_override("font_color", UiKit.WHITE if ready else UiKit.GOLD)
-	_bar_reward.add_theme_font_size_override("font_size", 26 if ready else 18)
+	_bar_reward.add_theme_font_size_override("font_size", 20 if ready else 16)
 	_bar.visible = hud_on and not _in_boss
 	# Left column: shown once open.
 	var y := COL_Y
@@ -257,7 +265,7 @@ func _point_pos(p: String) -> Vector2:
 		"stick":
 			return UiKit.STICK_CENTER + Vector2(10, 10)
 		"bar":
-			return BAR_POS + Vector2(BAR_SIZE.x - 60, BAR_SIZE.y - 10)
+			return BAR_POS + Vector2(BAR_SIZE.x - 40, BAR_SIZE.y - 6)
 	var b := _menu_button(p)
 	if b and b.visible:
 		return b.position + b.size / 2.0 + Vector2(6, 8)

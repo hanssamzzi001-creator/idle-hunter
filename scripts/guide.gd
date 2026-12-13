@@ -30,7 +30,7 @@ const CARDS := {
 ## Scripted steps: text, kind of check, goal, reward (Daily reward dict),
 ## feature it opens when claimed, button the finger points at.
 const STEPS := [
-	{"text": "스틱을 밀어서 움직여 보세요", "check": "move", "goal": 1, "reward": {"hunt": 2}, "point": "stick"},
+	{"text": "스틱을 밀어 움직이기", "check": "move", "goal": 1, "reward": {"hunt": 2}, "point": "stick"},
 	{"text": "좀비 %d마리 처치", "check": "kills", "goal": 10, "reward": {"hunt": 3}, "open": "char"},
 	{"text": "캐릭터에서 능력치 올리기", "check": "stat", "goal": 1, "reward": {"hunt": 3}, "point": "char"},
 	{"text": "첫 보스 처치", "check": "bosses", "goal": 1, "reward": {"box": false}, "open": "bag"},
