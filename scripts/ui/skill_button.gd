@@ -21,6 +21,7 @@ func _init(skill_key: String, b: Battle, d: float) -> void:
 	for st in ["normal", "hover", "pressed", "disabled", "focus"]:
 		add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	pressed.connect(_on_pressed)
+	set_meta("no_click", true)
 
 
 func _ready() -> void:

@@ -647,6 +647,7 @@ func _alert(z: Zombie, spread := true) -> void:
 			if o != z and not o.is_alert() and not o.lurking and o.position.distance_to(z.position) <= Balance.ALERT_SPREAD \
 					and FloorMap.line_clear(o.position, z.position):
 				_alert(o, false)
+	Sfx.play("zombie_alert", -3.0 if ambush else -8.0)
 	if ambush:
 		DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -60), "크아악!", Color("ff3a40"), true)
 		if z.position.distance_to(hero.position) < 400.0:
@@ -670,6 +671,8 @@ func _on_zombie_attack(z: Zombie) -> void:
 	dmg *= GameState.damage_taken_mult(z.lunge > 0.0)
 	_hero_hp -= dmg
 	hero.hurt()
+	Sfx.play("hurt")
+	Settings.buzz(40)
 	_shake = maxf(_shake, 5.0)
 	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -60), Balance.format_num(dmg), Color("ff6b6b"))
 	if _hero_hp <= 0.0:
@@ -968,7 +971,8 @@ func _start_reload() -> void:
 	if reload_left > 0.0:
 		return
 	reload_left = Balance.reload_time(GameState.weapon, int(GameState.equip["gloves"])) * GameState.reload_mult()
-	if mag_size() > 2:  # single-shot guns reload after every round: no caption spam
+	if mag_size() > 2:
+		Sfx.play("reload")  # single-shot guns reload after every round: no caption spam
 		DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87), true)
 
 
@@ -1547,6 +1551,7 @@ func _move_manual(delta: float) -> bool:
 	hero.running = true
 	hero.in_cover = false
 	_running = run
+	Guide.note_moved()
 	return true
 
 
@@ -1769,6 +1774,7 @@ func _aim_point(z: Zombie) -> Vector2:
 func _fire_at(z: Zombie) -> void:
 	var w := GameState.weapon_info()
 	hero.shoot()
+	Sfx.play("shot_" + GameState.weapon)
 	ammo -= 1
 	if ammo <= 0:
 		_start_reload()
@@ -2035,6 +2041,8 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	if GameState.set_rush():
 		_rush_left = Balance.SET_RUSH_TIME
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
+	Sfx.play("zombie_die")
+	Sfx.play("coin")
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)
 	# Codex: the first kill of a kind adds it to the 도감.
 	var entry := ("boss_tank" if z.boss_kind == Balance.BOSS_TANK["name"] else "boss_charger") if was_boss else z.kind
@@ -2188,7 +2196,7 @@ func _hit_stop(duration: float) -> void:
 
 func _update_shake(delta: float) -> void:
 	if _shake > 0.0:
-		position = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * _shake
+		position = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * _shake * Settings.shake_mult()
 		_shake = move_toward(_shake, 0.0, delta * 60.0)
 	else:
 		position = Vector2.ZERO

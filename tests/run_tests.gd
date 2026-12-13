@@ -29,6 +29,7 @@ func _initialize() -> void:
 	_test_rebirth()
 	_test_one_hand_layout()
 	_test_armor_sets()
+	_test_retention()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -799,3 +800,69 @@ func _test_armor_sets() -> void:
 	check(str(b2["type"]) == "scout" and int(b2["grade"]) == 1, "merged knee keeps its set")
 	st.free()
 	old.free()
+
+
+## Guide steps, feature unlocks, daily missions and attendance (autoloads).
+func _test_retention() -> void:
+	var gs: Node = root.get_node("GameState")
+	var guide: Node = root.get_node("Guide")
+	var daily: Node = root.get_node("Daily")
+	guide.reset()
+	check(not guide.is_open("bag") and not guide.is_open("char"), "guide: menus start locked")
+	check(guide.text() == "스틱을 밀어서 움직여 보세요", "guide: first step is moving")
+	check(not guide.is_ready() and guide.claim() == "", "guide: not ready before moving")
+	guide.note_moved()
+	var gold0: float = gs.gold
+	check(guide.is_ready() and guide.claim() != "" and gs.gold > gold0, "guide: move step pays gold")
+	for i in 10:
+		gs.record_kill("walker")
+	check(guide.is_ready(), "guide: 10 kills done")
+	guide.claim()
+	check(guide.is_open("char"), "guide: kills step opens 캐릭터")
+	# Walk every scripted step with its goal faked.
+	var guard := 0
+	while not guide.done() and guard < 40:
+		guard += 1
+		var s: Dictionary = guide.current()
+		match str(s["check"]):
+			"stat":
+				gs.stats["atk"] = int(gs.stats["atk"]) + 1
+			"bosses":
+				gs.record_kill("boss_tank")
+			"upgrades":
+				gs.bump("upgrades")
+			"stage":
+				gs.max_stage = maxi(gs.max_stage, int(s["goal"]))
+			"attend":
+				daily.claim_attend()
+			"camp":
+				gs.defenses["wall"] = int(gs.defenses["wall"]) + 1
+			"mission":
+				daily.claimed.append("kills")
+		guide.claim()
+	check(guide.done(), "guide: all scripted steps can be finished (%d)" % guide.step)
+	for f in guide.FEATURES:
+		check(guide.is_open(f), "guide: %s open after the script" % f)
+	check(int(guide.current()["goal"]) > gs.max_stage, "guide: endless stage goal ahead of the best stage")
+	# Daily missions: points, chests, reset per day.
+	daily.day = ""
+	daily._roll_day()
+	check(daily.points() == 0 and daily.missions_ready() == 0, "daily: fresh day empty")
+	for i in 200:
+		gs.record_kill("walker")
+	check(daily.mission_done(daily.MISSIONS[0]), "daily: 200 kills counted from the day's start")
+	check(daily.claim_mission("kills") != "" and daily.points() == 20, "daily: mission pays 20 points")
+	check(daily.claim_mission("kills") == "", "daily: no double claim")
+	daily.claimed.append("bosses")
+	check(daily.chest_ready(0) and daily.claim_chest(0) != "" and not daily.chest_ready(0), "daily: 40-point chest once")
+	# Attendance: one claim a day, a missed day does not reset the loop.
+	daily.att_count = 3
+	daily.att_last = "2000-01-01"
+	check(daily.attend_ready() and daily.attend_index() == 3, "attend: day 4 next after a gap")
+	var n0: int = gs.items.size()
+	daily.att_count = 2
+	daily.claim_attend()
+	check(gs.items.size() == n0 + 1 or n0 >= Balance.BAG_MAX, "attend: day 3 gives a gear box")
+	check(not daily.attend_ready() and daily.claim_attend() == "", "attend: once a day")
+	daily.reset()
+	guide.reset()
