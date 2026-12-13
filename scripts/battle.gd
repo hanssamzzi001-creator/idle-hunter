@@ -94,6 +94,7 @@ var _stick_draw: Node2D
 var _range_ring: Node2D
 var _lock_mark: Node2D
 var _lock_lost := 0.0
+var _edge_arrow: Node2D
 var _flee_debug := "flee" in OS.get_cmdline_user_args()
 var _flee_t := 0.0
 ## True while the laser sight lies on the target (the gun may fire).
@@ -143,6 +144,11 @@ func _ready() -> void:
 
 	_fx_layer = Node2D.new()
 	_world2d.add_child(_fx_layer)
+	_edge_arrow = Node2D.new()
+	_edge_arrow.top_level = true
+	_edge_arrow.z_index = 9
+	_edge_arrow.draw.connect(_draw_edge_arrow)
+	add_child(_edge_arrow)
 	_lock_mark = Node2D.new()
 	_lock_mark.draw.connect(_draw_lock)
 	# The lock brackets are not shown (이드: not needed); the laser shows the target.
@@ -349,7 +355,7 @@ func _scr(p: Vector2) -> Vector2:
 ## Camera zoom: 1 shows the floor at its base scale; higher brings the
 ## survivor closer (debug "-- zoom=1.25"). Everything zooms about the
 ## middle of the screen, VIEW_C.
-static var zoom := 1.0
+static var zoom := 1.25  # 이드 chose 1.25x (2026-12-13)
 const VIEW_C := Vector2(360, 640)
 
 
@@ -378,6 +384,8 @@ func _follow(delta: float, snap := false) -> void:
 
 
 func _process(delta: float) -> void:
+	if _edge_arrow:
+		_edge_arrow.queue_redraw()
 	_update_shake(delta)
 	_follow(delta)
 	_range_ring.queue_redraw()
@@ -1583,6 +1591,31 @@ func _lock_holds(delta: float) -> bool:
 		if _lock_lost > Balance.LOCK_LOS_GRACE:
 			return false
 	return true
+
+
+## Zoomed in, a locked target at the edge of the gun's reach can be off
+## screen: a small red arrow at the screen edge points to it.
+func _draw_edge_arrow() -> void:
+	var z := _target
+	if z == null or not is_instance_valid(z) or not z.alive or _hide_left > 0.0:
+		return
+	var sp := to_screen(z.position)
+	var box := Rect2(Vector2(24, AREA_TOP + 24), Vector2(720 - 48, 1130 - AREA_TOP - 24))
+	if box.has_point(sp):
+		return
+	var c := to_screen(hero.position)
+	var d := (sp - c).normalized()
+	# Where the line from the survivor to the target leaves the box.
+	var t := INF
+	if d.x != 0.0:
+		t = minf(t, ((box.end.x if d.x > 0.0 else box.position.x) - c.x) / d.x)
+	if d.y != 0.0:
+		t = minf(t, ((box.end.y if d.y > 0.0 else box.position.y) - c.y) / d.y)
+	var tip := c + d * t
+	var side := d.orthogonal()
+	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() / 150.0)
+	_edge_arrow.draw_colored_polygon(PackedVector2Array([tip, tip - d * 26.0 + side * 13.0, tip - d * 26.0 - side * 13.0]),
+		Color(0.95, 0.15, 0.17, 0.9 * pulse))
 
 
 ## Red corner brackets around the locked target.
