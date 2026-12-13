@@ -196,6 +196,7 @@ func refresh() -> void:
 	var ready := Guide.is_ready()
 	_style_bar(ready)
 	_bar_title.text = Guide.title() + ("  ·  완료!" if ready else "")
+	_bar_title.add_theme_color_override("font_color", UiKit.GOLD if ready else UiKit.ACCENT)
 	var s := Guide.current()
 	var t := Guide.text()
 	if Guide.show_count() and not ready:
