@@ -386,7 +386,7 @@ func _build_hud() -> void:
 	var y := 1222.0
 	_char_button = _hud_button("person", "캐릭터", Vector2(56, y), 78)
 	_bag_button = _hud_button("bag", "가방", Vector2(148, y), 78)
-	_defense_button = _hud_button("shield", "방어", Vector2(240, y), 78)
+	_defense_button = _hud_button("shield", "진지", Vector2(240, y), 78)
 	_points_badge = UiKit.badge(_char_button)
 	_mode_button = Button.new()
 	UiKit.place(_mode_button, Vector2(648 - 40, 938 - 40), Vector2(80, 80))

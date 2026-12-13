@@ -382,7 +382,7 @@ const REBIRTH_SHOP := {
 	"exp": {"name": "경험치", "per": 0.10, "cost": "pct", "max": 0, "fmt": "경험치 +%d%%"},
 	"start": {"name": "시작 스테이지", "per": 5, "cost": 3, "max": 0, "fmt": "%d스테이지에서 시작"},
 	"cd": {"name": "스킬 쿨타임", "per": 0.02, "cost": 1, "max": 15, "fmt": "쿨타임 -%d%%"},
-	"camp": {"name": "거점 시작 레벨", "per": 1, "cost": 1, "max": 20, "fmt": "방어 시설 +%d레벨로 시작"},
+	"camp": {"name": "진지 시작 레벨", "per": 1, "cost": 1, "max": 20, "fmt": "진지 +%d레벨로 시작"},
 	"keep": {"name": "보관함", "per": 1, "cost": [15, 30], "max": 2, "fmt": "장비 %d개 유지"},
 }
 

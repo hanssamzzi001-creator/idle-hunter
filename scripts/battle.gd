@@ -691,7 +691,7 @@ func _on_wall_broke() -> void:
 # faces where the zombies come from, the wire goes across the doorway or
 # passage they come through, the turret stands beside the survivor against
 # the nearest wall, and mines go on the routes in. Levels are bought with
-# gold in the 방어 menu; everything built works all the time.
+# gold in the 진지 menu; everything built works all the time.
 
 var _mine_spots: Array[Vector2] = []
 ## The floor's camp: the entrance spot every floor starts from. The

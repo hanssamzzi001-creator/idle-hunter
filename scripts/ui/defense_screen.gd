@@ -1,6 +1,6 @@
 class_name DefenseScreen
 extends MenuScreen
-## 방어: the four room defenses as tiles; the selected one is built or
+## 진지: the four room defenses as tiles; the selected one is built or
 ## upgraded with the big action button.
 
 var _rows := {}
@@ -9,10 +9,10 @@ var _selected := "wall"
 
 func _init() -> void:
 	super()
-	var title := UiKit.label("방어 시설", 32)
+	var title := UiKit.label("진지", 32)
 	title.position = at(40, 130)
 	add_child(title)
-	var sub := UiKit.label("방마다 설치 · 골드로 건설과 강화", 22, UiKit.DIM)
+	var sub := UiKit.label("층마다 거점에 설치 · 골드로 건설과 강화", 22, UiKit.DIM)
 	sub.position = at(40, 178)
 	add_child(sub)
 	var n := 0
