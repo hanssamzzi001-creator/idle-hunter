@@ -60,11 +60,11 @@ const GUNS := {
 static var _cache := {}
 
 
-## Rendered armor picture for an item kind (helmet / armor / boots): every
+## Rendered armor picture for an item kind (any of Balance.ARMOR_PARTS): every
 ## grade has its own look (work gear -> police -> army -> special forces ->
 ## exosuit -> future suit), pre-rendered from CC0 models.
 static func armor_art(kind: String, grade: int) -> Texture2D:
-	var file: String = {"helmet": "helmet", "armor": "vest", "boots": "boots"}.get(kind, "vest")
+	var file: String = {"helmet": "helmet", "shoulder": "shoulder", "armor": "vest", "hands": "hands", "knee": "knee", "boots": "boots"}.get(kind, "vest")
 	return load("res://assets/ui/gear/%s_g%d.png" % [file, clampi(grade, 0, 8)])
 
 
@@ -83,6 +83,22 @@ static func armor_icon(kind: String, grade: int, px: int) -> Texture2D:
 		img.resize(px, px, Image.INTERPOLATE_LANCZOS)
 		_cache[key] = ImageTexture.create_from_image(img)
 	return _cache[key]
+
+
+## Armor set colour (돌격 olive, 정찰 steel, 중장갑 tan).
+static func set_color(key: String) -> Color:
+	return Color(str(Balance.SETS[key]["color"])) if Balance.SETS.has(key) else DIM
+
+
+## Small set-type chip ("돌격" / "정찰" / "중장갑") for an armor piece.
+static func set_tag(key: String, font := 14) -> Label:
+	var t := label(str(Balance.SETS[key]["name"]) if Balance.SETS.has(key) else "", font, Color("111114"))
+	var sb := box(set_color(key), 8, 0)
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
+	t.add_theme_stylebox_override("normal", sb)
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return t
 
 
 static func armor_stage(grade: int) -> int:
@@ -221,7 +237,7 @@ static func gun_shape(key: String, width: float, solid: bool, color := WHITE) ->
 
 ## What a part level does, in one line.
 static func part_effect(slot: String, lv: int) -> String:
-	var b := roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0)
+	var b := roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * (Balance.ARMOR_LEVEL_SHARE if slot in Balance.ARMOR_PARTS else 1.0) * 100.0)
 	match slot:
 		"weapon":
 			return "피해 +%d%%" % roundi(lv * Balance.BARREL_DMG_PER_LEVEL * 100.0)

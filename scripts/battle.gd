@@ -371,6 +371,8 @@ func _process(delta: float) -> void:
 	_process_turret(delta)
 	_process_mines(delta)
 	_process_skills(delta)
+	_rush_left = maxf(_rush_left - delta, 0.0)
+	GameState.hero_hp_frac = clampf(_hero_hp / maxf(_hero_hp_max, 1.0), 0.0, 1.0)
 	if (wire.level > 0 and not wire.deployed) or (turret.level > 0 and not turret.deployed) \
 			or (int(GameState.defenses["mine"]) > 0 and _mine_spots.is_empty()):
 		_build_camp()
@@ -895,6 +897,8 @@ var _decoy_left := 0.0
 var _decoy_pos := Vector2.ZERO
 var _decoy_node: Node2D
 var _focus_left := 0.0
+## 돌격 6-piece set: seconds of faster fire left after a kill.
+var _rush_left := 0.0
 
 
 func skill_unlocked(key: String) -> bool:
@@ -991,6 +995,8 @@ func _process_reload(delta: float) -> void:
 
 func _fire_interval() -> float:
 	var i := GameState.fire_interval() / (Balance.FOCUS_RATE if _focus_left > 0.0 else 1.0)
+	if _rush_left > 0.0:
+		i /= 1.0 + Balance.SET_RUSH_RATE
 	var w := GameState.weapon_info()
 	if w.has("spin_from"):
 		# Light machine gun: starts slow, winds up while it keeps firing.
@@ -1802,6 +1808,8 @@ func _fire_at(z: Zombie) -> void:
 func _round_dmg(t: Zombie) -> float:
 	var dmg := GameState.attack_power() * Balance.shot_mult(GameState.weapon) * randf_range(0.9, 1.1)
 	dmg *= _trait_mult(t)
+	if not t.is_alert() and not t.is_boss:
+		dmg *= GameState.set_ambush_mult()
 	if _god:
 		dmg *= 6.0  # debug screenshots: late kinds fall in a few shots
 	if t.is_boss:
@@ -2024,6 +2032,8 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	if z.spawned:
 		mult *= Balance.BROOD_CHILD_REWARD
 	var gold_gain := Balance.kill_gold(stage) * mult
+	if GameState.set_rush():
+		_rush_left = Balance.SET_RUSH_TIME
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)
 	# Codex: the first kill of a kind adds it to the 도감.

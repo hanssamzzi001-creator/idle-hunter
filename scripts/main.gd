@@ -99,12 +99,15 @@ func _debug_bag(grade: int, lv: int) -> void:
 		rifle["parts"][p] = int(gs.equip[p])
 	gs.items.append(rifle)
 	gs.worn["gun"] = int(rifle["id"])
+	# Worn sets for screenshots: 정찰 4 + 돌격 2 (헬멧·어깨·조끼·무릎 정찰).
+	var sets := {"helmet": "scout", "shoulder": "scout", "armor": "scout", "hands": "assault", "knee": "scout", "boots": "assault"}
 	for slot in Balance.ARMOR_PARTS:
-		var it := gs.new_item(slot, "", maxi(grade - 1, 0), lv - 6)
+		var it := gs.new_item(slot, sets[slot], maxi(grade - 1 - (1 if slot in ["knee", "hands"] else 0), 0), lv - 6)
 		gs.items.append(it)
 		gs.worn[slot] = int(it["id"])
 	for k in [["gun", "smg", grade], ["gun", "pistol", 0], ["gun", "rifle", grade], ["helmet", "", 0], ["gun", "pistol", 1],
-			["armor", "", grade], ["boots", "", 0], ["gun", "smg", 0], ["armor", "", maxi(grade - 1, 0)], ["helmet", "", maxi(grade - 1, 0)]]:
+			["armor", "", grade], ["boots", "", 0], ["gun", "smg", 0], ["armor", "", maxi(grade - 1, 0)], ["helmet", "", maxi(grade - 1, 0)],
+			["knee", "heavy", grade], ["shoulder", "assault", 0], ["hands", "scout", grade]]:
 		var extra := gs.new_item(k[0], k[1], k[2], 1 + randi() % 8)
 		if extra["kind"] == "gun":
 			extra["parts"]["weapon"] = randi() % 6
@@ -134,7 +137,7 @@ func _debug_args() -> void:
 		GameState.stat_points = 3
 		GameState.stats = {"atk": 14, "hp": 10, "crit": 7}
 		GameState.max_stage = 18
-		GameState.equip = {"weapon": 14, "gloves": 9, "ring": 8, "silencer": 5, "helmet": 0, "armor": 0, "boots": 0}
+		GameState.equip = {"weapon": 14, "gloves": 9, "ring": 8, "silencer": 5, "helmet": 0, "shoulder": 0, "armor": 0, "hands": 0, "knee": 0, "boots": 0}
 		_debug_bag(1, 18)
 		GameState.defenses = {"wall": 4, "turret": 0, "mine": 0, "wire": 0}
 		GameState.changed.emit()
@@ -146,7 +149,7 @@ func _debug_args() -> void:
 		GameState.gold = 2.0e5
 		GameState.scrap = 400
 		GameState.stats = {"atk": 40, "hp": 30, "crit": 17}
-		GameState.equip = {"weapon": 24, "gloves": 22, "ring": 22, "silencer": 20, "helmet": 0, "armor": 0, "boots": 0}
+		GameState.equip = {"weapon": 24, "gloves": 22, "ring": 22, "silencer": 20, "helmet": 0, "shoulder": 0, "armor": 0, "hands": 0, "knee": 0, "boots": 0}
 		_debug_bag(2, 24)
 		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
 		GameState.changed.emit()
@@ -178,7 +181,7 @@ func _debug_args() -> void:
 	if "allgrades" in args:
 		# One of every grade for each gun and armor kind (picture check).
 		for g in Balance.GRADE_LETTERS.size():
-			for k in [["gun", "rifle"], ["gun", "pistol"], ["gun", "smg"], ["gun", "shotgun"], ["helmet", ""], ["armor", ""], ["boots", ""]]:
+			for k in [["gun", "rifle"], ["gun", "pistol"], ["gun", "smg"], ["gun", "shotgun"], ["helmet", ""], ["shoulder", ""], ["armor", ""], ["hands", ""], ["knee", ""], ["boots", ""]]:
 				var it := GameState.new_item(k[0], k[1], g, 1)
 				GameState.items.append(it)
 				GameState.note_gear(it, false)

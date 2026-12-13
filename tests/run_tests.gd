@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_test_magazine()
 	_test_rebirth()
 	_test_one_hand_layout()
+	_test_armor_sets()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -727,3 +728,74 @@ func _test_rebirth() -> void:
 	check(int(st2.rebirth["points"]) == 103 and st2.rebirth_level("keep") == 1 and st2.rebirth["ending"], "rebirth saved")
 	st.free()
 	st2.free()
+
+
+## Six armor pieces, set types and their 2/4/6 bonuses; old saves keep
+## their suit as the armor set.
+func _test_armor_sets() -> void:
+	var st := _new_state()
+	st.max_stage = 30
+	st._start_kit()
+	check(st.worn.size() == 1 + Balance.ARMOR_PARTS.size() and Balance.ARMOR_PARTS.size() == 6, "six armor slots")
+	var r: Dictionary = st.random_drop(30, false)
+	if r["kind"] != "gun":
+		check(Balance.SETS.has(str(r["type"])), "dropped armor has a set type")
+	var hp0: float = st.max_hp()
+	var rate0: float = st.fire_interval()
+	var a0: float = st.attack_power()
+	# Two assault pieces: faster fire only.
+	for s in ["helmet", "shoulder"]:
+		var it: Dictionary = st.new_item(s, "assault", 0)
+		it["opts"] = []
+		st.items.append(it)
+		st.equip_item(int(it["id"]))
+	check(st.set_step("assault") == 1 and st.fire_interval() < rate0 and is_equal_approx(st.attack_power(), a0), "assault 2: rate, not damage")
+	for s in ["armor", "hands"]:
+		var it: Dictionary = st.new_item(s, "assault", 0)
+		it["opts"] = []
+		st.items.append(it)
+		st.equip_item(int(it["id"]))
+	check(st.set_step("assault") == 2 and st.attack_power() > a0 * 1.09 and not st.set_rush(), "assault 4: damage")
+	for s in ["knee", "boots"]:
+		var it: Dictionary = st.new_item(s, "assault", 0)
+		it["opts"] = []
+		st.items.append(it)
+		st.equip_item(int(it["id"]))
+	check(st.set_rush() and st.suit == "assault", "assault 6: rush on kills")
+	# Swap to six heavy pieces: guard, health, louder steps, last stand.
+	for s in Balance.ARMOR_PARTS:
+		var it: Dictionary = st.new_item(s, "heavy", 0)
+		it["opts"] = []
+		st.items.append(it)
+		st.equip_item(int(it["id"]))
+	check(st.suit == "heavy" and st.set_step("assault") == 0, "heavy worn most sets the look")
+	check(st.max_hp() > hp0 * 1.19 and float(st.suit_info()["noise"]) > 1.29, "heavy: health up, footsteps louder")
+	st.hero_hp_frac = 1.0
+	var full: float = st.damage_taken_mult(false)
+	st.hero_hp_frac = 0.4
+	check(st.damage_taken_mult(false) < full * 0.76, "heavy 6: less damage when low")
+	# Scout 2+2+2 mix: each set its first step.
+	var mix := {"helmet": "scout", "shoulder": "scout", "armor": "heavy", "hands": "heavy", "knee": "assault", "boots": "assault"}
+	for s in mix:
+		var it: Dictionary = st.new_item(s, mix[s], 0)
+		it["opts"] = []
+		st.items.append(it)
+		st.equip_item(int(it["id"]))
+	check(st.set_step("scout") == 1 and st.set_step("heavy") == 1 and st.set_step("assault") == 1, "2+2+2 mix")
+	check(is_equal_approx(st.set_ambush_mult(), 1.0) and float(st.suit_info()["aim"]) == 1.0, "scout 2 only: no aim/ambush yet")
+	# Old save: armor without a type takes the saved suit.
+	var old := _new_state()
+	old.from_dict({"version": 2, "max_stage": 20, "suit": "scout", "items": [{"id": 1, "kind": "gun", "type": "pistol", "grade": 0, "level": 1},
+		{"id": 2, "kind": "helmet", "type": "", "grade": 1, "level": 3}], "worn": {"gun": 1, "helmet": 2}})
+	check(str(old.worn_item("helmet")["type"]) == "scout" and old.set_pieces["scout"] == 1, "old suit becomes the armor set")
+	# Merge ignores set type (same piece, same grade); base keeps its set.
+	var b2: Dictionary = st.new_item("knee", "scout", 0)
+	var m1: Dictionary = st.new_item("knee", "heavy", 0)
+	var m2: Dictionary = st.new_item("knee", "assault", 0)
+	for it in [b2, m1, m2]:
+		st.items.append(it)
+	check(st.can_merge(int(b2["id"]), [int(m1["id"]), int(m2["id"])]), "knees of any set merge")
+	st.merge(int(b2["id"]), [int(m1["id"]), int(m2["id"])])
+	check(str(b2["type"]) == "scout" and int(b2["grade"]) == 1, "merged knee keeps its set")
+	st.free()
+	old.free()
