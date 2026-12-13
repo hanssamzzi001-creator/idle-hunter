@@ -115,7 +115,10 @@ func _ready() -> void:
 			hp = ground(battle.turret.position)
 		if "zombies" in OS.get_cmdline_user_args():
 			hp = ground(Vector2(360, 330))
-		if "mid" in OS.get_cmdline_user_args():
+		if "wide" in OS.get_cmdline_user_args():
+			close.fov = 40.0
+			close.look_at_from_position(hp + Vector3(0.6, 5.2, 3.2), hp + Vector3(0, 0, -1.4))
+		elif "mid" in OS.get_cmdline_user_args():
 			close.look_at_from_position(hp + Vector3(1.2, 2.6, 2.8), hp + Vector3(0, 0.45, 0))
 		elif "front" in OS.get_cmdline_user_args():
 			close.look_at_from_position(hp + Vector3(0.8, 2.0, -1.6), hp + Vector3(0, 0.35, -0.3))
@@ -1463,15 +1466,26 @@ func _new_zombie(z: Zombie) -> Character3D:
 		height *= 0.9
 	elif z.kind == "bloater":
 		height *= 1.15
+	elif KIND_LOOK.has(z.kind):
+		height *= float(KIND_LOOK[z.kind]["h"])
+	if z.elite != "":
+		height *= 1.1
 	var c := Character3D.new(ZOMBIE_SCENE, height)
 	world.add_child(c)
 	c.position = ground(z.position)
 	c.rotation.y = 0.0
-	c.override_material(_boss_mat if z.is_boss else _kind_mat(z.kind))
+	c.override_material(_boss_mat if z.is_boss else (_elite_mat() if z.elite != "" else _kind_mat(z.kind)))
 	if z.kind == "bloater":
 		c.scale = Vector3(1.45, 1.0, 1.45)  # swollen
-	_add_eyes(c, z.is_boss or z.kind == "brute" or z.kind == "bloater")
-	c.play("run" if _is_charger(z) else "walk", 0.0)
+	elif KIND_LOOK.has(z.kind):
+		var w := float(KIND_LOOK[z.kind]["w"])
+		c.scale = Vector3(w, 1.0, w)
+	var eye: Color = KIND_LOOK[z.kind]["eye"] if KIND_LOOK.has(z.kind) else _eye_mat.albedo_color
+	if z.elite != "":
+		eye = ELITE_GLOW
+	_add_eyes(c, z.is_boss or z.kind == "brute" or z.kind == "bloater" or z.kind == "screamer" or z.elite != "", eye)
+	_add_kind_parts(c, z)
+	c.play("crawl" if z.kind == "crawler" else ("run" if _is_charger(z) else "walk"), 0.0)
 	if c.anim:
 		c.anim.seek(randf() * c.anim.current_animation_length, true)
 	return c
@@ -1483,7 +1497,7 @@ var _kind_mats := {}
 ## Zone specials: burners glow like embers, bloaters are a sickly
 ## grey-green, shadows are pure black.
 func _kind_mat(kind: String) -> Material:
-	if not kind in ["burner", "bloater", "shadow"]:
+	if not kind in ["burner", "bloater", "shadow", "screamer", "riot", "brood"]:
 		return _shade_mat
 	if not _kind_mats.has(kind):
 		var m := _shade_mat.duplicate() as StandardMaterial3D
@@ -1497,11 +1511,17 @@ func _kind_mat(kind: String) -> Material:
 				m.albedo_color = Color("3c4636")
 			"shadow":
 				m.albedo_color = Color("050505")
+			"screamer":
+				m.albedo_color = Color("8a8c90")  # the one pale zombie
+			"riot":
+				m.albedo_color = Color("161a22")
+			"brood":
+				m.albedo_color = Color("1a1214")
 		_kind_mats[kind] = m
 	return _kind_mats[kind]
 
 
-func _add_eyes(c: Character3D, big: bool) -> void:
+func _add_eyes(c: Character3D, big: bool, color := Color("ff2a30")) -> void:
 	var head := c.bone_attachment("mixamorig_Head")
 	if head == null:
 		return
@@ -1519,7 +1539,7 @@ func _add_eyes(c: Character3D, big: bool) -> void:
 		sm.radial_segments = 8
 		sm.rings = 4
 		e.mesh = sm
-		e.material_override = _eye_mat
+		e.material_override = _eye_mat if color == _eye_mat.albedo_color else _glow_mat(color)
 		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		e.position = rest.basis.inverse() * (Vector3(side * 0.034, 0.085, 0.095) * k)
 		head.add_child(e)
@@ -1596,7 +1616,20 @@ func _sync_zombies(delta: float) -> void:
 			c.visible = not hidden
 			for e in c.get_meta("eyes", []):
 				(e as Node3D).visible = not z.lurking
-			if z.lurking:
+			_sync_kind_parts(c, z, delta)
+			if z.leap > 0.0:
+				var k := clampf(1.0 - z.leap / Balance.LEAP_TIME, 0.0, 1.0)
+				c.position.y = sin(k * PI) * 0.7
+				c.play("run", 0.08, 2.2)
+			elif z.crouch > 0.0:
+				c.play("crawl", 0.15, 0.08)  # crouched, about to spring
+			elif z.kind == "crawler":
+				c.play("crawl", 0.2, clampf(mv / 40.0, 0.3, 2.5) if mv > 0.01 else 0.3)
+			elif z.kind == "spitter" and z.lean > 0.05:
+				c.play("attack", 0.08, 2.0)
+			elif z.scream > 0.0:
+				c.play("scream", 0.15, 1.0)
+			elif z.lurking:
 				# Crouched low in its corner, eyes shut, barely moving.
 				c.play("crawl", 0.3, 0.06)
 			elif z.is_screaming():
@@ -1650,3 +1683,244 @@ func _process(delta: float) -> void:
 	_sync_rooms(delta)
 	_sync_hazards()
 	_sync_blood(delta)
+	_sync_acid()
+
+
+# --- Zombie variety: looks --------------------------------------------------
+
+## Per kind: height and width (x walker), eye colour. Light add-ons on
+## bones (a few primitives each) + one shared material per kind, so a new
+## kind costs no new skinned model on the phone.
+const KIND_LOOK := {
+	"crawler": {"h": 1.0, "w": 1.0, "eye": Color("ffb020")},
+	"spitter": {"h": 1.0, "w": 0.95, "eye": Color("9cff3a")},
+	"screamer": {"h": 1.12, "w": 0.8, "eye": Color("ffffff")},
+	"riot": {"h": 1.08, "w": 1.1, "eye": Color("ff2a30")},
+	"leaper": {"h": 0.95, "w": 0.9, "eye": Color("ffb020")},
+	"brood": {"h": 1.2, "w": 1.3, "eye": Color("ff2a30")},
+}
+const ELITE_GLOW := Color("d070ff")
+const ACID := Color("8cff20")
+
+var _glow_mats := {}
+var _part_mats := {}
+var _elite_m: StandardMaterial3D
+
+
+func _glow_mat(c: Color) -> StandardMaterial3D:
+	var key := c.to_html()
+	if not _glow_mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = c
+		if c.a < 1.0:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_glow_mats[key] = m
+	return _glow_mats[key]
+
+
+func _part_mat(key: String, albedo: Color, emit := Color.BLACK, energy := 0.0, rough := 1.0, metal := 0.0) -> StandardMaterial3D:
+	if not _part_mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = albedo
+		m.roughness = rough
+		m.metallic = metal
+		if energy > 0.0:
+			m.emission_enabled = true
+			m.emission = emit
+			m.emission_energy_multiplier = energy
+		if albedo.a < 1.0:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_part_mats[key] = m
+	return _part_mats[key]
+
+
+func _elite_mat() -> StandardMaterial3D:
+	if _elite_m == null:
+		_elite_m = _shade_mat.duplicate() as StandardMaterial3D
+		_elite_m.albedo_color = Color("120d18")
+		_elite_m.emission_enabled = true
+		_elite_m.emission = Color("9a40ff")
+		_elite_m.emission_energy_multiplier = 0.1
+	return _elite_m
+
+
+## A primitive on a bone, offset in metres of a 1.8 m body.
+func _bone_part(c: Character3D, bone: String, mesh: Mesh, mat: Material, off: Vector3, rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
+	var b := c.bone_attachment(bone)
+	if b == null:
+		return null
+	var skel := b.get_parent() as Skeleton3D
+	var rest := skel.get_bone_global_rest(skel.find_bone(bone))
+	var k := (c.height / 1.8) / c.model_scale
+	var holder := Node3D.new()
+	holder.basis = rest.basis.inverse()
+	b.add_child(holder)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = off * k
+	mi.rotation_degrees = rot
+	mi.scale = scl * k
+	holder.add_child(mi)
+	return mi
+
+
+static var _meshes := {}
+
+
+func _sphere_mesh(r: float) -> SphereMesh:
+	var key := "s%.3f" % r
+	if not _meshes.has(key):
+		var m := SphereMesh.new()
+		m.radius = r
+		m.height = r * 2.0
+		m.radial_segments = 10
+		m.rings = 6
+		_meshes[key] = m
+	return _meshes[key]
+
+
+func _box_mesh(sz: Vector3) -> BoxMesh:
+	var key := "b%s" % sz
+	if not _meshes.has(key):
+		var m := BoxMesh.new()
+		m.size = sz
+		_meshes[key] = m
+	return _meshes[key]
+
+
+## A flat ring on the floor (scream wave, elite aura).
+func _ring_mesh(r: float, w: float) -> TorusMesh:
+	var key := "r%.2f%.2f" % [r, w]
+	if not _meshes.has(key):
+		var t := TorusMesh.new()
+		t.inner_radius = r - w
+		t.outer_radius = r
+		t.rings = 24
+		t.ring_segments = 4
+		_meshes[key] = t
+	return _meshes[key]
+
+
+func _floor_ring(parent: Node3D, r: float, w: float, col: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _ring_mesh(r, w)
+	mi.material_override = _glow_mat(col)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.scale = Vector3(1, 0.05, 1)
+	mi.position.y = 0.02
+	parent.add_child(mi)
+	return mi
+
+
+func _add_kind_parts(c: Character3D, z: Zombie) -> void:
+	match z.kind:
+		"spitter":
+			var sac := _part_mat("acid", Color("2e5a10"), ACID, 1.6)
+			_bone_part(c, "mixamorig_Head", _sphere_mesh(0.07), sac, Vector3(0, -0.02, 0.07), Vector3.ZERO, Vector3(1.1, 0.9, 1.0))
+			_bone_part(c, "mixamorig_Spine2", _sphere_mesh(0.06), sac, Vector3(0, 0.05, 0.1))
+		"riot":
+			_bone_part(c, "mixamorig_Head", _sphere_mesh(0.115), _part_mat("helm", Color("2b3646"), Color.BLACK, 0.0, 0.35, 0.4), Vector3(0, 0.1, 0), Vector3.ZERO, Vector3(1, 0.85, 1.1))
+			_bone_part(c, "mixamorig_Head", _box_mesh(Vector3(0.2, 0.1, 0.02)), _part_mat("visor", Color(0.43, 0.66, 1.0, 0.5), Color("6fa8ff"), 0.6), Vector3(0, 0.07, 0.11))
+			_bone_part(c, "mixamorig_Spine2", _box_mesh(Vector3(0.5, 0.7, 0.04)), _part_mat("shield", Color("1f2b3a"), Color.BLACK, 0.0, 0.4), Vector3(0, -0.15, 0.3))
+			_bone_part(c, "mixamorig_Spine2", _box_mesh(Vector3(0.36, 0.06, 0.045)), _glow_mat(Color("ffe14a")), Vector3(0, 0.08, 0.32))
+		"leaper":
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.0
+			cm.bottom_radius = 0.035
+			cm.height = 0.18
+			cm.radial_segments = 6
+			for j in 4:
+				_bone_part(c, "mixamorig_Spine2", cm, _part_mat("spike", Color("c8c0b0")), Vector3(0, 0.16 - j * 0.08, -0.13), Vector3(-130, 0, 0), Vector3(2.2, 2.2, 2.2))
+			# Red arrow on the floor while it crouches (where it will land).
+			var ar := MeshInstance3D.new()
+			var pr := PrismMesh.new()
+			pr.size = Vector3(0.32, 0.8, 0.02)
+			ar.mesh = pr
+			ar.material_override = _glow_mat(Color(1, 0.45, 0.1, 0.6))
+			ar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ar.visible = false
+			world.add_child(ar)
+			c.set_meta("arrow", ar)
+			c.tree_exiting.connect(ar.queue_free)
+		"brood":
+			var sac := _part_mat("sac", Color("5a1a2a"), Color("ff4a7a"), 0.9)
+			_bone_part(c, "mixamorig_Spine2", _sphere_mesh(0.13), sac, Vector3(0.06, 0.06, -0.14))
+			_bone_part(c, "mixamorig_Spine2", _sphere_mesh(0.1), sac, Vector3(-0.1, -0.06, -0.13))
+			_bone_part(c, "mixamorig_Spine2", _sphere_mesh(0.08), sac, Vector3(0.1, -0.12, -0.1))
+		"screamer":
+			var wave := _floor_ring(c, 0.5, 0.04, Color(1, 1, 1, 0.55))
+			wave.visible = false
+			c.set_meta("wave", wave)
+	if z.elite != "":
+		_floor_ring(c, 0.5 / c.scale.x, 0.07, Color(0.7, 0.3, 1.0, 0.7))
+		_floor_ring(c, 0.38 / c.scale.x, 0.05, Color(0.7, 0.3, 1.0, 0.35))
+
+
+func _sync_kind_parts(c: Character3D, z: Zombie, _delta: float) -> void:
+	if c.has_meta("arrow"):
+		var ar: MeshInstance3D = c.get_meta("arrow")
+		ar.visible = z.crouch > 0.0
+		if ar.visible:
+			var to := ground(z.leap_to)
+			var mid := c.position.lerp(to, 0.5)
+			ar.position = Vector3(mid.x, 0.03, mid.z)
+			var len := maxf(c.position.distance_to(to), 0.3)
+			ar.scale = Vector3(1, len / 0.8, 1)
+			ar.rotation = Vector3(-PI / 2.0, _heading(c.position, to) + PI, 0)
+	if c.has_meta("wave"):
+		var wave: MeshInstance3D = c.get_meta("wave")
+		wave.visible = z.scream > 0.0
+		if wave.visible:
+			# Grows as the scream builds: kill it before it closes.
+			var k := 1.0 - z.scream / Balance.SCREAM_WINDUP
+			var r := (0.6 + 2.4 * fmod(k * 3.0, 1.0)) / c.scale.x
+			wave.scale = Vector3(r / 0.5, 0.05, r / 0.5)
+
+
+var _acid_nodes: Array[MeshInstance3D] = []
+var _spit_nodes: Array[MeshInstance3D] = []
+
+
+## Acid puddles (green discs) and blobs in flight.
+func _sync_acid() -> void:
+	var pools: Array[Dictionary] = battle.acid_pools
+	while _acid_nodes.size() < pools.size():
+		var d := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		var r := Balance.ACID_RADIUS * _px_m()
+		cm.top_radius = r
+		cm.bottom_radius = r
+		cm.height = 0.004
+		cm.radial_segments = 16
+		cm.rings = 1
+		d.mesh = cm
+		d.material_override = _part_mat("pool", Color(0.35, 0.75, 0.1, 0.38), ACID, 0.22)
+		d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(d)
+		_acid_nodes.append(d)
+	for i in _acid_nodes.size():
+		var d := _acid_nodes[i]
+		d.visible = i < pools.size()
+		if d.visible:
+			var a: Dictionary = pools[i]
+			d.position = ground(a["at"]) + Vector3(0, 0.015, 0)
+			var k := clampf(float(a["t"]) / 0.4, 0.0, 1.0)  # shrinks away at the end
+			d.scale = Vector3(k, 1, k)
+	var spits: Array[Dictionary] = battle.spits
+	while _spit_nodes.size() < spits.size():
+		var b := MeshInstance3D.new()
+		b.mesh = _sphere_mesh(0.07)
+		b.material_override = _glow_mat(ACID)
+		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(b)
+		_spit_nodes.append(b)
+	for i in _spit_nodes.size():
+		var b := _spit_nodes[i]
+		b.visible = i < spits.size()
+		if b.visible:
+			var sp: Dictionary = spits[i]
+			var t := float(sp["t"])
+			b.position = ground(sp["from"]).lerp(ground(sp["to"]), t) + Vector3(0, 0.6 + sin(t * PI) * 0.8 - t * 0.55, 0)

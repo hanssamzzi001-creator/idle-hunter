@@ -59,6 +59,22 @@ var boss_kind := ""
 var kind := "walker"
 ## Multiplier on hits against the wall (brutes smash cover).
 var wall_mult := 1.0
+## Elite (변이) prefix key in Balance.ELITE_TYPES, or "".
+var elite := ""
+var regen := 0.0
+## Crawler poured out of a dead brood (no stage kill, small reward).
+var spawned := false
+## Kind skills, driven by the battle: stands its ground (spitter,
+## screamer), crouching before a leap, in the air, scream wind-up,
+## cooldown, and a speed boost from a scream.
+var hold := false
+var crouch := 0.0
+var leap := 0.0
+var leap_from := Vector2.ZERO
+var leap_to := Vector2.ZERO
+var scream := 0.0
+var skill_cd := 0.0
+var boost := 0.0
 
 
 func setup(hp_value: float, boss: bool, shirt_index: int, kind_name := "") -> void:
@@ -92,6 +108,14 @@ func setup(hp_value: float, boss: bool, shirt_index: int, kind_name := "") -> vo
 			_size = 1.3
 		elif kind == "burner":
 			_shirt = Color("d35400")
+		elif kind == "crawler":
+			_size = 0.8
+		elif kind == "brood":
+			_size = 1.3
+		elif kind == "riot":
+			_size = 1.1
+		# Spitters, screamers and leapers start their skill a little late.
+		skill_cd = randf_range(0.5, 1.5)
 	_rng.randomize()
 
 
@@ -131,7 +155,20 @@ func current_speed() -> float:
 		return 0.0
 	if state == State.WANDER:
 		return 0.0 if _pause > 0.0 or lurking else wander_speed
-	return speed * Balance.CHASE_MULT * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0)
+	if hold or crouch > 0.0 or scream > 0.0:
+		return 0.0
+	return speed * Balance.CHASE_MULT * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0) \
+			* (Balance.SCREAM_BOOST if boost > 0.0 else 1.0)
+
+
+## Adds an elite (변이) prefix: tougher or faster, glows purple.
+func make_elite(key: String) -> void:
+	var e: Dictionary = Balance.ELITE_TYPES[key]
+	elite = key
+	max_hp *= float(e["hp"])
+	hp = max_hp
+	speed *= float(e["speed"])
+	regen = float(e.get("regen", 0.0))
 
 
 func _process(delta: float) -> void:
@@ -139,6 +176,12 @@ func _process(delta: float) -> void:
 	if not alive:
 		return
 	_phase += delta * (5.0 if state != State.ATTACK else 8.0)
+	if regen > 0.0:
+		hp = minf(hp + max_hp * regen * delta, max_hp)
+	skill_cd = maxf(skill_cd - delta, 0.0)
+	boost = maxf(boost - delta, 0.0)
+	if leap > 0.0:
+		return  # the battle flies it
 	if _stagger > 0.0:
 		_stagger -= delta
 		return
@@ -150,6 +193,8 @@ func _process(delta: float) -> void:
 				windup -= delta
 				return
 			lunge = maxf(lunge - delta, 0.0)
+			if hold or crouch > 0.0 or scream > 0.0:
+				return
 			var d := goal - position
 			var step := current_speed() * delta
 			if d.length() <= reach:
@@ -214,6 +259,11 @@ func take_hit(damage: float, from := Vector2.ZERO) -> bool:
 	flash = 1.0
 	_stagger = 0.12 if not is_boss else 0.05
 	alert()
+	if crouch > 0.0:
+		# Hit while crouching: the leap is off.
+		crouch = 0.0
+		_stagger = 0.5
+		skill_cd = Balance.LEAP_COOLDOWN * 0.5
 	var t := create_tween()
 	t.tween_property(self, "flash", 0.0, 0.15)
 	if state == State.CHASE and from != Vector2.ZERO:
@@ -235,6 +285,9 @@ func calm() -> void:
 	lurking = false
 	windup = 0.0
 	lunge = 0.0
+	hold = false
+	crouch = 0.0
+	scream = 0.0
 	_wander_to = FloorMap.random_spot(home_room, _rng)
 	_pause = _rng.randf_range(0.3, 1.2)
 
