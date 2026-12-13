@@ -172,6 +172,8 @@ func _ready() -> void:
 		manual = true
 		manual_locked = true
 	if _flee_debug:
+		for i in range(2, FloorMap.ROOMS.size()) + [0]:
+			_tour.append(FloorMap.random_spot(i, _rng))
 		manual = true
 		manual_locked = true
 	if use_3d:
@@ -1677,19 +1679,12 @@ func _process_manual(delta: float) -> void:
 		stick = d.normalized() if d.length() >= 8.0 else Vector2.ZERO
 		_manual_idle = 0.0
 	if _flee_debug:
-		# Debug "-- flee": back away from the threat (checks the lock).
+		# Debug "-- flee": walk the rooms with the whole floor awake, so
+		# the survivor fights on the move (checks the target lock).
 		_flee_t += delta
 		if _flee_t > 2.5 and _flee_t - delta <= 2.5:
 			for zz in _zombies():
 				_alert(zz)
-		var th: Zombie = _target if _target != null and is_instance_valid(_target) else _nearest_charger()
-		stick = Vector2.ZERO
-		if th != null:
-			var away := (hero.position - th.position).normalized()
-			if not FloorMap.walkable(hero.position + away * 40.0):
-				away = away.rotated(PI / 2.0)
-			stick = away * 0.9
-		_manual_idle = 0.0
 	var moving := _move_manual(delta)
 	if moving:
 		if _target == null:
