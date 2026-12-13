@@ -14,6 +14,8 @@ const HERO_HEIGHT := 1.11  # 60% of a 1.85 m person (이드: 50% read small)
 const ZOMBIE_HEIGHT := 1.06
 ## Props shrink by the same amount in height and depth; walls still span the road.
 const PROP_SCALE := 0.5
+## Height and depth of a 진지 wall or wire piece, against a full wall.
+const PIECE_SCALE := 0.8
 ## Root motion of the zombie clips in model units per second, measured
 ## from the source FBX, so feet don't slide when the speed changes.
 const CLIP_SPEED := {"walk": 1.4708 / 4.0333, "run": 2.6696 / 0.8}
@@ -719,7 +721,8 @@ func _sync_defenses(delta: float) -> void:
 			# Width from the board cell; height and depth as a full wall's.
 			var full := Wall.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
 			var ws := w.half_width * 2.0 * _px_m() / _model_width(m)
-			m.scale = Vector3(ws * 1.08, full * PROP_SCALE, full * PROP_SCALE)
+			# Chunkier than a full wall so a piece reads from the top-down camera.
+			m.scale = Vector3(ws * 1.08, full * PIECE_SCALE, full * PIECE_SCALE * 1.6)
 			p["model"] = m
 		_place(p["root"], w, w.deployed, delta)
 		(p["model"] as Node3D).visible = not w.broken
@@ -750,7 +753,7 @@ func _sync_defenses(delta: float) -> void:
 				root.add_child(m)
 				var full := BarbedWire.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
 				var s := w.half_width * 2.0 * _px_m() / _model_width(m)
-				m.scale = Vector3(s * 1.05, full * PROP_SCALE, full * PROP_SCALE)
+				m.scale = Vector3(s * 1.05, full * PIECE_SCALE, full * PIECE_SCALE * 1.4)
 		_place(root, w, w.deployed and w.level > 0, delta)
 		root.rotation.z = sin(_time * 30.0) * w._wobble * 0.03
 
