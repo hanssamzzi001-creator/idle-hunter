@@ -100,7 +100,7 @@ func open(key: String, parts := {}, grade := -1) -> void:
 	for slot in _rows:
 		var r: Array = _rows[slot]
 		var level: int = lv[slot]
-		r[0].text = "%s  Lv.%d" % [Balance.EQUIP_NAMES[slot], level]
+		r[0].text = "%s  Lv.%d" % [Balance.part_name(key, slot), level]
 		r[1].text = GunView.part_look(key, slot, level)
 		var nxt := -1
 		for need in GunView.STAGE_LEVELS:

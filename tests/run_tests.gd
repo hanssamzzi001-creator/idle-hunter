@@ -15,6 +15,7 @@ func _initialize() -> void:
 	_test_defenses()
 	_test_retreat()
 	_test_weapons()
+	_test_new_guns()
 	_test_ambush()
 	_test_layouts()
 	_test_gun_grades()
@@ -154,6 +155,30 @@ func _test_defenses() -> void:
 	check(Balance.zombie_kind_for(10, 0.0) == "runner", "runners from stage 10")
 	check(Balance.zombie_kind_for(30, 0.05) == "brute", "brutes from stage 30")
 	check(Balance.zombie_kind_for(30, 0.99) == "walker", "walkers stay the main kind")
+	# Zombie variety: each new kind shows up from its stage, inside the
+	# balance thread's limits, and walkers still come at the end.
+	for key in Balance.FLOOR_KINDS:
+		var k: Dictionary = Balance.ZOMBIE_KINDS[key]
+		var from := int(k["from"])
+		var seen_before := false
+		var seen_after := false
+		for i in 1000:
+			if Balance.zombie_kind_for(from - 1, i / 1000.0) == key:
+				seen_before = true
+			if Balance.zombie_kind_for(from, i / 1000.0) == key:
+				seen_after = true
+		check(not seen_before and seen_after, "%s comes from stage %d" % [key, from])
+		var hp := float(k["hp"])
+		check(hp >= 0.5 and hp <= 4.0 and float(k["speed"]) >= 0.6 and float(k["speed"]) <= 1.9 \
+				and hp * float(k["speed"]) <= 2.8 and float(k["dmg"]) >= 0.8 and float(k["dmg"]) <= 2.0 \
+				and (key == "brute" or absf(float(k["reward"]) - maxf(1.0, hp * 0.65)) < 0.02) and float(k["share"]) <= 0.25, "%s within balance limits" % key)
+	var walkers := 0
+	for i in 1000:
+		if Balance.zombie_kind_for(100, i / 1000.0) == "walker":
+			walkers += 1
+	check(walkers >= 100, "walkers still come late (%d / 1000)" % walkers)
+	check(Balance.elite_chance(34) == 0.0 and Balance.elite_chance(35) > 0.0 and Balance.elite_chance(200) <= 0.1, "elite chance 0 -> 10%")
+	check(Balance.CODEX_ZOMBIES.size() == 15, "codex lists 15 zombies")
 	var b := _new_state()
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b.defenses["wall"] == 2 and b.defenses["turret"] == 1, "defenses saved")
@@ -342,9 +367,41 @@ func _test_agent_skills() -> void:
 	check(Balance.MINE_SPOTS >= 1 and Balance.MINE_REARM > 0.0, "mines re-arm on their spots")
 
 
+func _test_new_guns() -> void:
+	for g in ["lmg", "sniper", "flame", "gl"]:
+		check(Balance.WEAPON_ORDER.has(g) and Balance.AIM_TURN.has(g) and Balance.GUN_NOISE.has(g), "%s is a full gun" % g)
+		var w: Dictionary = Balance.WEAPONS[g]
+		var mag := Balance.mag_size(g, 0)
+		# Real fire: the next round leaves once both the interval and the
+		# reload have passed.
+		var cycle := (mag - 1) * float(w["interval"]) + maxf(Balance.reload_time(g), float(w["interval"]))
+		var real := Balance.shot_mult(g) * mag / cycle
+		var nominal := float(w["dmg"]) / float(w["interval"])
+		check(absf(real / nominal - 1.0) < 0.25, "%s: round damage matches its listed damage per second (%.2f vs %.2f)" % [g, real, nominal])
+	check(not Balance.WEAPONS.has("crossbow"), "crossbow was dropped (이드)")
+	check(Balance.WEAPONS["sniper"]["range"] > Balance.WEAPONS["rifle"]["range"], "sniper reaches furthest")
+	check(Balance.WEAPONS["flame"]["range"] < Balance.WEAPONS["shotgun"]["range"], "flamethrower is shortest")
+	check(Balance.AIM_TURN["sniper"] < Balance.AIM_TURN["rifle"] and Balance.AIM_TURN["lmg"] < Balance.AIM_TURN["rifle"], "sniper and LMG swing slowly")
+	check(Balance.part_role("gl", "ring") == "blast" and Balance.part_role("rifle", "silencer") == "silencer", "grenade pistol 3rd part is the fuse")
+	check(Balance.part_name("flame", "ring") == "분사관" and Balance.part_name("pistol", "ring") == "조준경", "part names per gun")
+	var st := _new_state()
+	st.equip["silencer"] = 10
+	st.equip["ring"] = 10
+	st.weapon = "flame"
+	check(st.weapon_range() > float(Balance.WEAPONS["flame"]["range"]) and st.aim_mult() == float(st.suit_info()["aim"]), "flame nozzle part adds reach, not aim")
+	st.weapon = "gl"
+	check(st.blast_mult() > 1.09, "fuse part widens the blast")
+	st.weapon = "rifle"
+	check(st.blast_mult() == 1.0, "other guns keep the usual parts")
+
+
 func _test_magazine() -> void:
 	for g in Balance.WEAPONS:
 		check(Balance.MAGAZINE.has(g), "%s has a magazine" % g)
+		if Balance.WEAPONS[g].has("shot"):
+			# Bolt / single-shot guns: one round's damage is given outright.
+			check(Balance.mag_size(g, 0) >= 1 and Balance.reload_time(g) > 0.5 and Balance.shot_mult(g) > 0.0, "%s: magazine, reload and round damage" % g)
+			continue
 		check(Balance.mag_size(g, 0) >= 6 and Balance.reload_time(g) > 0.5, "%s: real magazine and reload" % g)
 		check(Balance.mag_size(g, 90) > Balance.mag_size(g, 0), "%s: extended magazine part holds more" % g)
 		check(Balance.mag_comp(g) > 1.0 and Balance.mag_comp(g) < 1.35, "%s: reload downtime made up in damage" % g)

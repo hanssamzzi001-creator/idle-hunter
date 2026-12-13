@@ -29,7 +29,7 @@ const TURRET_RANGE := 320.0
 ## Laser sight: the gun swings toward its target this fast (rad/s) and
 ## fires only once the laser lies on the zombie (within AIM_LOCK_PX of
 ## its middle, scaled by its size).
-const AIM_TURN := {"pistol": 5.5, "smg": 4.5, "rifle": 3.4, "shotgun": 4.0}
+const AIM_TURN := {"pistol": 5.5, "smg": 4.5, "rifle": 3.4, "shotgun": 4.0, "lmg": 2.6, "sniper": 2.2, "flame": 6.0, "gl": 3.5}
 const AIM_LOCK_PX := 14.0
 const BOSS_HP_MULT := 10.0
 const BOSS_REWARD_MULT := 5.0
@@ -73,7 +73,7 @@ const EQUIP_NAMES := {
 ## Weapons: damage per pellet and seconds between shots, relative to the
 ## pistol. Each one unlocks when the survivor first reaches its stage
 ## (beating a chapter boss). Later guns are a little stronger overall.
-const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun"]
+const WEAPON_ORDER: Array[String] = ["pistol", "smg", "rifle", "shotgun", "lmg", "sniper", "flame", "gl"]
 const WEAPONS := {
 	"pistol": {"name": "권총", "dmg": 1.31, "interval": 1.05, "pellets": 1, "unlock": 1, "range": 260, "desc": "한 발씩 정확하게",
 		"trait": "헤드샷 확률 +10%, 헤드샷 피해 2.5배"},
@@ -83,7 +83,50 @@ const WEAPONS := {
 		"trait": "브루트에게 피해 +50%, 보스에게 +20%"},
 	"shotgun": {"name": "산탄총", "dmg": 0.46, "interval": 1.4, "pellets": 5, "unlock": 31, "range": 170, "desc": "가까이 몰린 좀비 여럿을 함께",
 		"trait": "멀수록 약해짐 (사거리 끝 -60%)"},
+	# New types (이드 2026-12-13; crossbow later dropped). "dmg" / "interval" is the gun's
+	# sustained damage per second like the others; "shot" is what one round
+	# (or one flame tick) really does, reloads included.
+	"lmg": {"name": "경기관총", "dmg": 0.56, "interval": 0.34, "shot": 0.7, "pellets": 1, "unlock": 40, "range": 340, "desc": "오래 쏠수록 빨라지는 탄막, 무겁다",
+		"trait": "계속 쏘면 연사 가속 · 쏘는 동안 이동 -30%", "spin_from": 0.55, "spin_time": 3.0, "move_mult": 0.7},
+	"sniper": {"name": "저격소총", "dmg": 3.3, "interval": 1.7, "shot": 3.8, "pellets": 1, "unlock": 50, "range": 520, "desc": "느리지만 멀리서 크게, 줄 선 좀비를 관통",
+		"trait": "관통: 뒤 좀비 2마리까지 70% · 방패 무시", "pierce": 2, "pierce_mult": 0.7},
+	"flame": {"name": "화염방사기", "dmg": 0.197, "interval": 0.15, "shot": 0.26, "pellets": 1, "unlock": 65, "range": 165, "desc": "앞쪽 부채꼴을 한꺼번에 태운다",
+		"trait": "60° 부채꼴 전부 + 불붙음 3초 · 불 좀비에겐 안 통함", "cone": 30.0, "crowd": 1.8, "burn_time": 3.0, "burn_dps": 0.4},
+	"gl": {"name": "유탄 권총", "dmg": 0.44, "interval": 0.3, "shot": 2.8, "pellets": 1, "unlock": 80, "range": 300, "desc": "포물선으로 날아가 범위 폭발",
+		"trait": "반경 90 폭발 · 방패 위로 넘어감 · 80 안쪽은 피해 절반", "blast": 90.0, "crowd": 1.8, "min_range": 80.0},
 }
+
+## Gun parts that do something else on some guns (the slot keeps its
+## place; only the name and effect change). Role -> what the part raises.
+const PART_ROLE := {
+	"flame": {"ring": "reach"},
+	"gl": {"ring": "blast"},
+}
+const PART_NAMES_BY_GUN := {
+	"lmg": {"gloves": "탄띠"},
+	"flame": {"weapon": "노즐", "gloves": "연료통", "ring": "분사관"},
+	"gl": {"gloves": "탄 주머니", "ring": "신관"},
+}
+const PART_SHORT := {"weapon": "총열", "gloves": "탄창", "ring": "조준경", "silencer": "소음기"}
+## 분사관: flame reach; 신관: blast radius.
+const REACH_PER_LEVEL := 0.01
+const REACH_CAP := 0.6
+const BLAST_PER_LEVEL := 0.01
+const BLAST_CAP := 0.6
+
+
+static func part_role(gun: String, slot: String) -> String:
+	return str(PART_ROLE.get(gun, {}).get(slot, slot))
+
+
+static func part_name(gun: String, slot: String) -> String:
+	return str(PART_NAMES_BY_GUN.get(gun, {}).get(slot, PART_SHORT[slot]))
+
+
+## What one round (one flame tick) does relative to attack power.
+static func shot_mult(gun: String) -> float:
+	var w: Dictionary = WEAPONS[gun]
+	return float(w["shot"]) if w.has("shot") else float(w["dmg"]) * mag_comp(gun)
 
 # --- Gun grades ----------------------------------------------------------------
 ## Letter grades F..SSS, shared by guns, parts and armor. Each grade has
@@ -256,7 +299,8 @@ const SUITS := {
 ## Magazine and reload per gun: [rounds, reload seconds]. The 확장 탄창
 ## part adds MAG_SIZE_PER_LEVEL of the base magazine per level. Damage is
 ## raised by mag_comp so a base magazine keeps the old sustained DPS.
-const MAGAZINE := {"pistol": [12, 1.4], "smg": [30, 2.0], "rifle": [24, 2.2], "shotgun": [8, 2.4]}
+const MAGAZINE := {"pistol": [12, 1.4], "smg": [30, 2.0], "rifle": [24, 2.2], "shotgun": [8, 2.4],
+	"lmg": [80, 4.5], "sniper": [5, 3.0], "flame": [60, 3.0], "gl": [1, 1.9]}
 const MAG_SIZE_PER_LEVEL := 0.02
 
 ## Detection (이드): zombies see the survivor in plain sight within
@@ -268,7 +312,7 @@ const SIGHT := 360.0
 const SIGHT_RUNNING := 460.0
 const CHASE_MULT := 1.35
 const ALERT_SPREAD := 170.0
-const GUN_NOISE := {"pistol": 280.0, "smg": 260.0, "rifle": 340.0, "shotgun": 380.0}
+const GUN_NOISE := {"pistol": 280.0, "smg": 260.0, "rifle": 340.0, "shotgun": 380.0, "lmg": 400.0, "sniper": 460.0, "flame": 200.0, "gl": 420.0}
 ## Footstep reach grows as (speed / sneak speed) ^ STEP_NOISE_POWER.
 const STEP_NOISE_POWER := 1.3
 
@@ -320,9 +364,11 @@ const ARMOR_TIER_NAMES: Array[String] = ["", "경량", "방탄", "중장갑"]
 
 
 ## Damage per second relative to the pistol, all pellets on one target.
+## Guns that hit a crowd (flame, grenades) count the zombies they
+## usually catch ("crowd").
 static func weapon_dps_mult(key: String) -> float:
 	var w: Dictionary = WEAPONS[key]
-	return float(w["dmg"]) * int(w["pellets"]) * ATTACK_INTERVAL / float(w["interval"])
+	return float(w["dmg"]) * int(w["pellets"]) * ATTACK_INTERVAL / float(w["interval"]) * float(w.get("crowd", 1.0))
 
 
 static func armor_tier(level: int) -> int:
@@ -505,8 +551,73 @@ const ZOMBIE_KINDS := {
 		"tip": "침수 구역의 익사체! 가까이서 터지면 크게 다쳐요. 멀리서 잡으세요"},
 	"burner": {"name": "불붙은 좀비", "hp": 0.9, "dmg": 1.2, "speed": 1.6, "wall_dmg": 3.0, "reward": 1.5, "from": 0, "share": 0.0,
 		"fireproof": true, "tip": "화재 구역의 불붙은 좀비! 방벽을 태워요. 철조망으로 늦추세요"},
+	# Floor kinds added by the zombie-variety pass (limits from the balance
+	# thread: hp 0.5-4, speed 0.6-1.9, hp x speed <= 2.8, dmg 0.8-2,
+	# reward = max(1, hp x 0.65), share <= 25%).
+	"crawler": {"name": "크롤러", "hp": 0.5, "dmg": 0.8, "speed": 1.2, "wall_dmg": 1.0, "reward": 1.0, "from": 5, "share": 0.15,
+		"tip": "가구 밑에서 기어 나와 방벽 밑으로 파고들어요! 철조망에 걸리면 못 움직여요"},
+	"spitter": {"name": "스피터", "hp": 0.9, "dmg": 1.0, "speed": 0.9, "wall_dmg": 1.0, "reward": 1.0, "from": 20, "share": 0.1,
+		"tip": "멀리서 산성을 뱉어요! 레이저가 먼저 노리고, 초록 웅덩이는 피하세요"},
+	"screamer": {"name": "비명꾼", "hp": 1.0, "dmg": 0.8, "speed": 1.1, "wall_dmg": 1.0, "reward": 1.0, "from": 40, "share": 0.05,
+		"tip": "흰 원이 퍼지면 비명! 근처 좀비가 다 깨요. 2초 안에 쏘거나 숨으세요"},
+	"riot": {"name": "방패 기동대", "hp": 1.8, "dmg": 1.2, "speed": 0.65, "wall_dmg": 1.5, "reward": 1.17, "from": 50, "share": 0.08,
+		"shield": 0.6, "tip": "방패가 정면 총알을 막아요! 수류탄·지뢰·포탑으로 잡으세요"},
+	"leaper": {"name": "점퍼", "hp": 0.8, "dmg": 1.6, "speed": 1.3, "wall_dmg": 1.0, "reward": 1.0, "from": 60, "share": 0.08,
+		"tip": "빨간 화살표가 보이면 뛰어들어요! 웅크릴 때 맞히면 멈춰요"},
+	"brood": {"name": "번식체", "hp": 2.6, "dmg": 1.0, "speed": 0.6, "wall_dmg": 1.0, "reward": 1.69, "from": 75, "share": 0.06,
+		"tip": "죽으면 크롤러가 쏟아져요! 수류탄·지뢰로 터뜨리면 덜 나와요"},
 }
-const ZOMBIE_KIND_ORDER: Array[String] = ["walker", "runner", "brute", "shadow", "bloater", "burner"]
+const ZOMBIE_KIND_ORDER: Array[String] = ["walker", "runner", "brute", "crawler", "spitter", "screamer", "riot", "leaper", "brood", "shadow", "bloater", "burner"]
+## Floor kinds in the order zombie_kind_for rolls them.
+const FLOOR_KINDS: Array[String] = ["brute", "runner", "crawler", "spitter", "screamer", "riot", "leaper", "brood"]
+
+## Spitter: stops this far off and spits acid every SPIT_EVERY seconds;
+## the puddle burns (share of max health per second) and slows.
+const SPIT_RANGE := 260.0
+const SPIT_EVERY := 2.8
+const SPIT_FLIGHT := 0.55
+const ACID_RADIUS := 46.0
+const ACID_TIME := 3.0
+const ACID_HERO_DPS := 0.04
+const ACID_SLOW := 0.5
+## Screamer: keeps its distance, winds up, then wakes every zombie this
+## close and speeds them up for a while.
+const SCREAM_RANGE := 380.0
+const SCREAM_KEEP := 300.0
+const SCREAM_WINDUP := 2.0
+const SCREAM_REACH := 650.0
+const SCREAM_BOOST := 1.3
+const SCREAM_BOOST_TIME := 5.0
+const SCREAM_COOLDOWN := 9.0
+## Leaper: crouches (red arrow), then jumps over wire and wall onto the survivor.
+const LEAP_MIN := 140.0
+const LEAP_MAX := 330.0
+const LEAP_CROUCH := 0.8
+const LEAP_TIME := 0.45
+const LEAP_COOLDOWN := 6.0
+## Brood: crawlers that pour out when it dies (fewer when blown up).
+const BROOD_SPAWN := 4
+const BROOD_SPAWN_BLAST := 2
+const BROOD_CHILD_REWARD := 0.3
+## Riot shield: blocks this share of shots from the front (within the angle).
+const SHIELD_ANGLE := 1.05
+## Elite (변이) prefix: any light floor zombie may carry one from ELITE_FROM.
+const ELITE_FROM := 35
+const ELITE_KINDS: Array[String] = ["walker", "runner", "crawler", "spitter", "leaper"]
+const ELITE_TYPES := {
+	"fast": {"name": "빠른", "speed": 1.4, "hp": 1.2},
+	"tough": {"name": "단단한", "speed": 1.0, "hp": 2.5},
+	"regen": {"name": "재생하는", "speed": 1.0, "hp": 1.6, "regen": 0.03},
+}
+const ELITE_REWARD := 3.0
+const ELITE_GEAR_CHANCE := 0.2
+
+
+## Share of floor zombies that are elite at a stage (3% at 35 -> 10% at 100).
+static func elite_chance(stage: int) -> float:
+	if stage < ELITE_FROM:
+		return 0.0
+	return clampf(0.03 + 0.07 * float(stage - ELITE_FROM) / 65.0, 0.0, 0.1)
 ## Zone theme id (map side: FloorMap.hazard_at) -> its special zombie.
 const THEME_SPECIAL := {"blackout": "shadow", "flood": "bloater", "fire": "burner"}
 const THEME_SPECIAL_SHARE := 0.25
@@ -529,7 +640,7 @@ static func zombie_kind_for(stage: int, r: float, theme := "") -> String:
 			return THEME_SPECIAL[theme]
 		r = (r - THEME_SPECIAL_SHARE) / (1.0 - THEME_SPECIAL_SHARE)
 	var acc := 0.0
-	for key in ["brute", "runner"]:
+	for key in FLOOR_KINDS:
 		var k: Dictionary = ZOMBIE_KINDS[key]
 		if stage >= int(k["from"]):
 			acc += float(k["share"])
@@ -627,15 +738,15 @@ static func wire_ratio(level: int) -> float:
 
 # --- Codex and achievements (the survivor's lifetime record) ------------------
 ## Codex entries for zombies: the floor kinds, then the two boss types.
-const CODEX_ZOMBIES: Array[String] = ["walker", "runner", "brute", "shadow", "bloater", "burner", "boss_tank", "boss_charger"]
-const CODEX_BOSS_NAMES := {"boss_tank": "탱커형 보스", "boss_charger": "돌격형 보스"}
+const CODEX_ZOMBIES: Array[String] = ["walker", "runner", "brute", "crawler", "spitter", "screamer", "riot", "leaper", "brood", "elite", "shadow", "bloater", "burner", "boss_tank", "boss_charger"]
+const CODEX_BOSS_NAMES := {"boss_tank": "탱커형 보스", "boss_charger": "돌격형 보스", "elite": "변이 엘리트"}
 ## Kills for each star of a zombie entry (the first star = found).
 const CODEX_KILL_STARS: Array[int] = [1, 50, 500, 5000]
 const CODEX_BOSS_STARS: Array[int] = [1, 10, 50, 200]
 ## Each zombie star adds this much 화력, for good.
 const CODEX_ATK_PER_STAR := 0.005
 ## Gear entries: each gun type and armor piece, by the best grade found.
-const CODEX_GEAR: Array[String] = ["gun:pistol", "gun:smg", "gun:rifle", "gun:shotgun", "helmet", "armor", "boots"]
+const CODEX_GEAR: Array[String] = ["gun:pistol", "gun:smg", "gun:rifle", "gun:shotgun", "gun:lmg", "gun:sniper", "gun:flame", "gun:gl", "helmet", "armor", "boots"]
 ## Each grade step found (F counts 1 .. SSS 9) adds this much 체력.
 const CODEX_HP_PER_GRADE := 0.003
 
@@ -661,7 +772,7 @@ const ACHIEVEMENTS := [
 
 
 static func codex_stars(entry: String, kills: int) -> int:
-	var steps: Array[int] = CODEX_BOSS_STARS if entry.begins_with("boss_") else CODEX_KILL_STARS
+	var steps: Array[int] = CODEX_BOSS_STARS if entry.begins_with("boss_") or entry == "elite" else CODEX_KILL_STARS
 	var n := 0
 	for t in steps:
 		if kills >= t:

@@ -583,7 +583,7 @@ func max_hp() -> float:
 
 
 func crit_chance() -> float:
-	var c := Balance.CRIT_BASE + Balance.CRIT_PER_POINT * int(stats["crit"]) + Balance.SCOPE_CRIT_PER_LEVEL * int(equip["ring"])
+	var c := Balance.CRIT_BASE + Balance.CRIT_PER_POINT * int(stats["crit"]) + Balance.SCOPE_CRIT_PER_LEVEL * _part_lv("ring", "ring")
 	if weapon == "pistol":
 		c += 0.1 * trait_scale()
 	c += float(suit_info()["crit"]) + opt("crit")
@@ -604,7 +604,18 @@ func fire_interval() -> float:
 
 ## How fast the gun swings onto a target (조준경 part x suit).
 func aim_mult() -> float:
-	return Balance.scope_aim_mult(int(equip["ring"])) * float(suit_info()["aim"])
+	return Balance.scope_aim_mult(_part_lv("ring", "ring")) * float(suit_info()["aim"])
+
+
+## The worn gun's part level in a slot when the slot does `role` on this
+## gun (0 when the slot does something else on it).
+func _part_lv(slot: String, role: String) -> int:
+	return int(equip[slot]) if Balance.part_role(weapon, slot) == role else 0
+
+
+## Grenade pistol 신관: blast radius multiplier.
+func blast_mult() -> float:
+	return 1.0 + minf(Balance.BLAST_PER_LEVEL * _part_lv("ring", "blast"), Balance.BLAST_CAP)
 
 
 ## Highest level a part of this gun can reach: the gun's level cap.
@@ -614,7 +625,7 @@ func part_cap(it: Dictionary) -> int:
 
 ## Gunshots carry this share of their normal distance.
 func shot_noise_mult() -> float:
-	return (1.0 - minf(Balance.SILENCER_PER_LEVEL * int(equip["silencer"]), Balance.SILENCER_CAP)) * (1.0 - opt("quiet_shot"))
+	return (1.0 - minf(Balance.SILENCER_PER_LEVEL * _part_lv("silencer", "silencer"), Balance.SILENCER_CAP)) * (1.0 - opt("quiet_shot"))
 
 
 func suit_info() -> Dictionary:
@@ -637,7 +648,7 @@ func average_hit() -> float:
 
 ## How far the equipped gun reaches (px on the floor).
 func weapon_range() -> float:
-	return float(weapon_info()["range"])
+	return float(weapon_info()["range"]) * (1.0 + minf(Balance.REACH_PER_LEVEL * _part_lv("ring", "reach"), Balance.REACH_CAP))
 
 
 func weapon_info() -> Dictionary:
@@ -669,7 +680,7 @@ func hero_dps() -> float:
 
 func kills_per_minute() -> float:
 	var w := weapon_info()
-	var per_shot := average_hit() * float(w["dmg"]) * int(w["pellets"])
+	var per_shot := average_hit() * Balance.shot_mult(weapon) * int(w["pellets"])
 	var hits := ceilf(Balance.monster_hp(stage) / per_shot)
 	var seconds := hits * fire_interval() + Balance.WALK_TIME_EST
 	return 60.0 / seconds
