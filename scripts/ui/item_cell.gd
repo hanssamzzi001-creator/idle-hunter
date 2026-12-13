@@ -3,7 +3,8 @@ extends Button
 ## A bag square for one gun or armor piece: grade-coloured frame and
 ## letter, the rendered gun or armor picture, its level, and marks
 ## for worn and selected. "n/3" on the top right counts the same item of
-## the same grade in the bag (gold at 3: ready to merge).
+## the same grade in the bag (gold at 3: ready to merge). Armor pieces
+## also carry their set type (돌격·정찰·중장갑) under the letter.
 
 const SIZE := 104.0
 
@@ -39,6 +40,11 @@ func _init(it: Dictionary, selected: bool, worn: bool, same := 0, sz := SIZE) ->
 	lv.position = Vector2(2, sz - 26)
 	lv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(lv)
+	if it["kind"] != "gun":
+		# Set type chip under the grade letter.
+		var st := UiKit.set_tag(str(it["type"]), maxi(int(sz * 0.12), 11))
+		st.position = Vector2(6, sz * 0.27)
+		add_child(st)
 	if worn:
 		var tag := UiKit.label("장착", 15, Color.WHITE)
 		tag.add_theme_stylebox_override("normal", UiKit.box(UiKit.ACCENT, 7, 0))

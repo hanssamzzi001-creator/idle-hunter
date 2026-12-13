@@ -94,8 +94,8 @@ static func _unlocks() -> Array:
 	var out := []
 	for k in Balance.WEAPON_ORDER:
 		out.append([int(Balance.WEAPONS[k]["unlock"]), str(Balance.WEAPONS[k]["name"])])
-	for k in Balance.SUIT_ORDER:
-		out.append([int(Balance.SUITS[k]["unlock"]), str(Balance.SUITS[k]["name"])])
+	for k in Balance.SET_ORDER:
+		out.append([int(Balance.SETS[k]["unlock"]), "%s 세트" % Balance.SETS[k]["name"]])
 	for k in Balance.DEFENSES:
 		out.append([int(Balance.DEFENSE_UNLOCK[k]), str(Balance.DEFENSE_NAMES[k])])
 	out = out.filter(func(u: Array) -> bool: return u[0] > 1)

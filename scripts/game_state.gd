@@ -25,17 +25,23 @@ var xp := 0.0
 var gold := 0.0
 var stat_points := 0
 var stats := {"atk": 0, "hp": 0, "crit": 0}
-var equip := {"weapon": 0, "gloves": 0, "ring": 0, "silencer": 0, "helmet": 0, "armor": 0, "boots": 0}
+var equip := {"weapon": 0, "gloves": 0, "ring": 0, "silencer": 0, "helmet": 0, "shoulder": 0, "armor": 0, "hands": 0, "knee": 0, "boots": 0}
 ## Defense levels. 0 means not built yet; the wall starts built.
 var defenses := {"wall": 1, "turret": 0, "mine": 0, "wire": 0}
-## Equipped weapon (Balance.WEAPONS key) and suit (Balance.SUITS key).
+## Equipped weapon (Balance.WEAPONS key). suit = the armor set type worn
+## most (Balance.SETS key); it only picks the survivor's look now.
 var weapon := "pistol"
 var suit := "assault"
+## Worn pieces per set type, refreshed by _sync_equip.
+var set_pieces := {"assault": 0, "scout": 0, "heavy": 0}
+## Survivor health share (0..1), kept up to date by the battle for the
+## heavy set's last-stand bonus.
+var hero_hp_frac := 1.0
 ## Gear items in the bag: {id, kind, type, grade, level, opts: [[stat, grade, value]]}.
 ## kind is "gun" (type = Balance.WEAPONS key) or an armor slot.
 var items: Array = []
-## Worn item id per slot ("gun", "helmet", "armor", "boots"); -1 = none.
-var worn := {"gun": -1, "helmet": -1, "armor": -1, "boots": -1}
+## Worn item id per slot ("gun" + Balance.ARMOR_PARTS); -1 = none.
+var worn := _no_worn()
 ## Scrap (고철): zombies drop it; item and part levels cost it.
 var scrap := 0
 ## 자동 합성: three identical items of a grade merge as soon as they meet.
@@ -95,6 +101,7 @@ func attack_power() -> float:
 		* Balance.barrel_mult(int(equip["weapon"])) \
 		* gun_power(weapon) \
 		* (1.0 + opt("dmg")) \
+		* float(suit_info()["dmg"]) \
 		* (1.0 + codex_atk_bonus()) \
 		* (1.0 + rebirth_bonus("atk"))
 
@@ -162,7 +169,7 @@ func _best_item_of(key: String) -> Dictionary:
 ## A new game starts with an F pistol in hand.
 func _start_kit() -> void:
 	items = []
-	worn = {"gun": -1, "helmet": -1, "armor": -1, "boots": -1}
+	worn = _no_worn()
 	_next_id = 1
 	var p := new_item("gun", "pistol", 0)
 	items.append(p)
@@ -171,7 +178,17 @@ func _start_kit() -> void:
 	_sync_equip()
 
 
+static func _no_worn() -> Dictionary:
+	var w := {"gun": -1}
+	for s in Balance.ARMOR_PARTS:
+		w[s] = -1
+	return w
+
+
+## Armor pieces need a set type; "" picks one at random among the open ones.
 func new_item(kind: String, type: String, grade: int, lv := 1) -> Dictionary:
+	if kind != "gun" and not Balance.SETS.has(type):
+		type = random_set()
 	var it := {"id": _next_id, "kind": kind, "type": type, "grade": grade, "level": clampi(lv, 1, Balance.item_level_cap(grade)), "opts": []}
 	if kind == "gun":
 		it["parts"] = _no_parts()
@@ -229,7 +246,23 @@ func is_worn(id: int) -> bool:
 
 
 static func item_name(it: Dictionary) -> String:
-	return str(Balance.WEAPONS[it["type"]]["name"]) if it["kind"] == "gun" else str(Balance.ITEM_NAMES[it["kind"]])
+	if it["kind"] == "gun":
+		return str(Balance.WEAPONS[it["type"]]["name"])
+	return "%s %s" % [armor_set_name(it), Balance.ITEM_NAMES[it["kind"]]]
+
+
+## "돌격" / "정찰" / "중장갑" for an armor piece ("" for a gun).
+static func armor_set_name(it: Dictionary) -> String:
+	return str(Balance.SETS[it["type"]]["name"]) if Balance.SETS.has(str(it.get("type", ""))) else ""
+
+
+## A set type open at the furthest stage reached.
+func random_set() -> String:
+	var open := []
+	for k in Balance.SET_ORDER:
+		if max_stage >= int(Balance.SETS[k]["unlock"]):
+			open.append(k)
+	return open[randi() % open.size()] if not open.is_empty() else "assault"
 
 
 ## Put an item in the bag; a full bag turns it into scrap instead.
@@ -262,9 +295,20 @@ func equip_item(id: int) -> void:
 ## Armor levels feed the old per-slot formulas through equip[]; the gun
 ## in hand sets the weapon and its own part levels.
 func _sync_equip() -> void:
+	for k in set_pieces:
+		set_pieces[k] = 0
 	for s in Balance.ARMOR_PARTS:
 		var it := worn_item(s)
 		equip[s] = 0 if it.is_empty() else int(it["level"])
+		if not it.is_empty() and set_pieces.has(str(it["type"])):
+			set_pieces[str(it["type"])] += 1
+	# Look: the set worn most (ties keep the current one).
+	var best := suit if set_pieces.has(suit) else "assault"
+	for k in Balance.SET_ORDER:
+		if int(set_pieces[k]) > int(set_pieces[best]):
+			best = k
+	suit = best
+	_set_info = _build_set_info()
 	var g := worn_item("gun")
 	var parts := gun_parts(g)
 	for p in Balance.GUN_PARTS:
@@ -546,13 +590,15 @@ func random_drop(at_stage: int, boss: bool) -> Dictionary:
 			if max_stage >= int(Balance.WEAPONS[k]["unlock"]):
 				owned.append(k)
 		return new_item("gun", owned[randi() % owned.size()], g)
-	return new_item(Balance.ARMOR_PARTS[randi() % 3], "", g)
+	return new_item(Balance.ARMOR_PARTS[randi() % Balance.ARMOR_PARTS.size()], "", g)
 
 
 ## Damage taken is cut by the vest, ambush hits also by the helmet.
 func damage_taken_mult(ambush: bool) -> float:
 	var m := 1.0 - Balance.vest_reduction(int(equip["armor"]))
 	m *= 1.0 - float(suit_info()["guard"])
+	if set_step("heavy") >= 3 and hero_hp_frac <= 0.5:
+		m *= 1.0 - Balance.SET_HEAVY_LAST_GUARD
 	m *= 1.0 - opt("guard")
 	if ambush:
 		m *= 1.0 - Balance.helmet_ambush(int(equip["helmet"]))
@@ -574,9 +620,9 @@ func max_hp() -> float:
 		equip_levels += int(equip[s])
 	return Balance.base_hp(level) \
 		* (1.0 + Balance.STAT_BONUS_PER_POINT * int(stats["hp"])) \
-		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * equip_levels) \
+		* (1.0 + Balance.EQUIP_BONUS_PER_LEVEL * Balance.ARMOR_LEVEL_SHARE * equip_levels) \
 		* (1.0 + Balance.ARMOR_SET_HP_PER_TIER * armor_set_tier()) \
-		* float(Balance.SUITS[suit]["hp"]) \
+		* float(suit_info()["hp"]) \
 		* (1.0 + opt("hp")) \
 		* (1.0 + codex_hp_bonus()) \
 		* (1.0 + rebirth_bonus("hp"))
@@ -599,7 +645,7 @@ func crit_mult() -> float:
 
 ## Seconds between shots with the extended magazine.
 func fire_interval() -> float:
-	return float(weapon_info()["interval"]) / float(suit_info()["rate"]) / (1.0 + opt("rate"))
+	return float(weapon_info()["interval"]) / Balance.BASE_RATE_MULT / float(suit_info()["rate"]) / (1.0 + opt("rate"))
 
 
 ## How fast the gun swings onto a target (조준경 part x suit).
@@ -633,18 +679,46 @@ func shot_noise_mult() -> float:
 	return (1.0 - minf(Balance.SILENCER_PER_LEVEL * _part_lv("silencer", "silencer"), Balance.SILENCER_CAP)) * (1.0 - opt("quiet_shot"))
 
 
+## Bonus steps reached by a set type (0 none, 1 = 2 pieces, 2 = 4, 3 = 6).
+func set_step(key: String) -> int:
+	return Balance.set_step(int(set_pieces.get(key, 0)))
+
+
+## The worn sets' always-on bonuses, in the shape the old suits had
+## (cached; rebuilt whenever the worn armor changes).
 func suit_info() -> Dictionary:
-	return Balance.SUITS[suit]
+	if _set_info.is_empty():
+		_set_info = _build_set_info()
+	return _set_info
 
 
-func suit_owned(key: String) -> bool:
-	return max_stage >= int(Balance.SUITS[key]["unlock"])
+var _set_info := {}
 
 
-func equip_suit(key: String) -> void:
-	if suit_owned(key) and key != suit:
-		suit = key
-		changed.emit()
+func _build_set_info() -> Dictionary:
+	var a := set_step("assault")
+	var sc := set_step("scout")
+	var h := set_step("heavy")
+	return {
+		"rate": 1.0 + (Balance.SET_ASSAULT_RATE if a >= 1 else 0.0),
+		"dmg": 1.0 + (Balance.SET_ASSAULT_DMG if a >= 2 else 0.0),
+		"noise": (1.0 - (Balance.SET_SCOUT_QUIET if sc >= 1 else 0.0)) * (1.0 + Balance.SET_HEAVY_NOISE_PER_PIECE * int(set_pieces["heavy"])),
+		"aim": 1.0 + (Balance.SET_SCOUT_AIM if sc >= 2 else 0.0),
+		"crit": Balance.SET_SCOUT_CRIT if sc >= 2 else 0.0,
+		"speed": 1.0 + (Balance.SET_SCOUT_SPEED if sc >= 3 else 0.0),
+		"guard": Balance.SET_HEAVY_GUARD if h >= 1 else 0.0,
+		"hp": 1.0 + (Balance.SET_HEAVY_HP if h >= 2 else 0.0),
+	}
+
+
+## 정찰 6: damage multiplier on a zombie that has not noticed the survivor.
+func set_ambush_mult() -> float:
+	return Balance.SET_SCOUT_AMBUSH if set_step("scout") >= 3 else 1.0
+
+
+## 돌격 6: kills set off a short burst of faster fire.
+func set_rush() -> bool:
+	return set_step("assault") >= 3
 
 
 func average_hit() -> float:
@@ -1072,7 +1146,6 @@ func to_dict() -> Dictionary:
 		"auto_merge": auto_merge,
 		"next_id": _next_id,
 		"weapon": weapon,
-		"suit": suit,
 		"stage": stage,
 		"max_stage": max_stage,
 		"kills_in_stage": kills_in_stage,
@@ -1102,10 +1175,9 @@ func from_dict(d: Dictionary) -> void:
 	stage = maxi(1, int(d.get("stage", 1)))
 	max_stage = maxi(stage, int(d.get("max_stage", stage)))
 	scrap = maxi(0, int(d.get("scrap", int(d.get("cores", 0)) * 10)))
-	_load_items(d)
-	suit = str(d.get("suit", "assault"))
-	if not Balance.SUITS.has(suit) or not suit_owned(suit):
-		suit = "assault"
+	# Old saves picked a suit; their armor pieces become that set.
+	var old_suit := str(d.get("suit", "assault"))
+	_load_items(d, old_suit if Balance.SETS.has(old_suit) else "assault")
 	kills_in_stage = clampi(int(d.get("kills_in_stage", 0)), 0, Balance.KILLS_PER_STAGE)
 	auto_boss = bool(d.get("auto_boss", true))
 	auto_merge = bool(d.get("auto_merge", true))
@@ -1116,9 +1188,9 @@ func from_dict(d: Dictionary) -> void:
 
 
 ## Items from the save; an older save's guns and armor levels become items.
-func _load_items(d: Dictionary) -> void:
+func _load_items(d: Dictionary, old_set := "assault") -> void:
 	items = []
-	worn = {"gun": -1, "helmet": -1, "armor": -1, "boots": -1}
+	worn = _no_worn()
 	_next_id = maxi(1, int(d.get("next_id", 1)))
 	var top := Balance.GRADE_LETTERS.size() - 1
 	# Saves from before per-gun parts kept one shared set: every gun keeps it.
@@ -1134,7 +1206,10 @@ func _load_items(d: Dictionary) -> void:
 			if kind == "gun" and not Balance.WEAPONS.has(str(raw.get("type", ""))):
 				continue
 			var g := clampi(int(raw.get("grade", 0)), 0, top)
-			var it := {"id": int(raw.get("id", 0)), "kind": kind, "type": str(raw.get("type", "")), "grade": g,
+			var typ := str(raw.get("type", ""))
+			if kind != "gun" and not Balance.SETS.has(typ):
+				typ = old_set
+			var it := {"id": int(raw.get("id", 0)), "kind": kind, "type": typ, "grade": g,
 				"level": clampi(int(raw.get("level", 1)), 1, Balance.item_level_cap(g)), "opts": []}
 			for o in raw.get("opts", []):
 				if o is Array and o.size() == 3 and Balance.opts_for(kind).has(str(o[0])):
@@ -1170,7 +1245,7 @@ func _load_items(d: Dictionary) -> void:
 		for slot in Balance.ARMOR_PARTS:
 			var lv := int(old_equip.get(slot, 0))
 			if lv > 0:
-				var it := new_item(slot, "", Balance.equip_grade(mini(lv, Balance.EQUIP_MAX_LEVEL)), lv)
+				var it := new_item(slot, old_set, Balance.equip_grade(mini(lv, Balance.EQUIP_MAX_LEVEL)), lv)
 				items.append(it)
 				worn[slot] = int(it["id"])
 	if worn_item("gun").is_empty():

@@ -7,7 +7,12 @@ extends MenuScreen
 ## (best one kept) and the 자동 합성 switch does it while hunting.
 
 const CARD_Y := 196.0
-const ARMOR_CARD_Y := 304.0
+## Armor tab: six slot tiles, the set strip, then the card.
+const SLOT_Y := 196.0
+const SLOT_S := 104.0
+const SET_Y := SLOT_Y + SLOT_S + 8.0
+const SET_H := 84.0
+const ARMOR_CARD_Y := SET_Y + SET_H + 8.0
 const GUN_ART_H := 112.0
 const GUN_ART_W := 290.0
 ## Four part stat bars under the gun's header (총열·탄창·조준경·소음기).
@@ -40,6 +45,8 @@ static var _sort := 0
 const SORTS := ["등급순", "레벨순", "최신순"]
 const CHIP_H := 42.0
 var _chips: Control
+var _chip_scroll: ScrollContainer
+var _chip_row: HBoxContainer
 var _empty: Label
 var _grid: GridContainer
 var _scroll: ScrollContainer
@@ -75,6 +82,14 @@ func _init() -> void:
 	_chips = Control.new()
 	_chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_chips)
+	# Filter chips scroll sideways when they do not fit (9 guns, 6 armor pieces).
+	_chip_scroll = ScrollContainer.new()
+	_chip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_chip_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	_chips.add_child(_chip_scroll)
+	_chip_row = HBoxContainer.new()
+	_chip_row.add_theme_constant_override("separation", 7)
+	_chip_scroll.add_child(_chip_row)
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
@@ -146,17 +161,6 @@ func _pick_armor(slot: String) -> void:
 	refresh()
 
 
-func _next_suit() -> void:
-	var gs := GameState
-	var i := Balance.SUIT_ORDER.find(gs.suit)
-	for n in range(1, Balance.SUIT_ORDER.size() + 1):
-		var k: String = Balance.SUIT_ORDER[(i + n) % Balance.SUIT_ORDER.size()]
-		if gs.suit_owned(k):
-			gs.equip_suit(k)
-			break
-	refresh()
-
-
 ## The big button: level the worn item or the picked part, or wear the
 ## bag item on the card.
 func _act() -> void:
@@ -213,7 +217,7 @@ func _card_height(it: Dictionary) -> float:
 	if it.is_empty():
 		return 100.0
 	var rows: int = it["opts"].size() + (1 if it["opts"].size() < Balance.OPT_LINES[-1] and int(it["grade"]) < Balance.GRADE_LETTERS.size() - 1 else 0)
-	var top := (STATS_Y + 4 * STAT_ROW_H + 10.0 if it["kind"] == "gun" else 88.0 + 38.0) + 26.0
+	var top := (STATS_Y + 4 * STAT_ROW_H + 10.0 if it["kind"] == "gun" else 88.0 + 30.0 + 76.0) + 26.0
 	if it["kind"] != "gun":
 		top = maxf(top, ARMOR_OPTS_Y)
 	return maxf(top + rows * OPT_ROW_H + 16.0, 0.0 if it["kind"] == "gun" else 200.0)
@@ -242,6 +246,8 @@ func _build_card(it: Dictionary) -> void:
 	var title := UiKit.label(gs.item_name(it), 32)
 	title.position = Vector2(92, 12)
 	_body.add_child(title)
+	if it["kind"] != "gun":
+		title.add_theme_color_override("font_color", UiKit.set_color(str(it["type"])).lerp(Color.WHITE, 0.35))
 	var sub := UiKit.label("%s등급 · Lv.%d / %d · %s" % [Balance.GRADE_LETTERS[g], int(it["level"]), gs.item_cap(it), "장착 중" if worn else "가방"], 20, UiKit.ACCENT if worn else UiKit.DIM)
 	sub.position = Vector2(92, 54)
 	_body.add_child(sub)
@@ -285,10 +291,22 @@ func _build_card(it: Dictionary) -> void:
 				base_txt = "기습 피해 -%d%%" % roundi(Balance.helmet_ambush(lv) * 100.0)
 			"boots":
 				base_txt = "발소리 -%d%%" % roundi((1.0 - 1.0 / (1.0 + 0.03 * lv)) * 100.0)
-		var stat := UiKit.label("기본: 체력 +%d%% · %s" % [roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * 100.0), base_txt], 20, Color("c8c8d0"))
-		stat.position = Vector2(24, y)
+		var hp_txt := "기본: 체력 +%d%%" % roundi(lv * Balance.EQUIP_BONUS_PER_LEVEL * Balance.ARMOR_LEVEL_SHARE * 100.0)
+		var stat := UiKit.label(hp_txt + (" · " + base_txt if base_txt != "" else ""), 19, Color("c8c8d0"))
+		stat.position = Vector2(24, y - 2)
 		_body.add_child(stat)
-		y += 38.0
+		y += 30.0
+		# This piece's set: its three steps, lit when worn pieces reach them.
+		var key := str(it["type"])
+		var have := int(gs.set_pieces.get(key, 0))
+		var sc := UiKit.set_color(key)
+		var tiers: Array = Balance.SETS[key]["tiers"] if Balance.SETS.has(key) else []
+		for i in tiers.size():
+			var on := have >= Balance.SET_STEPS[i]
+			var tl := UiKit.label("%d개  %s" % [Balance.SET_STEPS[i], tiers[i]], 17, sc if on else Color(1, 1, 1, 0.4))
+			tl.position = Vector2(24, y + i * 24.0)
+			_body.add_child(tl)
+		y += tiers.size() * 24.0 + 4.0
 
 	var head := UiKit.label("랜덤 옵션 %d / %d줄" % [it["opts"].size(), Balance.OPT_LINES[g]], 18, UiKit.DIM)
 	head.position = Vector2(24, y)
@@ -505,7 +523,7 @@ func _small_button(text: String, bg: Color, border := Color("4a4a52")) -> Button
 	return b
 
 
-## Gun tab: the four gun parts; armor tab: the three worn slots + suit.
+## Gun tab: the four gun parts; armor tab: the six worn pieces + sets.
 func _build_row(y: float) -> void:
 	var gs := GameState
 	for c in _row.get_children():
@@ -520,23 +538,91 @@ func _build_row(y: float) -> void:
 			b.pressed.connect(_pick_part.bind(slot))
 			_row.add_child(b)
 	else:
-		var slots := [["helmet", "helmet", "헬멧"], ["armor", "vest", "조끼"], ["boots", "boot", "전투화"]]
-		for n in 3:
-			var s: String = slots[n][0]
-			var it := gs.worn_item(s)
-			var t: String = slots[n][2] + ("\n%s · Lv.%d" % [Balance.GRADE_LETTERS[int(it["grade"])], int(it["level"])] if not it.is_empty() else "\n없음")
-			var b := _row_tile(slots[n][1], t, s == _armor_slot)
-			if not it.is_empty():
-				b.icon = UiKit.armor_icon(s, int(it["grade"]), 44)
-			if not it.is_empty():
-				b.add_theme_color_override("font_color", Balance.grade_color(int(it["grade"])))
-			UiKit.place(b, at(24 + n * 172, CARD_Y), Vector2(156, 96))
-			b.pressed.connect(_pick_armor.bind(s))
-			_row.add_child(b)
-		var sb := _row_tile("suit_" + gs.suit, "%s\n눌러서 변경" % Balance.SUITS[gs.suit]["name"], false)
-		UiKit.place(sb, at(24 + 3 * 172, CARD_Y), Vector2(156, 96))
-		sb.pressed.connect(_next_suit)
-		_row.add_child(sb)
+		_build_slots()
+		_build_sets()
+
+
+## Armor tab: the six worn pieces in one row (tap to show one on the card).
+func _build_slots() -> void:
+	var gs := GameState
+	var gap := (672.0 - 6.0 * SLOT_S) / 5.0
+	for n in Balance.ARMOR_PARTS.size():
+		var s: String = Balance.ARMOR_PARTS[n]
+		var it := gs.worn_item(s)
+		var sel := s == _armor_slot
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		var gc := Balance.grade_color(int(it["grade"])) if not it.is_empty() else UiKit.LINE
+		for st in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(st, UiKit.box(Color("221c22") if sel else UiKit.TILE, 16, 0, 4 if sel else 3, Color.WHITE if sel else gc))
+		UiKit.place(b, at(24 + n * (SLOT_S + gap), SLOT_Y), Vector2(SLOT_S, SLOT_S))
+		b.pressed.connect(_pick_armor.bind(s))
+		_row.add_child(b)
+		if not it.is_empty():
+			var art := UiKit.art_rect(UiKit.armor_art(s, int(it["grade"])), SLOT_S * 0.7)
+			art.position = Vector2((SLOT_S - art.size.x) / 2.0, 6)
+			art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(art)
+			var letter := UiKit.label(Balance.GRADE_LETTERS[int(it["grade"])], 19, gc)
+			letter.position = Vector2(8, 0)
+			letter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(letter)
+			var tag := UiKit.set_tag(str(it["type"]), 12)
+			tag.position = Vector2(SLOT_S - 7 - tag.get_minimum_size().x, 6)
+			b.add_child(tag)
+		var nm := UiKit.label(str(Balance.ITEM_SHORT[s]) + ("" if not it.is_empty() else "\n없음"), 16, Color.WHITE if not it.is_empty() else UiKit.DIM)
+		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nm.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		nm.size = Vector2(SLOT_S, 26 if not it.is_empty() else 70)
+		nm.position = Vector2(0, SLOT_S - nm.size.y - 4)
+		if not it.is_empty():
+			nm.add_theme_stylebox_override("normal", UiKit.box(Color(0, 0, 0, 0.55), 0, 0))
+			nm.position = Vector2(3, SLOT_S - 29)
+			nm.size = Vector2(SLOT_S - 6, 24)
+		nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(nm)
+
+
+## Armor tab: one box per set type with its worn count and the best
+## bonus it has on (or what the first two pieces would give).
+func _build_sets() -> void:
+	var gs := GameState
+	var w := (672.0 - 2.0 * 8.0) / 3.0
+	for n in Balance.SET_ORDER.size():
+		var k: String = Balance.SET_ORDER[n]
+		var have := int(gs.set_pieces[k])
+		var step := gs.set_step(k)
+		var sc := UiKit.set_color(k)
+		var p := Panel.new()
+		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		p.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 16, 0, 2, sc if step > 0 else UiKit.LINE))
+		UiKit.place(p, at(24 + n * (w + 8.0), SET_Y), Vector2(w, SET_H))
+		_row.add_child(p)
+		var locked := gs.max_stage < int(Balance.SETS[k]["unlock"])
+		var nm := UiKit.label("%s %d/6" % [Balance.SETS[k]["name"], have], 21, sc if have > 0 else Color(1, 1, 1, 0.6))
+		nm.position = Vector2(12, 6)
+		p.add_child(nm)
+		for i in 6:
+			var pip := ColorRect.new()
+			pip.color = sc if i < have else Color("2e2e34")
+			pip.position = Vector2(w - 12 - (6 - i) * 15.0, 17)
+			pip.size = Vector2(11, 11)
+			pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			p.add_child(pip)
+		var txt := ""
+		if locked:
+			txt = "스테이지 %d부터 나와요" % int(Balance.SETS[k]["unlock"])
+		elif step > 0:
+			txt = str(Balance.SETS[k]["tiers"][step - 1])
+		else:
+			txt = "2개: " + str(Balance.SETS[k]["tiers"][0])
+		var t := UiKit.label(txt, 15, Color.WHITE if step > 0 else UiKit.DIM)
+		t.position = Vector2(12, 40)
+		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		t.custom_minimum_size = Vector2(w - 20, 0)
+		t.size = Vector2(w - 20, 38)
+		t.add_theme_constant_override("line_spacing", -3)
+		p.add_child(t)
 
 
 func _row_tile(icon_name: String, text: String, selected: bool) -> Button:
@@ -610,15 +696,20 @@ static func _kind_key(it: Dictionary) -> String:
 ## how many are in the bag; the sort button on the right cycles orders.
 func _build_chips(y: float) -> void:
 	for c in _chips.get_children():
+		if c != _chip_scroll:
+			c.queue_free()
+	for c in _chip_row.get_children():
 		c.queue_free()
+	UiKit.place(_chip_scroll, at(24, y), Vector2(696 - 108 - 8 - 24, CHIP_H))
 	var keys: Array = ["all"]
-	var names := {"all": "전체", "helmet": "헬멧", "armor": "조끼", "boots": "전투화"}
+	var names := {"all": "전체"}
+	names.merge(Balance.ITEM_SHORT)
 	if _tab == 0:
 		for w in Balance.WEAPON_ORDER:
 			keys.append(w)
 			names[w] = Balance.WEAPONS[w]["name"]
 	else:
-		keys.append_array(["helmet", "armor", "boots"])
+		keys.append_array(Balance.ARMOR_PARTS)
 	var n := {}
 	for it in GameState.items:
 		if (GameState.item_group(it) == "gun") == (_tab == 0):
@@ -626,7 +717,6 @@ func _build_chips(y: float) -> void:
 			n[k] = int(n.get(k, 0)) + 1
 			n["all"] = int(n.get("all", 0)) + 1
 	var font := get_theme_default_font()
-	var x := 24.0
 	for k in keys:
 		var on: bool = _filter[_tab] == k
 		var b := Button.new()
@@ -636,10 +726,9 @@ func _build_chips(y: float) -> void:
 		UiKit.style_button(b, Color("2a1418") if on else UiKit.TILE, 21, 2, UiKit.ACCENT if on else UiKit.LINE)
 		b.add_theme_color_override("font_color", Color.WHITE if on else (UiKit.DIM if int(n.get(k, 0)) == 0 else Color("c8c8d0")))
 		var w := maxf(62.0, font.get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 26.0)
-		UiKit.place(b, at(x, y), Vector2(w, CHIP_H))
+		b.custom_minimum_size = Vector2(w, CHIP_H)
 		b.pressed.connect(_pick_filter.bind(k))
-		_chips.add_child(b)
-		x += w + 7.0
+		_chip_row.add_child(b)
 	var sb := Button.new()
 	sb.text = "⇅ " + SORTS[_sort]
 	sb.focus_mode = Control.FOCUS_NONE

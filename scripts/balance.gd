@@ -53,19 +53,23 @@ const OFFLINE_MAX_SEC := 12 * 3600
 const OFFLINE_MIN_SEC := 60
 const OFFLINE_EFFICIENCY := 0.6
 
-const EQUIP_SLOTS: Array[String] = ["weapon", "gloves", "ring", "silencer", "helmet", "armor", "boots"]
+const EQUIP_SLOTS: Array[String] = ["weapon", "gloves", "ring", "silencer", "helmet", "shoulder", "armor", "hands", "knee", "boots"]
 ## Gun parts (shared by every gun) and body armor; each shows on the survivor.
 const GUN_PARTS: Array[String] = ["weapon", "gloves", "ring", "silencer"]
-const ARMOR_PARTS: Array[String] = ["helmet", "armor", "boots"]
+## Six armor pieces (이드 2026-12-13): 헬멧·어깨·조끼·장갑·무릎·전투화.
+const ARMOR_PARTS: Array[String] = ["helmet", "shoulder", "armor", "hands", "knee", "boots"]
 const ATTACK_SLOTS: Array[String] = ["weapon", "gloves", "ring"]
-const DEFENSE_SLOTS: Array[String] = ["helmet", "armor", "boots"]
+const DEFENSE_SLOTS: Array[String] = ["helmet", "shoulder", "armor", "hands", "knee", "boots"]
 const EQUIP_NAMES := {
 	"weapon": "강화 총열",
 	"gloves": "확장 탄창",
 	"ring": "조준경",
 	"silencer": "소음기",
 	"helmet": "헬멧",
+	"shoulder": "어깨 보호대",
 	"armor": "방탄조끼",
+	"hands": "전술 장갑",
+	"knee": "무릎 보호대",
 	"boots": "전투화",
 }
 
@@ -201,8 +205,10 @@ static func gun_mult(grade: int, level: int) -> float:
 ## options; the option lines grow with the grade. Three items of the same
 ## grade merge into one of the next grade. Levels cost gold and scrap
 ## (고철) and stop at a cap that rises by 10 with every grade.
-const ITEM_KINDS: Array[String] = ["gun", "helmet", "armor", "boots"]
-const ITEM_NAMES := {"helmet": "헬멧", "armor": "방탄조끼", "boots": "전투화"}
+const ITEM_KINDS: Array[String] = ["gun", "helmet", "shoulder", "armor", "hands", "knee", "boots"]
+const ITEM_NAMES := {"helmet": "헬멧", "shoulder": "어깨 보호대", "armor": "방탄조끼", "hands": "전술 장갑", "knee": "무릎 보호대", "boots": "전투화"}
+## Short names for tiles and filter chips.
+const ITEM_SHORT := {"helmet": "헬멧", "shoulder": "어깨", "armor": "조끼", "hands": "장갑", "knee": "무릎", "boots": "전투화"}
 const OPT_LINES: Array[int] = [1, 1, 2, 2, 3, 3, 4, 4, 5]
 const MERGE_COUNT := 3
 const BAG_MAX := 60
@@ -242,7 +248,8 @@ static func opts_for(kind: String) -> Dictionary:
 
 
 static func opt_value(kind: String, stat: String, grade: int) -> float:
-	return float(opts_for(kind)[stat]["base"]) * (1.0 + 0.6 * grade)
+	var share := 1.0 if kind == "gun" else ARMOR_OPT_SHARE
+	return float(opts_for(kind)[stat]["base"]) * (1.0 + 0.6 * grade) * share
 
 
 static func opt_text(kind: String, stat: String, v: float) -> String:
@@ -289,17 +296,52 @@ static func drop_grade(stage: int, boss: bool, r: float) -> int:
 	return clampi(base + d, 0, GRADE_LETTERS.size() - 1)
 
 
-## Suits change how the survivor plays (and looks): a light scout suit
-## is quiet, heavy armor is tough but loud and slow.
-const SUIT_ORDER: Array[String] = ["assault", "scout", "heavy"]
-const SUITS := {
-	"assault": {"name": "전투복", "hp": 1.0, "noise": 1.0, "speed": 1.0, "unlock": 1, "guard": 0.0, "aim": 1.0, "rate": 1.1, "crit": 0.0,
-		"desc": "균형형 · 연사 10%↑"},
-	"scout": {"name": "정찰복", "hp": 0.85, "noise": 0.65, "speed": 1.12, "unlock": 4, "guard": 0.0, "aim": 1.35, "rate": 1.0, "crit": 0.05,
-		"desc": "조준 35%↑ 헤드샷 +5% 발소리 35%↓ · 체력 15%↓"},
-	"heavy": {"name": "중장갑복", "hp": 1.35, "noise": 1.35, "speed": 0.85, "unlock": 11, "guard": 0.15, "aim": 0.8, "rate": 0.9, "crit": 0.0,
-		"desc": "체력 35%↑ 받는 피해 15%↓ · 조준 20%↓ 연사 10%↓"},
+## Armor sets (이드 2026-12-13, option A): every armor piece belongs to
+## one of three types. Wearing 2/4/6 pieces of a type turns on its
+## bonuses; types mix freely (2+2+2, 4+2, 6). They replace the old suits:
+## the type most worn also sets the survivor's look.
+const SET_ORDER: Array[String] = ["assault", "scout", "heavy"]
+const SETS := {
+	"assault": {"name": "돌격", "color": "a9c46e", "unlock": 1,
+		"tiers": ["연사 +6%", "공격력 +10%", "처치 후 4초간 연사 +25%"]},
+	"scout": {"name": "정찰", "color": "a8b4c2", "unlock": 4,
+		"tiers": ["발소리 -15%", "조준 +20% · 헤드샷 +4%", "기습 피해 2배 · 이동 +10%"]},
+	"heavy": {"name": "중장갑", "color": "c99467", "unlock": 11,
+		"tiers": ["받는 피해 -6%", "체력 +20%", "체력 절반 이하면 받는 피해 -25%"]},
 }
+const SET_STEPS: Array[int] = [2, 4, 6]
+const SET_ASSAULT_RATE := 0.06
+const SET_ASSAULT_DMG := 0.10
+const SET_RUSH_TIME := 4.0
+const SET_RUSH_RATE := 0.25
+const SET_SCOUT_QUIET := 0.15
+const SET_SCOUT_AIM := 0.20
+const SET_SCOUT_CRIT := 0.04
+const SET_SCOUT_AMBUSH := 2.0
+const SET_SCOUT_SPEED := 0.10
+const SET_HEAVY_GUARD := 0.06
+const SET_HEAVY_HP := 0.20
+const SET_HEAVY_LAST_GUARD := 0.25
+## Every heavy piece worn makes footsteps this much louder.
+const SET_HEAVY_NOISE_PER_PIECE := 0.05
+## The old default suit's +10% fire rate now belongs to everyone.
+const BASE_RATE_MULT := 1.1
+## Six pieces instead of three: each piece's level counts half toward
+## health, and armor options roll at this share, so the whole body stays
+## near the old three-piece strength before set bonuses.
+const ARMOR_LEVEL_SHARE := 0.5
+const ARMOR_OPT_SHARE := 0.6
+
+
+## Which bonus steps (0..3) a set reaches with this many pieces.
+static func set_step(pieces: int) -> int:
+	var n := 0
+	for need in SET_STEPS:
+		if pieces >= need:
+			n += 1
+	return n
+
+
 ## Part side effects per level, on top of the +15% stat each level gives.
 ## Magazine and reload per gun: [rounds, reload seconds]. The 확장 탄창
 ## part adds MAG_SIZE_PER_LEVEL of the base magazine per level. Damage is
@@ -751,7 +793,7 @@ const CODEX_BOSS_STARS: Array[int] = [1, 10, 50, 200]
 ## Each zombie star adds this much 화력, for good.
 const CODEX_ATK_PER_STAR := 0.005
 ## Gear entries: each gun type and armor piece, by the best grade found.
-const CODEX_GEAR: Array[String] = ["gun:pistol", "gun:smg", "gun:rifle", "gun:crossbow", "gun:shotgun", "gun:lmg", "gun:sniper", "gun:flame", "gun:gl", "helmet", "armor", "boots"]
+const CODEX_GEAR: Array[String] = ["gun:pistol", "gun:smg", "gun:rifle", "gun:crossbow", "gun:shotgun", "gun:lmg", "gun:sniper", "gun:flame", "gun:gl", "helmet", "shoulder", "armor", "hands", "knee", "boots"]
 ## Each grade step found (F counts 1 .. SSS 9) adds this much 체력.
 const CODEX_HP_PER_GRADE := 0.003
 
