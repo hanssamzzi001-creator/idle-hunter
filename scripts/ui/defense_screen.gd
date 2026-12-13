@@ -1,71 +1,238 @@
 class_name DefenseScreen
 extends MenuScreen
-## 방어: the four room defenses as tiles; the selected one is built or
-## upgraded with the big action button.
+## 진지 진형: pick one of a few ready-made formations with one tap; it is
+## set up the same way on every floor, turned toward where the zombies
+## come from. Below, each kind of 진지 is built and upgraded with gold.
 
-var _rows := {}
-var _selected := "wall"
+const ICONS := {"wall": "wall", "turret": "turret", "mine": "mine", "wire": "wire"}
+const CARD := Vector2(310, 268)
+const PREVIEW := Vector2(282, 150)
+const PIECE := 40.0
+
+var _cards := {}  # formation -> {"button", "pieces", "name", "tip", "tag", "lock"}
+var _rows := {}  # kind -> {"name", "effect", "buy"}
+var _summary: Label
 
 
 func _init() -> void:
 	super()
-	var title := UiKit.label("방어 시설", 32)
-	title.position = at(40, 130)
+	action.visible = false
+	var title := UiKit.label("진지 진형", 32)
+	title.position = at(40, 124)
 	add_child(title)
-	var sub := UiKit.label("방마다 설치 · 골드로 건설과 강화", 22, UiKit.DIM)
-	sub.position = at(40, 178)
+	var sub := UiKit.label("진형 하나만 고르면 층마다 그 모양으로 자동 설치", 20, UiKit.DIM)
+	sub.position = at(40, 170)
 	add_child(sub)
 	var n := 0
-	for key in Balance.DEFENSES:
-		var b := Button.new()
-		b.toggle_mode = false
-		UiKit.place(b, at(40, 230 + n * 190), Vector2(640, 170))
-		b.pressed.connect(func() -> void:
-			_selected = key
-			refresh())
-		add_child(b)
-		var tile := Panel.new()
-		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tile.add_theme_stylebox_override("panel", UiKit.box(Color("0f0f12"), 18, 0))
-		UiKit.place(tile, Vector2(20, 20), Vector2(130, 130))
-		b.add_child(tile)
-		var ic := TextureRect.new()
-		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		ic.texture = UiKit.icon({"wall": "wall", "turret": "turret", "mine": "mine", "wire": "wire"}[key], 84)
-		ic.position = Vector2(23, 23)
-		tile.add_child(ic)
-		var name := UiKit.label("", 30)
-		name.position = Vector2(176, 24)
-		b.add_child(name)
-		var detail := UiKit.label("", 22, UiKit.DIM)
-		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		UiKit.place(detail, Vector2(176, 70), Vector2(440, 80))
-		b.add_child(detail)
-		_rows[key] = {"button": b, "name": name, "detail": detail, "icon": ic}
+	for key in Balance.FORMATION_ORDER:
+		_add_card(key, at(40 + (n % 2) * 330, 214 + (n / 2) * 282))
 		n += 1
-	action.pressed.connect(func() -> void: GameState.upgrade_defense(_selected))
+	var up := UiKit.label("진지 강화", 26)
+	up.position = at(40, 780)
+	add_child(up)
+	var up_sub := UiKit.label("레벨이 오르면 진형 속 같은 진지가 모두 강해져요", 18, UiKit.DIM)
+	up_sub.position = at(170, 788)
+	add_child(up_sub)
+	n = 0
+	for key in Balance.DEFENSES:
+		_add_row(key, at(40, 822 + n * 78))
+		n += 1
+	_summary = UiKit.label("", 20, UiKit.DIM)
+	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UiKit.place(_summary, at(40, 1158), Vector2(500, 84))
+	add_child(_summary)
+
+
+func _add_card(key: String, pos: Vector2) -> void:
+	var b := Button.new()
+	UiKit.place(b, pos, CARD)
+	b.pressed.connect(func() -> void:
+		if GameState.set_formation(key):
+			refresh())
+	add_child(b)
+	var pv := Panel.new()
+	pv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pv.add_theme_stylebox_override("panel", UiKit.box(Color("4a4237"), 14, 0))
+	UiKit.place(pv, Vector2(14, 14), PREVIEW)
+	b.add_child(pv)
+	var pieces: Array = []
+	var cells: Dictionary = Balance.formation_cells(key)
+	# Centre the formation's rows (front at the top) in the preview.
+	var lo := 99
+	var hi := -99
+	for c in cells.keys() + ["%d,%d" % [Balance.CAMP_HERO.x, Balance.CAMP_HERO.y]]:
+		lo = mini(lo, Balance.camp_cell(c).y)
+		hi = maxi(hi, Balance.camp_cell(c).y)
+	var mid_y := (lo + hi) / 2.0
+	for c in cells.keys() + ["hero"]:
+		var art := PieceArt.new()
+		var cell := Balance.CAMP_HERO if c == "hero" else Balance.camp_cell(c)
+		art.kind = "hero" if c == "hero" else str(cells[c])
+		var centre := PREVIEW / 2.0 + Vector2(cell.x, cell.y - mid_y) * (PIECE + 2.0)
+		UiKit.place(art, centre - Vector2(PIECE, PIECE) / 2.0, Vector2(PIECE, PIECE))
+		art.pivot_offset = Vector2(PIECE, PIECE) / 2.0
+		var off := cell - Balance.CAMP_HERO
+		if art.kind == "wall" and absi(off.x) > absi(off.y):
+			art.rotation = signf(off.x) * PI / 2.0
+		pv.add_child(art)
+		pieces.append(art)
+	var lock := TextureRect.new()
+	lock.texture = UiKit.icon("lock", 54)
+	lock.position = Vector2(14 + PREVIEW.x / 2.0 - 27, 14 + PREVIEW.y / 2.0 - 27)
+	lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(lock)
+	var name := UiKit.label(str(Balance.FORMATIONS[key]["name"]), 26)
+	name.position = Vector2(22, 176)
+	b.add_child(name)
+	var tip := UiKit.label("", 18, UiKit.DIM)
+	tip.position = Vector2(22, 216)
+	b.add_child(tip)
+	var tag := UiKit.label("사용 중", 17)
+	tag.add_theme_stylebox_override("normal", UiKit.box(UiKit.ACCENT, 15, 0))
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	UiKit.place(tag, Vector2(CARD.x - 100, 180), Vector2(84, 30))
+	b.add_child(tag)
+	_cards[key] = {"button": b, "pieces": pieces, "name": name, "tip": tip, "tag": tag, "lock": lock}
+
+
+func _add_row(key: String, pos: Vector2) -> void:
+	var row := Panel.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_stylebox_override("panel", UiKit.box(UiKit.TILE, 16, 0, 2, UiKit.LINE))
+	UiKit.place(row, pos, Vector2(640, 70))
+	add_child(row)
+	var ic := TextureRect.new()
+	ic.texture = UiKit.icon(ICONS[key], 46)
+	ic.position = Vector2(14, 12)
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(ic)
+	var name := UiKit.label("", 23)
+	name.position = Vector2(74, 6)
+	row.add_child(name)
+	var effect := UiKit.label("", 15, UiKit.DIM)
+	effect.clip_text = true
+	UiKit.place(effect, Vector2(74, 40), Vector2(380, 22))
+	row.add_child(effect)
+	var buy := Button.new()
+	UiKit.place(buy, pos + Vector2(466, 9), Vector2(162, 52))
+	UiKit.style_button(buy, UiKit.ACCENT, 14)
+	buy.add_theme_font_size_override("font_size", 20)
+	buy.pressed.connect(func() -> void: GameState.upgrade_defense(key))
+	add_child(buy)
+	_rows[key] = {"name": name, "effect": effect, "buy": buy}
+
+
+static func _short(key: String) -> String:
+	return "포탑" if key == "turret" else str(Balance.DEFENSE_NAMES[key])
 
 
 func refresh() -> void:
 	var gs := GameState
+	for key in _cards:
+		var c: Dictionary = _cards[key]
+		var open: bool = gs.formation_unlocked(key)
+		var sel: bool = gs.formation == key
+		var b: Button = c["button"]
+		for state in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(state, UiKit.box(Color("26262c") if sel else UiKit.TILE, 22, 0, 4 if sel else 2, UiKit.ACCENT if sel else UiKit.LINE))
+		b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		c["tag"].visible = sel
+		c["lock"].visible = not open
+		c["name"].add_theme_color_override("font_color", UiKit.WHITE if open else UiKit.DIM)
+		c["tip"].text = str(Balance.FORMATIONS[key]["tip"]) if open else "%s 해금" % Balance.stage_label(int(Balance.FORMATIONS[key]["from"]))
+		for art in c["pieces"]:
+			var built: bool = art.kind == "hero" or int(gs.defenses.get(art.kind, 0)) > 0
+			art.level = int(gs.defenses.get(art.kind, 1))
+			art.modulate = Color(1, 1, 1, (1.0 if built else 0.3) * (1.0 if open else 0.35))
+			art.queue_redraw()
 	for key in _rows:
-		var row: Dictionary = _rows[key]
+		var r: Dictionary = _rows[key]
 		var lv: int = gs.defenses[key]
 		var unlocked: bool = gs.defense_unlocked(key)
-		var sel: bool = key == _selected
-		var name: String = Balance.DEFENSE_NAMES[key]
-		row["name"].text = name + ("  Lv.%d" % lv if lv > 0 else "  미건설" if unlocked else "  %s 해금" % Balance.stage_label(int(Balance.DEFENSE_UNLOCK[key])))
-		row["name"].add_theme_color_override("font_color", UiKit.WHITE if unlocked else UiKit.DIM)
-		row["detail"].text = UiKit.defense_effect(key, lv)
-		row["icon"].modulate = Color.WHITE if unlocked else Color(1, 1, 1, 0.35)
-		for state in ["normal", "hover", "pressed"]:
-			row["button"].add_theme_stylebox_override(state, UiKit.box(Color("1d1d22") if unlocked else Color("16161a"), 22, 0, 3 if sel else 2, UiKit.ACCENT if sel else UiKit.LINE))
-		row["button"].add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	var name: String = Balance.DEFENSE_NAMES[_selected]
-	if not gs.defense_unlocked(_selected):
-		action.text = "%s · %s 해금" % [name, Balance.stage_label(int(Balance.DEFENSE_UNLOCK[_selected]))]
-		action.disabled = true
-		return
-	var cost := gs.defense_cost(_selected)
-	action.text = "%s %s · %s G" % [name, "강화" if gs.defenses[_selected] > 0 else "건설", Balance.format_num(cost)]
-	action.disabled = gs.gold < cost
+		r["name"].text = str(Balance.DEFENSE_NAMES[key]) + ("  Lv.%d" % lv if lv > 0 else "  미건설")
+		r["name"].add_theme_color_override("font_color", UiKit.WHITE if unlocked else UiKit.DIM)
+		var look := Balance.defense_next_look(key, lv)
+		r["effect"].text = ("Lv.%d에 모양 변화 · " % look if look > 0 and lv > 0 else "") + UiKit.defense_effect(key, lv)
+		var buy: Button = r["buy"]
+		if not unlocked:
+			buy.text = "%s 해금" % Balance.stage_label(int(Balance.DEFENSE_UNLOCK[key]))
+			buy.disabled = true
+		else:
+			var cost := gs.defense_cost(key)
+			buy.text = "%s %s G" % ["강화" if lv > 0 else "건설", Balance.format_num(cost)]
+			buy.disabled = gs.gold < cost
+	var parts: Array[String] = []
+	for kind in Balance.DEFENSES:
+		var n := Balance.formation_count(gs.formation, kind)
+		if n > 0:
+			parts.append("%s %d" % [_short(kind), n])
+	_summary.text = "%s: %s" % [Balance.FORMATIONS[gs.formation]["name"], " · ".join(parts)]
+
+
+## Top-down drawing of one 진지 piece for the board and the tray.
+class PieceArt extends Control:
+	var kind := ""
+	var level := 1
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c := size / 2.0
+		var u := size.x / 80.0
+		match kind:
+			"wall":
+				var tier := 0 if level < 10 else 1 if level < 20 else 2
+				if tier == 2:
+					for k in 2:
+						var r := Rect2(c + Vector2(-34 + k * 35, -14) * u, Vector2(33, 30) * u)
+						draw_rect(r, Color("a3a29c"))
+						draw_rect(r, Color("6a6a66"), false, 2.0 * u)
+				else:
+					var col := Color("cdb07a") if tier == 0 else Color("9c8564")
+					var edge := Color("8a7148") if tier == 0 else Color("5e4f38")
+					for k in 2:
+						_bag(c + Vector2(-17 + k * 34, 8) * u, u, col, edge)
+					_bag(c + Vector2(0, -8) * u, u, col, edge)
+					if tier == 1:
+						for k in 3:
+							draw_rect(Rect2(c + Vector2(-28 + k * 26, -30) * u, Vector2(6, 16) * u), Color("6b5236"))
+			"wire":
+				var pts := PackedVector2Array()
+				var pts2 := PackedVector2Array()
+				for k in 9:
+					var x := -36.0 + k * 9.0
+					pts.append(c + Vector2(x, -6.0 if k % 2 == 0 else 6.0) * u)
+					pts2.append(c + Vector2(x, 6.0 if k % 2 == 0 else -6.0) * u)
+				draw_polyline(pts, Color("b4b6ba"), 2.5 * u)
+				draw_polyline(pts2, Color("8c8e92"), 2.0 * u)
+				for x in [-36.0, 0.0, 36.0]:
+					draw_rect(Rect2(c + Vector2(x - 3, -12) * u, Vector2(6, 24) * u), Color("6b4a2a"))
+				if level >= 10:
+					draw_line(c + Vector2(-36, 0) * u, c + Vector2(36, 0) * u, Color("7fd3ff"), 2.0 * u)
+			"turret":
+				draw_circle(c, 26 * u, Color("3c3f44"))
+				draw_circle(c, 26 * u, Color("22252a"), false, 3.0 * u)
+				draw_circle(c, 16 * u, Color("5c6168"))
+				var barrels: Array = [-6.0, 6.0] if level >= 10 else [0.0]
+				for bx in barrels:
+					draw_rect(Rect2(c + Vector2(bx - 3.5, -40) * u, Vector2(7, 32) * u), Color("2a2d31"))
+				var head := Rect2(c + Vector2(-12, -14) * u, Vector2(24, 24) * u)
+				draw_rect(head, Color("71777e"))
+				draw_rect(head, Color("2a2d31"), false, 2.0 * u)
+			"mine":
+				draw_circle(c, 16 * u, Color("2c2f2a"))
+				draw_circle(c, 16 * u, Color("111111"), false, 2.5 * u)
+				draw_circle(c, 5 * u, UiKit.ACCENT)
+			"hero":
+				draw_circle(c + Vector2(0, -6) * u, 16 * u, UiKit.ACCENT)
+				draw_colored_polygon(PackedVector2Array([c + Vector2(0, -36) * u, c + Vector2(10, -20) * u, c + Vector2(-10, -20) * u]), UiKit.ACCENT)
+
+	func _bag(p: Vector2, u: float, col: Color, edge: Color) -> void:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = col
+		sb.set_corner_radius_all(int(11 * u))
+		sb.border_color = edge
+		sb.set_border_width_all(maxi(int(2 * u), 1))
+		draw_style_box(sb, Rect2(p - Vector2(18, 11) * u, Vector2(36, 22) * u))

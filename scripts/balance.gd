@@ -382,7 +382,7 @@ const REBIRTH_SHOP := {
 	"exp": {"name": "경험치", "per": 0.10, "cost": "pct", "max": 0, "fmt": "경험치 +%d%%"},
 	"start": {"name": "시작 스테이지", "per": 5, "cost": 3, "max": 0, "fmt": "%d스테이지에서 시작"},
 	"cd": {"name": "스킬 쿨타임", "per": 0.02, "cost": 1, "max": 15, "fmt": "쿨타임 -%d%%"},
-	"camp": {"name": "거점 시작 레벨", "per": 1, "cost": 1, "max": 20, "fmt": "방어 시설 +%d레벨로 시작"},
+	"camp": {"name": "진지 시작 레벨", "per": 1, "cost": 1, "max": 20, "fmt": "진지 +%d레벨로 시작"},
 	"keep": {"name": "보관함", "per": 1, "cost": [15, 30], "max": 2, "fmt": "장비 %d개 유지"},
 }
 
@@ -474,6 +474,62 @@ const DEFENSE_NAMES := {
 const DEFENSE_UNLOCK := {"wall": 1, "wire": 3, "turret": 5, "mine": 8}
 const DEFENSE_BASE_COST := {"wall": 60.0, "wire": 120.0, "turret": 250.0, "mine": 500.0}
 const DEFENSE_COST_GROWTH := 1.20
+# --- 진지 진형 (camp formations) ------------------------------------------------
+# The 진지 is one of a few ready-made formations, picked with one tap and
+# set up the same way on every floor, turned toward where the zombies come
+# from. Cells are "i,j" around the survivor: i left to right, j front
+# (zombie side, negative) to back; the survivor stands on CAMP_HERO.
+const CAMP_HERO := Vector2i(0, 1)
+## World distance between formation cells.
+const CAMP_CELL := 46.0
+const FORMATION_ORDER: Array[String] = ["front", "turrets", "mines", "ring"]
+const FORMATIONS := {
+	"front": {"name": "전면 방어", "tip": "앞을 두껍게 막기", "from": 1, "cells": {
+		"-1,0": "wall", "0,0": "wall", "1,0": "wall",
+		"-1,-1": "wire", "0,-1": "wire", "1,-1": "wire",
+		"1,1": "turret", "0,-2": "mine", "-1,-2": "mine", "1,-2": "mine"}},
+	"turrets": {"name": "포탑 중심", "tip": "포탑 2대로 양옆 제압", "from": 10, "cells": {
+		"-1,0": "turret", "1,0": "turret", "0,0": "wall", "-1,1": "wall", "1,1": "wall",
+		"0,-1": "wire", "-1,-2": "mine", "1,-2": "mine"}},
+	"mines": {"name": "지뢰밭", "tip": "오는 길에 지뢰 5개", "from": 15, "cells": {
+		"0,0": "wall", "-1,0": "wall", "0,-1": "wire", "1,1": "turret",
+		"-1,-2": "mine", "0,-2": "mine", "1,-2": "mine", "-2,-1": "mine", "2,-1": "mine"}},
+	"ring": {"name": "사방 방어", "tip": "어느 쪽에서 와도 버티기", "from": 20, "cells": {
+		"0,0": "wall", "-1,1": "wall", "1,1": "wall", "0,2": "wall",
+		"-1,0": "turret", "1,2": "turret", "0,-1": "wire", "-1,2": "mine"}},
+}
+## Each wall piece holds this share of a full wall's durability.
+const WALL_PIECE_HP := 0.5
+
+
+static func formation_cells(key: String) -> Dictionary:
+	return FORMATIONS.get(key, FORMATIONS["front"])["cells"]
+
+
+## How many of a kind a formation sets out.
+static func formation_count(key: String, kind: String) -> int:
+	var n := 0
+	for c in formation_cells(key).values():
+		if c == kind:
+			n += 1
+	return n
+
+
+## Level at which a kind's look changes next (0: no more), matching the
+## 3D models' tiers.
+static func defense_next_look(key: String, lv: int) -> int:
+	var steps: Array = {"wall": [5, 10, 20, 40], "wire": [10, 30], "turret": [10, 30], "mine": [20]}[key]
+	for s in steps:
+		if lv < int(s):
+			return int(s)
+	return 0
+
+
+static func camp_cell(key: String) -> Vector2i:
+	var p := key.split(",")
+	return Vector2i(int(p[0]), int(p[1]))
+
+
 ## Behind a standing wall the survivor takes this much less damage.
 const WALL_COVER_REDUCTION := 0.4
 ## Share of the wall's durability repaired per second when no zombie is coming.

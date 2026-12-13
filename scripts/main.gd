@@ -138,6 +138,10 @@ func _debug_args() -> void:
 		_debug_bag(1, 18)
 		GameState.defenses = {"wall": 4, "turret": 0, "mine": 0, "wire": 0}
 		GameState.changed.emit()
+	for a in args:
+		if a.begins_with("formation="):
+			GameState.max_stage = maxi(GameState.max_stage, int(Balance.FORMATIONS[a.substr(10)]["from"]))
+			GameState.set_formation(a.substr(10))
 	if "late" in args:
 		# Stage 35: runners and brutes on the floor, all defenses built.
 		GameState.level = 30
@@ -386,7 +390,7 @@ func _build_hud() -> void:
 	var y := 1222.0
 	_char_button = _hud_button("person", "캐릭터", Vector2(56, y), 78)
 	_bag_button = _hud_button("bag", "가방", Vector2(148, y), 78)
-	_defense_button = _hud_button("shield", "방어", Vector2(240, y), 78)
+	_defense_button = _hud_button("shield", "진지", Vector2(240, y), 78)
 	_points_badge = UiKit.badge(_char_button)
 	_mode_button = Button.new()
 	UiKit.place(_mode_button, Vector2(648 - 40, 938 - 40), Vector2(80, 80))

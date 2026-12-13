@@ -13,6 +13,7 @@ func _initialize() -> void:
 	_test_offline()
 	_test_save_roundtrip()
 	_test_defenses()
+	_test_camp_board()
 	_test_retreat()
 	_test_weapons()
 	_test_ambush()
@@ -157,6 +158,27 @@ func _test_defenses() -> void:
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b.defenses["wall"] == 2 and b.defenses["turret"] == 1, "defenses saved")
 	check(Balance.boss_type(1) != Balance.boss_type(2), "boss types alternate")
+	st.free()
+	b.free()
+
+
+func _test_camp_board() -> void:
+	var st := _new_state()
+	check(st.formation == "front", "front formation at start")
+	check(Balance.formation_count(st.formation, "wall") == 3, "front formation has three wall pieces")
+	check(not st.set_formation("ring"), "ring locked at start")
+	for key in Balance.FORMATION_ORDER:
+		var cells: Dictionary = Balance.formation_cells(key)
+		check(not cells.has("%d,%d" % [Balance.CAMP_HERO.x, Balance.CAMP_HERO.y]), "no piece on the survivor " + key)
+		for c in cells:
+			check(Balance.DEFENSES.has(str(cells[c])), "known kind in " + key)
+	st.max_stage = 20
+	check(st.set_formation("ring"), "ring at stage 20")
+	var b := _new_state()
+	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(b.formation == "ring", "formation saved")
+	check(Balance.formation_count("mines", "mine") == 5, "mine field has five mines")
+	check(Balance.defense_next_look("wall", 6) == 10, "next look")
 	st.free()
 	b.free()
 
