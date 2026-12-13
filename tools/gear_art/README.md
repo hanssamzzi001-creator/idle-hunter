@@ -1,4 +1,4 @@
-# New gun pictures (crossbow, LMG, sniper, flamethrower, grenade pistol)
+# New gun pictures (LMG, sniper, flamethrower, grenade pistol; crossbow art was made but the gun was dropped)
 Pre-rendered with three.js from free CC0 models, 640x256 transparent, one per grade:
 `gear.html?m=<sniper|crossbow|lmg|flame|gl>&g=<0..8>` (serve the folder with the models in `m/`,
 `npm i three@0.170.0`, then `node shot.js '[["gear.html?m=sniper&g=0","out.png",640,256]]'`).

@@ -211,7 +211,7 @@ func _debug_args() -> void:
 				get_tree().quit())
 	if "newguns" in args:
 		# One of each newer gun type, mixed grades (bag picture check).
-		for k in ["crossbow", "lmg", "sniper", "flame", "gl"]:
+		for k in ["lmg", "sniper", "flame", "gl"]:
 			for g in [0, 2, 4, 6, 8]:
 				var it := GameState.new_item("gun", k, g, 1)
 				GameState.items.append(it)

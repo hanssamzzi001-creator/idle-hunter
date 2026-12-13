@@ -368,7 +368,7 @@ func _test_agent_skills() -> void:
 
 
 func _test_new_guns() -> void:
-	for g in ["crossbow", "lmg", "sniper", "flame", "gl"]:
+	for g in ["lmg", "sniper", "flame", "gl"]:
 		check(Balance.WEAPON_ORDER.has(g) and Balance.AIM_TURN.has(g) and Balance.GUN_NOISE.has(g), "%s is a full gun" % g)
 		var w: Dictionary = Balance.WEAPONS[g]
 		var mag := Balance.mag_size(g, 0)
@@ -378,23 +378,21 @@ func _test_new_guns() -> void:
 		var real := Balance.shot_mult(g) * mag / cycle
 		var nominal := float(w["dmg"]) / float(w["interval"])
 		check(absf(real / nominal - 1.0) < 0.25, "%s: round damage matches its listed damage per second (%.2f vs %.2f)" % [g, real, nominal])
-	check(Balance.GUN_NOISE["crossbow"] < Balance.GUN_NOISE["smg"] * 0.3, "crossbow is nearly silent")
+	check(not Balance.WEAPONS.has("crossbow"), "crossbow was dropped (이드)")
 	check(Balance.WEAPONS["sniper"]["range"] > Balance.WEAPONS["rifle"]["range"], "sniper reaches furthest")
 	check(Balance.WEAPONS["flame"]["range"] < Balance.WEAPONS["shotgun"]["range"], "flamethrower is shortest")
 	check(Balance.AIM_TURN["sniper"] < Balance.AIM_TURN["rifle"] and Balance.AIM_TURN["lmg"] < Balance.AIM_TURN["rifle"], "sniper and LMG swing slowly")
-	check(Balance.part_role("crossbow", "silencer") == "ambush" and Balance.part_role("rifle", "silencer") == "silencer", "crossbow 4th part is the arrowhead")
+	check(Balance.part_role("gl", "ring") == "blast" and Balance.part_role("rifle", "silencer") == "silencer", "grenade pistol 3rd part is the fuse")
 	check(Balance.part_name("flame", "ring") == "분사관" and Balance.part_name("pistol", "ring") == "조준경", "part names per gun")
 	var st := _new_state()
-	st.weapon = "crossbow"
 	st.equip["silencer"] = 10
 	st.equip["ring"] = 10
-	check(st.ambush_bonus() > 0.29 and st.shot_noise_mult() == 1.0 - st.opt("quiet_shot"), "arrowhead adds ambush damage, not quiet")
 	st.weapon = "flame"
 	check(st.weapon_range() > float(Balance.WEAPONS["flame"]["range"]) and st.aim_mult() == float(st.suit_info()["aim"]), "flame nozzle part adds reach, not aim")
 	st.weapon = "gl"
 	check(st.blast_mult() > 1.09, "fuse part widens the blast")
 	st.weapon = "rifle"
-	check(st.blast_mult() == 1.0 and st.ambush_bonus() == 0.0, "other guns keep the usual parts")
+	check(st.blast_mult() == 1.0, "other guns keep the usual parts")
 
 
 func _test_magazine() -> void:

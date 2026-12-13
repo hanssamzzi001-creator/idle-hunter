@@ -113,16 +113,10 @@ static func part_look(gun_key: String, slot: String, lv: int) -> String:
 	return ""
 
 
-## Looks for the parts of the newer guns (석궁 / 경기관총 / 화염방사기 /
+## Looks for the parts of the newer guns (경기관총 / 화염방사기 /
 ## 유탄 권총); "" = the usual names.
 static func _own_look(gun_key: String, slot: String, v: Dictionary) -> String:
 	match [gun_key, slot]:
-		["crossbow", "weapon"]:
-			return ["나무 활대", "합판 활대", "카본 활대"][v["barrel"]]
-		["crossbow", "gloves"]:
-			return ["볼트 1발", "빠른 장전 레버", "크랭크 장전기"][v["mag"]]
-		["crossbow", "silencer"]:
-			return ["없음", "강철 화살촉", "날개 화살촉", "관통 화살촉"][v["sil"]]
 		["lmg", "gloves"]:
 			return ["탄띠 80발", "탄띠 상자", "대형 탄띠 상자"][v["mag"]]
 		["flame", "weapon"]:
