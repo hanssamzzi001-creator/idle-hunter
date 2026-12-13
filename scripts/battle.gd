@@ -964,7 +964,8 @@ func _start_reload() -> void:
 	if reload_left > 0.0:
 		return
 	reload_left = Balance.reload_time(GameState.weapon, int(GameState.equip["gloves"])) * GameState.reload_mult()
-	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87), true)
+	if mag_size() > 2:  # single-shot guns reload after every round: no caption spam
+		DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87), true)
 
 
 ## Empty magazine: reload by itself. A part-empty one only on the
