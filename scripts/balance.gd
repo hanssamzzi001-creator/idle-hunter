@@ -474,63 +474,45 @@ const DEFENSE_NAMES := {
 const DEFENSE_UNLOCK := {"wall": 1, "wire": 3, "turret": 5, "mine": 8}
 const DEFENSE_BASE_COST := {"wall": 60.0, "wire": 120.0, "turret": 250.0, "mine": 500.0}
 const DEFENSE_COST_GROWTH := 1.20
-# --- 진지 편성판 (camp board) --------------------------------------------------
-# The 진지 is laid out once on a 5x5 board around the survivor and set up
-# the same way on every floor, turned toward where the zombies come from.
-# Cells are "i,j": i -2..2 left to right, j -2..2 front (zombie side) to
-# back; the survivor stands on CAMP_HERO.
+# --- 진지 진형 (camp formations) ------------------------------------------------
+# The 진지 is one of a few ready-made formations, picked with one tap and
+# set up the same way on every floor, turned toward where the zombies come
+# from. Cells are "i,j" around the survivor: i left to right, j front
+# (zombie side, negative) to back; the survivor stands on CAMP_HERO.
 const CAMP_HERO := Vector2i(0, 1)
-## World distance between board cells.
+## World distance between formation cells.
 const CAMP_CELL := 46.0
-## Cells in the order they open (nearest the front first).
-const CAMP_CELL_ORDER: Array[String] = [
-	"0,0", "-1,0", "1,0", "-1,1", "1,1", "0,-1", "-1,-1", "1,-1", "0,-2", "-1,-2", "1,-2",
-	"-2,0", "2,0", "-2,1", "2,1", "-2,-1", "2,-1", "0,2", "-1,2", "1,2",
-	"-2,-2", "2,-2", "-2,2", "2,2",
-]
-const CAMP_CELLS_START := 11
-## One more cell every this many stages reached.
-const CAMP_CELL_EVERY := 5
-## First layout (kinds not built yet are skipped until they are).
-const CAMP_DEFAULT := {
-	"-1,0": "wall", "0,0": "wall", "1,0": "wall",
-	"-1,-1": "wire", "0,-1": "wire", "1,-1": "wire",
-	"1,1": "turret",
-	"-1,-2": "mine", "0,-2": "mine", "1,-2": "mine",
+const FORMATION_ORDER: Array[String] = ["front", "turrets", "mines", "ring"]
+const FORMATIONS := {
+	"front": {"name": "전면 방어", "tip": "앞을 두껍게 막기", "from": 1, "cells": {
+		"-1,0": "wall", "0,0": "wall", "1,0": "wall",
+		"-1,-1": "wire", "0,-1": "wire", "1,-1": "wire",
+		"1,1": "turret", "0,-2": "mine", "-1,-2": "mine", "1,-2": "mine"}},
+	"turrets": {"name": "포탑 중심", "tip": "포탑 2대로 양옆 제압", "from": 10, "cells": {
+		"-1,0": "turret", "1,0": "turret", "0,0": "wall", "-1,1": "wall", "1,1": "wall",
+		"0,-1": "wire", "-1,-2": "mine", "1,-2": "mine"}},
+	"mines": {"name": "지뢰밭", "tip": "오는 길에 지뢰 5개", "from": 15, "cells": {
+		"0,0": "wall", "-1,0": "wall", "0,-1": "wire", "1,1": "turret",
+		"-1,-2": "mine", "0,-2": "mine", "1,-2": "mine", "-2,-1": "mine", "2,-1": "mine"}},
+	"ring": {"name": "사방 방어", "tip": "어느 쪽에서 와도 버티기", "from": 20, "cells": {
+		"0,0": "wall", "-1,1": "wall", "1,1": "wall", "0,2": "wall",
+		"-1,0": "turret", "1,2": "turret", "0,-1": "wire", "-1,2": "mine"}},
 }
 ## Each wall piece holds this share of a full wall's durability.
 const WALL_PIECE_HP := 0.5
 
 
-static func camp_cells_open(reached: int) -> int:
-	return mini(CAMP_CELLS_START + maxi(reached - 1, 0) / CAMP_CELL_EVERY, CAMP_CELL_ORDER.size())
+static func formation_cells(key: String) -> Dictionary:
+	return FORMATIONS.get(key, FORMATIONS["front"])["cells"]
 
 
-## Stage at which cell number n (0-based, in CAMP_CELL_ORDER) opens.
-static func camp_cell_stage(n: int) -> int:
-	return 1 + maxi(n - CAMP_CELLS_START + 1, 0) * CAMP_CELL_EVERY
-
-
-## How many of a kind may go on the board at this level.
-static func camp_max(key: String, lv: int) -> int:
-	match key:
-		"wall":
-			return 3 + (1 if lv >= 10 else 0) + (1 if lv >= 30 else 0)
-		"wire":
-			return 3 + (1 if lv >= 20 else 0)
-		"turret":
-			return 1 + (1 if lv >= 20 else 0)
-		"mine":
-			return 3 + (1 if lv >= 15 else 0)
-	return 0
-
-
-## Next level that lets one more of a kind on the board (0: none).
-static func camp_max_next(key: String, lv: int) -> int:
-	for l in range(lv + 1, 61):
-		if camp_max(key, l) > camp_max(key, lv):
-			return l
-	return 0
+## How many of a kind a formation sets out.
+static func formation_count(key: String, kind: String) -> int:
+	var n := 0
+	for c in formation_cells(key).values():
+		if c == kind:
+			n += 1
+	return n
 
 
 ## Level at which a kind's look changes next (0: no more), matching the
