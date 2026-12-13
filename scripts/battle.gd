@@ -95,6 +95,7 @@ var _range_ring: Node2D
 var _lock_mark: Node2D
 var _lock_lost := 0.0
 var _flee_debug := "flee" in OS.get_cmdline_user_args()
+var _flee_t := 0.0
 ## True while the laser sight lies on the target (the gun may fire).
 var aim_locked := false
 ## The zombie the gun is swinging toward this frame (null: none in sight).
@@ -1677,6 +1678,10 @@ func _process_manual(delta: float) -> void:
 		_manual_idle = 0.0
 	if _flee_debug:
 		# Debug "-- flee": back away from the threat (checks the lock).
+		_flee_t += delta
+		if _flee_t > 2.5 and _flee_t - delta <= 2.5:
+			for zz in _zombies():
+				_alert(zz)
 		var th: Zombie = _target if _target != null and is_instance_valid(_target) else _nearest_charger()
 		stick = Vector2.ZERO
 		if th != null:
