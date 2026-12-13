@@ -13,6 +13,7 @@ func _initialize() -> void:
 	_test_offline()
 	_test_save_roundtrip()
 	_test_defenses()
+	_test_camp_board()
 	_test_retreat()
 	_test_weapons()
 	_test_ambush()
@@ -157,6 +158,31 @@ func _test_defenses() -> void:
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b.defenses["wall"] == 2 and b.defenses["turret"] == 1, "defenses saved")
 	check(Balance.boss_type(1) != Balance.boss_type(2), "boss types alternate")
+	st.free()
+	b.free()
+
+
+func _test_camp_board() -> void:
+	var st := _new_state()
+	check(Balance.camp_cells_open(1) == Balance.CAMP_CELLS_START, "11 board cells at start")
+	check(Balance.camp_cells_open(500) == Balance.CAMP_CELL_ORDER.size(), "all cells open late")
+	check(Balance.camp_cell_stage(Balance.CAMP_CELLS_START) == 1 + Balance.CAMP_CELL_EVERY, "next cell opens 5 stages on")
+	check(not Balance.CAMP_CELL_ORDER.has("0,1"), "the survivor's cell is not a board cell")
+	for c in Balance.CAMP_DEFAULT:
+		check(Balance.CAMP_CELL_ORDER.find(c) < Balance.CAMP_CELLS_START, "default piece on a starting cell " + c)
+	check(st.camp_count("wall") == 3, "three wall pieces by default")
+	check(not st.camp_place("-2,0", "wall"), "fourth wall over the limit")
+	check(not st.camp_place("2,2", "mine"), "closed cell refused")
+	check(not st.camp_place("-1,1", "turret"), "unbuilt kind refused")
+	st.camp_remove("1,0")
+	check(st.camp_place("-1,1", "wall"), "wall moved next to the survivor")
+	st.defenses["wall"] = 10
+	check(Balance.camp_max("wall", 10) == 4, "one more wall at Lv.10")
+	check(st.camp_place("1,0", "wall"), "fourth wall at Lv.10")
+	var b := _new_state()
+	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(b.camp_layout.get("-1,1", "") == "wall" and b.camp_count("wall") == 4, "board saved")
+	check(Balance.defense_next_look("wall", 6) == 10 and Balance.camp_max_next("turret", 1) == 20, "next look / next slot")
 	st.free()
 	b.free()
 
