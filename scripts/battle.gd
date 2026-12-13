@@ -1983,10 +1983,6 @@ func _trait_mult(z: Zombie) -> float:
 		"shotgun":
 			var far := clampf(z.position.distance_to(hero.position) / GameState.weapon_range(), 0.0, 1.0)
 			return 1.0 - 0.6 * far / GameState.trait_scale()
-		"crossbow":
-			# Ambush: a zombie that has not noticed the survivor yet.
-			if not z.is_alert() and not z.is_boss:
-				return 1.0 + float(Balance.WEAPONS["crossbow"]["ambush"]) * GameState.trait_scale() + GameState.ambush_bonus()
 	return 1.0
 
 

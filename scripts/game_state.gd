@@ -660,11 +660,6 @@ func _part_lv(slot: String, role: String) -> int:
 	return int(equip[slot]) if Balance.part_role(weapon, slot) == role else 0
 
 
-## Crossbow 화살촉: extra ambush damage.
-func ambush_bonus() -> float:
-	return Balance.AMBUSH_PER_LEVEL * _part_lv("silencer", "ambush")
-
-
 ## Grenade pistol 신관: blast radius multiplier.
 func blast_mult() -> float:
 	return 1.0 + minf(Balance.BLAST_PER_LEVEL * _part_lv("ring", "blast"), Balance.BLAST_CAP)

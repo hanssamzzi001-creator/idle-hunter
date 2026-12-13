@@ -440,8 +440,7 @@ func _stat_bar(it: Dictionary, slot: String, y: float) -> Control:
 	UiKit.place(row, Vector2(24, y), Vector2(624, STAT_ROW_H))
 	if _part != "" and not picked:
 		row.modulate.a = 0.45
-	var name: String = {"weapon": "피해", "gloves": "장탄·장전", "ring": "조준", "silencer": "총소리",
-		"ambush": "기습", "reach": "사거리", "blast": "폭발 범위"}[Balance.part_role(key, slot)]
+	var name: String = {"weapon": "피해", "gloves": "장탄·장전", "ring": "조준", "silencer": "총소리", "reach": "사거리", "blast": "폭발 범위"}[Balance.part_role(key, slot)]
 	var col: Color = {"weapon": Color("ff8a65"), "gloves": Color("ffd54f"), "ring": Color("4fc3f7"), "silencer": Color("b39ddb")}[slot]
 	var nl := UiKit.label(name, 19, UiKit.WHITE)
 	nl.position = Vector2(0, 2)
@@ -479,8 +478,6 @@ func _stat_bar(it: Dictionary, slot: String, y: float) -> Control:
 ## The value a part gives at a level, as shown on the card.
 func _stat_text(key: String, slot: String, lv: int, it: Dictionary) -> String:
 	match Balance.part_role(key, slot):
-		"ambush":
-			return "+%d%%" % roundi(lv * Balance.AMBUSH_PER_LEVEL * 100.0)
 		"reach":
 			return "+%d%%" % roundi(minf(lv * Balance.REACH_PER_LEVEL, Balance.REACH_CAP) * 100.0)
 		"blast":
