@@ -42,6 +42,8 @@ var _portrait: Button
 var _profile_badge: Panel
 var _mini_map: MiniMap
 var _stakes: StakesHud
+var _equip_screen: EquipScreen
+var _bag_from_equip := false
 var _fade_t := 0.0
 const MINI_MAP_SIZE := Vector2(150, 170)
 var _perf: Control
@@ -241,7 +243,7 @@ func _debug_args() -> void:
 	for a in args:
 		if a.begins_with("ui="):
 			var sc: Variant = {"char": _char_screen, "bag": _bag_screen, "defense": _defense_screen, "profile": _profile_screen,
-				"daily": _daily_screen, "settings": _settings_screen}.get(a.substr(3))
+				"daily": _daily_screen, "settings": _settings_screen, "equip": _equip_screen}.get(a.substr(3))
 			if sc != null:
 				_open_screen(sc)
 	if "tab2" in args:
@@ -482,6 +484,8 @@ func _build_hud() -> void:
 
 	_char_screen = CharScreen.new()
 	_bag_screen = BagScreen.new()
+	_equip_screen = EquipScreen.new()
+	_equip_screen.open_bag.connect(_open_bag_at)
 	_defense_screen = DefenseScreen.new()
 	_profile_screen = ProfileScreen.new()
 	_profile_screen.growth_requested.connect(_open_screen.bind(_char_screen))
@@ -502,13 +506,19 @@ func _build_hud() -> void:
 	# a battle line never shows over an open menu (QA 2026-12-21).
 	for sc in _screens():
 		add_child(sc)
-		sc.close_requested.connect(_open_screen.bind(null))
+		if sc == _bag_screen:
+			# Back to the 장비 screen when the bag was opened from it.
+			sc.close_requested.connect(func() -> void:
+				_open_screen(_equip_screen if _bag_from_equip else null))
+		else:
+			sc.close_requested.connect(_open_screen.bind(null))
 	_retention.open_settings.connect(_open_screen.bind(_settings_screen))
 	_settings_screen.replay_cards.connect(func() -> void:
 		_open_screen(null)
 		_retention.replay_cards())
 	_char_button.pressed.connect(_open_screen.bind(_char_screen))
-	_bag_button.pressed.connect(_open_screen.bind(_bag_screen))
+	# 가방 opens the 장비 screen (survivor + worn gear); its slots lead into the bag.
+	_bag_button.pressed.connect(_open_screen.bind(_equip_screen))
 	_defense_button.pressed.connect(_open_screen.bind(_defense_screen))
 
 
@@ -537,7 +547,7 @@ func _build_mini_map() -> void:
 
 
 func _screens() -> Array:
-	return [_char_screen, _bag_screen, _defense_screen, _profile_screen, _daily_screen, _settings_screen]
+	return [_char_screen, _bag_screen, _defense_screen, _profile_screen, _daily_screen, _settings_screen, _equip_screen]
 
 
 ## A guide / feature card asks for a menu: 캐릭터, 가방, 진지, 미션, 출석.
@@ -578,7 +588,20 @@ func _hook_sound() -> void:
 			Sfx.play("drop"))
 
 
+## A slot on the 장비 screen: the bag at that part (gun tab or the armour
+## part's filter).
+func _open_bag_at(slot: String) -> void:
+	_open_screen(_bag_screen)
+	_bag_from_equip = true
+	_bag_screen._pick_tab(0 if slot == "gun" else 1)
+	if slot != "gun":
+		_bag_screen._pick_armor(slot)
+		_bag_screen._pick_filter(slot)
+
+
 func _open_screen(sc: Variant) -> void:
+	if sc != _bag_screen:
+		_bag_from_equip = false
 	for s in _screens():
 		s.visible = s == sc
 	if sc != null:

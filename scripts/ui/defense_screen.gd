@@ -20,9 +20,9 @@ func _init() -> void:
 	var title := UiKit.label("진지 진형", 32)
 	title.position = at(40, 124)
 	add_child(title)
-	var sub := UiKit.label("진형 하나만 고르면 층마다 그 모양으로 자동 설치", 20, UiKit.DIM)
-	sub.position = at(40, 170)
-	add_child(sub)
+	# The how-to sits on a long press of the title (이드: less text).
+	title.mouse_filter = Control.MOUSE_FILTER_STOP
+	UiKit.add_tip(title, "진형 하나만 고르면 층마다 그 모양으로 자동 설치. 진지 강화는 진형 속 같은 진지를 모두 강하게 해요")
 	var n := 0
 	for key in Balance.FORMATION_ORDER:
 		_add_card(key, at(40 + (n % 2) * 330, 214 + (n / 2) * 262))
@@ -30,9 +30,6 @@ func _init() -> void:
 	var up := UiKit.label("진지 강화", 26)
 	up.position = at(40, 734)
 	add_child(up)
-	var up_sub := UiKit.label("레벨이 오르면 진형 속 같은 진지가 모두 강해져요", 18, UiKit.DIM)
-	up_sub.position = at(170, 742)
-	add_child(up_sub)
 	n = 0
 	for key in Balance.DEFENSES:
 		_add_row(key, at(40, 776 + n * 92))
@@ -93,6 +90,7 @@ func _add_card(key: String, pos: Vector2) -> void:
 	tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	UiKit.place(tag, Vector2(CARD.x - 100, 172), Vector2(84, 30))
 	b.add_child(tag)
+	UiKit.add_tip(b, str(Balance.FORMATIONS[key]["tip"]))
 	_cards[key] = {"button": b, "pieces": pieces, "name": name, "tip": tip, "tag": tag, "lock": lock}
 
 
@@ -110,12 +108,14 @@ func _add_row(key: String, pos: Vector2) -> void:
 	var name := UiKit.label("", 23)
 	name.position = Vector2(74, 6)
 	row.add_child(name)
-	# Two lines at a readable size (QA: one 15 px line was cut off).
-	var effect := UiKit.label("", 16, UiKit.DIM)
-	effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	effect.max_lines_visible = 2
-	effect.add_theme_constant_override("line_spacing", -2)
-	UiKit.place(effect, Vector2(74, 36), Vector2(384, 46))
+	# One key number; the full effect on a long press of the row.
+	var effect := UiKit.label("", 20, Color("cfcfd4"))
+	UiKit.place(effect, Vector2(74, 42), Vector2(384, 30))
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	UiKit.add_tip(row, func() -> String:
+		var lv: int = GameState.defenses[key]
+		var look := Balance.defense_next_look(key, lv)
+		return UiKit.defense_effect(key, lv) + ("\nLv.%d에 모양 변화" % look if look > 0 and lv > 0 else ""))
 	row.add_child(effect)
 	var buy := Button.new()
 	UiKit.place(buy, pos + Vector2(466, 17), Vector2(162, 52))
@@ -143,7 +143,7 @@ func refresh() -> void:
 		c["tag"].visible = sel
 		c["lock"].visible = not open
 		c["name"].add_theme_color_override("font_color", UiKit.WHITE if open else UiKit.DIM)
-		c["tip"].text = str(Balance.FORMATIONS[key]["tip"]) if open else "%s 해금" % Balance.stage_label(int(Balance.FORMATIONS[key]["from"]))
+		c["tip"].text = "" if open else "%s 해금" % Balance.stage_label(int(Balance.FORMATIONS[key]["from"]))
 		for art in c["pieces"]:
 			var built: bool = art.kind == "hero" or int(gs.defenses.get(art.kind, 0)) > 0
 			art.level = int(gs.defenses.get(art.kind, 1))
@@ -156,7 +156,7 @@ func refresh() -> void:
 		r["name"].text = str(Balance.DEFENSE_NAMES[key]) + ("  Lv.%d" % lv if lv > 0 else "  미건설")
 		r["name"].add_theme_color_override("font_color", UiKit.WHITE if unlocked else UiKit.DIM)
 		var look := Balance.defense_next_look(key, lv)
-		r["effect"].text = ("Lv.%d에 모양 변화 · " % look if look > 0 and lv > 0 else "") + UiKit.defense_effect(key, lv)
+		r["effect"].text = UiKit.defense_stat(key, lv)
 		var buy: Button = r["buy"]
 		if not unlocked:
 			buy.text = "%s 해금" % Balance.stage_label(int(Balance.DEFENSE_UNLOCK[key]))

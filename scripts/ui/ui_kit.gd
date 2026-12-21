@@ -261,6 +261,21 @@ static func part_effect(slot: String, lv: int) -> String:
 	return "체력 +%d%%" % b
 
 
+## Its one key number, for the short row (full text on a long press).
+static func defense_stat(key: String, lv: int) -> String:
+	var show := maxi(lv, 1)
+	match key:
+		"wall":
+			return "내구 %d%%" % roundi(Balance.wall_hp_ratio(show) * Balance.WALL_PIECE_HP * 100.0)
+		"turret":
+			return "화력 %d%%" % roundi(Balance.turret_ratio(show) * 100.0)
+		"mine":
+			return "폭발 x%.1f" % Balance.mine_mult(show)
+		"wire":
+			return "감속 %d%%" % roundi(Balance.wire_slow(show) * 100.0)
+	return ""
+
+
 ## What a defense does at a level (level 1 shown before it is built).
 static func defense_effect(key: String, lv: int) -> String:
 	var show := maxi(lv, 1)
@@ -284,6 +299,75 @@ static var STICK_CENTER := Vector2(578, 1130)
 ## Screen height beyond the 1280 layout on taller phones (20:9 = ~320).
 ## Everything in the bottom thumb zone moves down by this much.
 static var EXTRA_H := 0.0
+
+
+## Hold a finger on a control (0.45 s) to read its explanation in a small
+## bubble above it (이드: less text on screen, details only on a long
+## press). The press that showed the bubble does not also tap the button.
+## text can be a Callable returning the text, for values that change.
+static func add_tip(c: Control, text: Variant) -> void:
+	c.set_meta("tip_text", text)
+	if c.has_meta("tip_on"):
+		return
+	c.set_meta("tip_on", true)
+	c.gui_input.connect(func(e: InputEvent) -> void:
+		var down := -1
+		if e is InputEventMouseButton and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			down = 1 if e.pressed else 0
+		elif e is InputEventScreenTouch:
+			down = 1 if e.pressed else 0
+		if down == 1:
+			var n := int(c.get_meta("tip_n", 0)) + 1
+			c.set_meta("tip_n", n)
+			c.get_tree().create_timer(0.45).timeout.connect(func() -> void:
+				if int(c.get_meta("tip_n", 0)) == n and c.is_visible_in_tree():
+					_show_tip(c)
+					# Swallow this press: no tap when the finger lifts.
+					c.set_block_signals(true))
+		elif down == 0:
+			c.set_meta("tip_n", int(c.get_meta("tip_n", 0)) + 1)
+			if c.is_blocking_signals():
+				(func() -> void: c.set_block_signals(false)).call_deferred()
+			_hide_tip(c))
+
+
+static func _show_tip(c: Control) -> void:
+	_hide_tip(c)
+	var t: Variant = c.get_meta("tip_text")
+	var txt := str(t.call()) if t is Callable else str(t)
+	if txt == "":
+		return
+	var l := label(txt, 22)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_stylebox_override("normal", box(Color(0.05, 0.05, 0.06, 0.95), 14, 14, 2, LINE))
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.top_level = true
+	l.z_index = 100
+	# Width from the longest line (an autowrap label has no width of its own).
+	var f := l.get_theme_font("font")
+	var tw := 0.0
+	for line in txt.split("\n"):
+		tw = maxf(tw, f.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x)
+	var w := minf(460.0, tw + 34.0)
+	l.custom_minimum_size = Vector2(w, 0)
+	c.add_child(l)
+	l.size = Vector2(w, 0)
+	l.reset_size()
+	var r := c.get_global_rect()
+	var x := clampf(r.get_center().x - l.size.x / 2.0, 12.0, 708.0 - l.size.x)
+	var y := r.position.y - l.size.y - 12.0
+	if y < 120.0:
+		y = r.end.y + 12.0
+	l.global_position = Vector2(x, y)
+	c.set_meta("tip_label", l)
+
+
+static func _hide_tip(c: Control) -> void:
+	if c.has_meta("tip_label"):
+		var l: Variant = c.get_meta("tip_label")
+		if is_instance_valid(l):
+			(l as Node).queue_free()
+		c.remove_meta("tip_label")
 
 
 ## Shrinks a one-line label's font until its text fits its width, so a
