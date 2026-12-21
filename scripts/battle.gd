@@ -209,6 +209,15 @@ func _ready() -> void:
 	# Debug: "-- bossnow" calls the boss right away (spawn spot checks).
 	if "bossnow" in dargs:
 		_start_boss.call_deferred()
+	# Debug: "-- crossnow" / "-- siegenow" / "-- dangernow" show the stakes at once.
+	if "crossnow" in dargs:
+		_open_cross.call_deferred()
+	if "siegenow" in dargs:
+		_start_siege.call_deferred()
+	if "dangernow" in dargs:
+		_danger_stage = GameState.stage
+		danger = true
+		_new_floor.call_deferred()
 	# Debug: "-- tour" walks the survivor through every room (screenshots).
 	if "tour" in OS.get_cmdline_user_args():
 		for i in range(2, FloorMap.ROOMS.size()) + [0]:
@@ -271,6 +280,9 @@ func _draw() -> void:
 ## A fresh floor: dark rooms, zombies placed in them, survivor at the door.
 func _new_floor() -> void:
 	_burns.clear()
+	if GameState.stage != _danger_stage:
+		danger = false
+	siege_on = false
 	_spin = 0.0
 	for z in _zombies():
 		z.retreat()
@@ -352,6 +364,7 @@ func _new_floor() -> void:
 	_kind_tip()
 	if "showcase" in OS.get_cmdline_user_args():
 		_showcase()
+	_stakes_floor_note(new_map)
 	queue_redraw()
 
 
@@ -503,7 +516,7 @@ func _process_grace(delta: float) -> void:
 
 
 func _wake_zombies(delta: float) -> void:
-	if manual or in_boss or _hide_left > 0.0 or start_grace > 0.0:
+	if manual or in_boss or _hide_left > 0.0 or start_grace > 0.0 or cross_open or siege_on:
 		return
 	var sleeping: Array[Zombie] = []
 	var awake := 0
@@ -519,12 +532,19 @@ func _wake_zombies(delta: float) -> void:
 	if _wake_timer <= 0.0:
 		_wake_timer = WAKE_INTERVAL * _rng.randf_range(0.8, 1.2)
 		sleeping.shuffle()
-		for i in mini(Balance.wake_pack(GameState.stage), sleeping.size()):
+		var pack := roundi(Balance.wake_pack(GameState.stage) * (float(Balance.DANGER["wake"]) if danger else 1.0))
+		for i in mini(pack, sleeping.size()):
 			_alert(sleeping[i])
 
 
 func _process_floor(delta: float) -> void:
 	_wake_zombies(delta)
+	if cross_open:
+		_process_cross(delta)
+		return
+	if siege_on:
+		_process_siege(delta)
+		return
 	if _boss_delay > 0.0:
 		_boss_delay -= delta
 		if _boss_delay <= 0.0:
@@ -542,9 +562,14 @@ func _process_floor(delta: float) -> void:
 	if _reset_delay > 0.0:
 		_reset_delay -= delta
 		if _reset_delay <= 0.0:
-			_new_floor()
+			if _cross_due():
+				_open_cross()
+			else:
+				_new_floor()
 		return
-	if GameState.boss_ready() and GameState.auto_boss:
+	if GameState.boss_ready() and GameState.auto_boss and _siege_due():
+		_start_siege()
+	elif GameState.boss_ready() and GameState.auto_boss:
 		_boss_delay = 0.8
 		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "보스 좀비 등장!", Color("ff6b70"), true)
 	elif not GameState.boss_ready() or not GameState.auto_boss:
@@ -620,10 +645,13 @@ func _spawn_zombie(as_boss: bool, at: Vector2, force_kind := "") -> Zombie:
 		var bt := Balance.boss_type(stage)
 		hp = Balance.boss_hp(stage) * float(bt["hp"])
 		kind = bt["name"]
+	if danger and not as_boss:
+		hp *= float(Balance.DANGER["hp"])
 	var z := Zombie.new()
 	_spawn_count += 1
 	z.setup(hp, as_boss, _spawn_count, kind)
-	if not as_boss and force_kind == "" and Balance.ELITE_KINDS.has(kind) and _rng.randf() < elite_chance():
+	var ec := elite_chance() + (float(Balance.DANGER["elite"]) if danger else 0.0)
+	if not as_boss and force_kind == "" and Balance.ELITE_KINDS.has(kind) and _rng.randf() < ec:
 		var keys := Balance.ELITE_TYPES.keys()
 		z.make_elite(keys[_rng.randi() % keys.size()])
 	z.position = at
@@ -764,6 +792,8 @@ func _on_zombie_attack(z: Zombie) -> void:
 	var dmg := Balance.zombie_damage(GameState.stage) * Balance.ZOMBIE_DMG_MULT * float(Balance.ZOMBIE_KINDS[z.kind]["dmg"])
 	if z.is_boss:
 		dmg = Balance.boss_damage(GameState.stage) * float(Balance.boss_type(GameState.stage)["atk"])
+	elif danger:
+		dmg *= float(Balance.DANGER["dmg"])
 	for w in walls:
 		if w.deployed and not w.broken and z.position.distance_to(w.front_point(z.position)) < 20.0:
 			w.take_damage(dmg * z.wall_mult)
@@ -786,6 +816,8 @@ var _wall_popup_at := -10.0
 
 
 func _on_wall_broke(w: Wall) -> void:
+	if siege_on and not _wall_standing():
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), "진지 붕괴! 엄폐 없음", Color("ff5a60"), true)
 	_shake = 10.0
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - _wall_popup_at < 0.5:
@@ -1322,7 +1354,7 @@ func _process_loot() -> void:
 	if loot_pos == Vector2.INF or hero.position.distance_to(loot_pos) > Balance.LOOT_PICKUP:
 		return
 	loot_pos = Vector2.INF
-	GameState.add_item(GameState.random_drop(GameState.stage, false))
+	GameState.loot_item(GameState.random_drop(GameState.stage, false))
 
 
 func _find_hide_spots() -> void:
@@ -2248,13 +2280,15 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		mult *= Balance.ELITE_REWARD
 	if z.spawned:
 		mult *= Balance.BROOD_CHILD_REWARD
+	if danger and not was_boss:
+		mult *= float(Balance.DANGER["reward"])
 	var gold_gain := Balance.kill_gold(stage) * mult
 	if GameState.set_rush():
 		_rush_left = Balance.SET_RUSH_TIME
 	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
 	Sfx.play("zombie_die")
 	Sfx.play("coin")
-	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)
+	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain, true)
 	# Codex: the first kill of a kind adds it to the 도감.
 	var entry := z.kind
 	if was_boss:
@@ -2268,7 +2302,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 			DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -96), "도감 등록 · 변이 엘리트", Color("d58cff"))
 		GameState.record_kill("elite")
 		if _rng.randf() < Balance.ELITE_GEAR_CHANCE:
-			GameState.add_item(GameState.random_drop(stage, false))
+			GameState.loot_item(GameState.random_drop(stage, false))
 	if _target == z:
 		_target = null
 	if was_boss:
@@ -2279,9 +2313,12 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		pass  # a brood's crawlers don't count toward the floor
 	else:
 		GameState.register_kill()
-		var got := GameState.zombie_drop(stage)
+		var got := GameState.zombie_drop(stage, float(Balance.DANGER["reward"]) if danger else 1.0)
 		if got > 0:
 			DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -44), "고철 +%d" % got, Color("b8bcc4"))
+		if danger and _rng.randf() < float(Balance.DANGER["gear_chance"]):
+			GameState.loot_item(GameState.random_drop(stage, false))
+			DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -88), "장비 획득!", Color("ffd36a"), true)
 		_reinforce()
 
 
@@ -2366,6 +2403,8 @@ var _down_boss := false
 var _down_layer: CanvasLayer
 var _down_dim: ColorRect
 var _down_card: Control
+## What the backpack lost on the last fall (shown on the down card).
+var _down_lost := {}
 
 
 func is_down() -> bool:
@@ -2404,7 +2443,11 @@ func _down_card_build() -> void:
 		line.text = "스테이지 %s 다시 수색" % Balance.stage_label(to)
 	var tip := UiKit.label("보스는 더 강해진 뒤 다시 도전해요" if _down_boss else "가방과 캐릭터에서 강해질 수 있어요", 24, UiKit.DIM)
 	var tap := UiKit.label("화면을 누르면 바로 시작", 20, Color(1, 1, 1, 0.35))
-	for l in [t, line, tip, tap]:
+	var lines: Array = [t, line]
+	if not _down_lost.is_empty():
+		lines.append(UiKit.label("배낭 절반을 잃었다  " + pack_text(_down_lost), 26, Color("ffb070")))
+	lines.append_array([tip, tap])
+	for l in lines:
 		(l as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		(l as Label).mouse_filter = Control.MOUSE_FILTER_IGNORE
 		c.add_child(l)
@@ -2470,6 +2513,8 @@ func _retreat_now() -> void:
 	boss = null
 	_target = null
 	_boss_delay = 0.0
+	_down_lost = GameState.lose_pack() if not GameState.pack_empty() else {}
+	siege_on = false
 	GameState.retreat_stage()
 	_hero_hp_max = GameState.max_hp()
 	_hero_hp = _hero_hp_max
@@ -2956,3 +3001,185 @@ func _final_phase(n: int) -> void:
 		z.spawned = true
 		z.home_room = FloorMap.room_of(at)
 		z.alert()
+
+
+# --- Stakes: 갈림길 / 감염 구역 / 포위전 (이드 chose B, 2026-12-21) ---------------
+# The backpack itself lives in GameState (loot_item / secure_pack / lose_pack).
+
+signal cross_opened
+signal cross_closed(chose_danger: bool)
+
+## This floor is a 감염 구역 (Balance.DANGER): chosen at the crossroads.
+var danger := false
+var _danger_stage := -1
+## The crossroads card is up; the next floor waits for the choice.
+var cross_open := false
+var cross_left := 0.0
+var _cross_for := -1
+## Debug "-- cross": every new stage asks; "-- siege": every boss is a siege.
+var _cross_debug := "cross" in OS.get_cmdline_user_args()
+var _siege_debug := "siege" in OS.get_cmdline_user_args()
+
+var siege_on := false
+var siege_t := 0.0
+var siege_wave := 0
+var _siege_done := -1
+var _siege_queue := 0
+var _siege_tick := 0.0
+
+
+## "123 G · 고철 4 · 장비 2" for a backpack-shaped dict.
+static func pack_text(p: Dictionary) -> String:
+	var parts: Array[String] = []
+	if float(p.get("gold", 0.0)) > 0.0:
+		parts.append(Balance.format_num(float(p["gold"])) + " G")
+	if int(p.get("scrap", 0)) > 0:
+		parts.append("고철 %d" % int(p["scrap"]))
+	var n := (p.get("items", []) as Array).size()
+	if n > 0:
+		parts.append("장비 %d" % n)
+	return " · ".join(parts) if not parts.is_empty() else "없음"
+
+
+func _cross_due() -> bool:
+	var st := GameState.stage
+	if not GameState.pack_on() or _cross_for == st or in_boss:
+		return false
+	return Balance.is_cross_stage(st) or _cross_debug
+
+
+func _open_cross() -> void:
+	cross_open = true
+	cross_left = Balance.CROSS_WAIT
+	_cross_for = GameState.stage
+	cross_opened.emit()
+
+
+func _process_cross(delta: float) -> void:
+	cross_left -= delta
+	if cross_left <= 0.0:
+		choose_road(Settings.cross_danger())
+
+
+## The crossroads answer (card button or the auto pick): the next floor
+## is built for it.
+func choose_road(risky: bool) -> void:
+	if not cross_open:
+		return
+	cross_open = false
+	danger = risky
+	_danger_stage = GameState.stage
+	cross_closed.emit(risky)
+	_new_floor()
+
+
+## Floor captions: the 감염 구역 line, and the siege warning one stage ahead.
+func _stakes_floor_note(_new_map: bool) -> void:
+	if not _fx_layer or not GameState.pack_on():
+		return
+	var st := GameState.stage
+	if danger:
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 520)), "감염 구역 · 보상 x%d" % int(Balance.DANGER["reward"]), Color("ff5a60"), true)
+	if Balance.is_siege_stage(st + 1):
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 570)), "다음 층 포위전 · 진지를 점검하세요", Color("ffb070"), true)
+	elif Balance.is_siege_stage(st):
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 570)), "포위전 층 · 다 잡으면 %d초 버티기" % int(Balance.SIEGE_TIME), Color("ffb070"), true)
+
+
+func _siege_due() -> bool:
+	var st := GameState.stage
+	if _siege_done == st or not GameState.pack_on():
+		return false
+	return Balance.is_siege_stage(st) or _siege_debug
+
+
+func _start_siege() -> void:
+	siege_on = true
+	siege_t = 0.0
+	siege_wave = 0
+	_siege_queue = 0
+	_siege_tick = 0.0
+	_behind_told = false
+	Sfx.play("boss")
+	_shake = maxf(_shake, 8.0)
+	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "포위전 시작!", Color("ff3a40"), true)
+	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "%d초 동안 진지를 지켜라" % int(Balance.SIEGE_TIME), Color("ffd0d0"), true)
+
+
+func siege_time_left() -> float:
+	return maxf(Balance.SIEGE_TIME - siege_t, 0.0)
+
+
+func _process_siege(delta: float) -> void:
+	siege_t += delta
+	while siege_wave < Balance.SIEGE_WAVES.size() and siege_t >= float(Balance.SIEGE_WAVES[siege_wave]):
+		_siege_queue += int(Balance.SIEGE_WAVE_SIZE[siege_wave])
+		siege_wave += 1
+		if siege_wave > 1:
+			Sfx.play("zombie_alert", 0.0)
+			_shake = maxf(_shake, 6.0)
+			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 340)), "웨이브 %d / %d" % [siege_wave, Balance.SIEGE_WAVES.size()], Color("ff5a60"), true)
+	# The queued zombies come out a few at a time from far rooms.
+	_siege_tick -= delta
+	if _siege_queue > 0 and _siege_tick <= 0.0:
+		_siege_tick = 0.35
+		if _zombies().size() < Balance.SIEGE_MAX_ALIVE:
+			_siege_queue -= 1
+			_siege_spawn()
+	if siege_t >= Balance.SIEGE_TIME:
+		_end_siege()
+
+
+func _siege_spawn() -> void:
+	# From wave 2 on, part of the horde comes from behind / the sides (any
+	# free spot ~400 px away that is not in front), so the 진지 facing the
+	# doorway doesn't hold everything (L4D: most mobs come from behind).
+	var at := Vector2.INF
+	if siege_wave >= 2 and _rng.randf() < SIEGE_BEHIND:
+		for i in 12:
+			var ang := _threat_dir.angle() + PI + _rng.randf_range(-1.6, 1.6)
+			var p := hero.position + Vector2.from_angle(ang) * _rng.randf_range(380.0, 480.0)
+			p = p.clamp(Vector2(40, 40), FloorMap.SIZE - Vector2(40, 40))
+			if not FloorMap.is_free(p):
+				p = FloorMap._nearest_free(p)
+			if p.distance_to(hero.position) >= 300.0 and (p - hero.position).dot(_threat_dir) < 0.3 * p.distance_to(hero.position):
+				at = p
+				break
+		if at != Vector2.INF and not _behind_told:
+			_behind_told = true
+			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), "뒤에서도 온다!", Color("ff3a40"), true)
+	var room := -1
+	if at == Vector2.INF:
+		var rooms: Array[int] = []
+		for r in FloorMap.ROOMS.size():
+			if FloorMap.ROOMS[r].get_center().distance_to(hero.position) > 420.0:
+				rooms.append(r)
+		if rooms.is_empty():
+			for r in FloorMap.ROOMS.size():
+				rooms.append(r)
+		room = rooms[_rng.randi() % rooms.size()]
+		at = FloorMap.random_spot(room, _rng)
+	var z := _spawn_zombie(false, at)
+	z.home_room = room if room >= 0 else FloorMap.room_of(at)
+	_alert(z, false)
+
+
+## Share of wave 2-3 siege zombies that come from behind.
+const SIEGE_BEHIND := 0.4
+var _behind_told := false
+
+
+func _end_siege() -> void:
+	siege_on = false
+	_siege_done = GameState.stage
+	_siege_queue = 0
+	var bonus := Balance.kill_gold(GameState.stage) * Balance.SIEGE_BONUS_KILLS
+	GameState.add_rewards(0.0, bonus, true)
+	for z in _zombies():
+		z.retreat()
+	Sfx.play("clear")
+	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "포위 돌파!", Color("f2c94c"), true)
+	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "+" + Balance.format_num(bonus * (1.0 + GameState.rebirth_bonus("gold"))) + " G", Color("f2c94c"), true)
+	if GameState.auto_boss:
+		_boss_delay = 2.0
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 430)), "보스 좀비 등장!", Color("ff6b70"), true)

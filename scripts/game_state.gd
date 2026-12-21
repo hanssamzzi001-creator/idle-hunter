@@ -71,6 +71,13 @@ var record := _new_record()
 ## unspent points, shop = levels bought, count = rebirths done, best =
 ## best stage of any run, ending = the final boss has fallen once.
 var rebirth := _new_rebirth()
+## 회수 배낭: floor loot not yet secured (Balance.PACK_*). Gold is already
+## multiplied by the rebirth bonus; items are full item dicts without a
+## place in the bag yet.
+var pack := _new_pack()
+
+signal pack_secured(got: Dictionary)
+signal pack_lost(lost: Dictionary)
 
 var pending_offline := {}
 var _autosave_timer := 0.0
@@ -581,12 +588,67 @@ func move_speed_mult() -> float:
 
 ## A zombie fell: maybe scrap (items come from bosses and floor loot).
 ## Returns the scrap gained.
-func zombie_drop(at_stage: int) -> int:
+func zombie_drop(at_stage: int, mult := 1.0) -> int:
 	var got := 0
 	if randf() < Balance.SCRAP_DROP_CHANCE:
-		got = Balance.scrap_per_kill(at_stage)
-		scrap += got
+		got = roundi(Balance.scrap_per_kill(at_stage) * mult)
+		if pack_on():
+			pack["scrap"] = int(pack["scrap"]) + got
+		else:
+			scrap += got
 	return got
+
+
+# --- 회수 배낭 ---------------------------------------------------------------
+
+static func _new_pack() -> Dictionary:
+	return {"gold": 0.0, "scrap": 0, "items": []}
+
+
+func pack_on() -> bool:
+	return Balance.pack_active(max_stage)
+
+
+func pack_empty() -> bool:
+	return float(pack["gold"]) <= 0.0 and int(pack["scrap"]) <= 0 and (pack["items"] as Array).is_empty()
+
+
+## Floor gear: into the backpack once it is on, else straight into the bag.
+func loot_item(it: Dictionary) -> void:
+	if pack_on():
+		(pack["items"] as Array).append(it)
+		changed.emit()
+	else:
+		add_item(it)
+
+
+## Safe house reached: everything in the backpack becomes the player's.
+func secure_pack() -> Dictionary:
+	var got := pack.duplicate(true)
+	pack = _new_pack()
+	gold += float(got["gold"])
+	scrap += int(got["scrap"])
+	for it in got["items"]:
+		add_item(it)
+	changed.emit()
+	if float(got["gold"]) > 0.0 or int(got["scrap"]) > 0 or not (got["items"] as Array).is_empty():
+		pack_secured.emit(got)
+	return got
+
+
+## Down: Balance.PACK_LOSS of the backpack is gone (random items).
+func lose_pack() -> Dictionary:
+	var lost := {"gold": float(pack["gold"]) * Balance.PACK_LOSS, "scrap": int(floor(int(pack["scrap"]) * Balance.PACK_LOSS)), "items": []}
+	pack["gold"] = float(pack["gold"]) - float(lost["gold"])
+	pack["scrap"] = int(pack["scrap"]) - int(lost["scrap"])
+	var its: Array = pack["items"]
+	its.shuffle()
+	var n := int(floor(its.size() * Balance.PACK_LOSS))
+	for i in n:
+		(lost["items"] as Array).append(its.pop_back())
+	changed.emit()
+	pack_lost.emit(lost)
+	return lost
 
 
 func random_drop(at_stage: int, boss: bool) -> Dictionary:
@@ -783,9 +845,12 @@ func _check_retry() -> void:
 		retry_power = 0.0
 
 
-func add_rewards(xp_gain: float, gold_gain: float) -> void:
+func add_rewards(xp_gain: float, gold_gain: float, to_pack := false) -> void:
 	xp += xp_gain * (1.0 + rebirth_bonus("exp"))
-	gold += gold_gain * (1.0 + rebirth_bonus("gold"))
+	if to_pack and pack_on():
+		pack["gold"] = float(pack["gold"]) + gold_gain * (1.0 + rebirth_bonus("gold"))
+	else:
+		gold += gold_gain * (1.0 + rebirth_bonus("gold"))
 	while xp >= Balance.exp_to_next(level):
 		xp -= Balance.exp_to_next(level)
 		level += 1
@@ -801,7 +866,8 @@ func register_kill() -> void:
 
 
 func boss_cleared() -> void:
-	add_item(random_drop(stage, true))
+	loot_item(random_drop(stage, true))
+	var secure := Balance.is_safe_house(stage)
 	var first_ending: bool = stage == Balance.FINAL_STAGE and not bool(rebirth["ending"])
 	if first_ending:
 		rebirth["ending"] = true
@@ -821,6 +887,8 @@ func boss_cleared() -> void:
 	kills_in_stage = 0
 	auto_boss = true
 	rebirth["best"] = maxi(int(rebirth["best"]), max_stage)
+	if secure or not pack_on():
+		secure_pack()
 	changed.emit()
 	save_game()
 	if first_ending:
@@ -1171,6 +1239,7 @@ func to_dict() -> Dictionary:
 		"last_save_unix": last_save_unix,
 		"record": record,
 		"rebirth": rebirth,
+		"pack": pack,
 	}
 
 
@@ -1205,6 +1274,16 @@ func from_dict(d: Dictionary) -> void:
 	last_save_unix = int(d.get("last_save_unix", 0))
 	_load_record(d.get("record", {}))
 	_load_rebirth(d.get("rebirth", {}))
+	pack = _new_pack()
+	var sp: Variant = d.get("pack", {})
+	if sp is Dictionary:
+		pack["gold"] = maxf(0.0, float(sp.get("gold", 0.0)))
+		pack["scrap"] = maxi(0, int(sp.get("scrap", 0)))
+		for it in sp.get("items", []):
+			if it is Dictionary and it.has("kind") and it.has("grade"):
+				it["id"] = _next_id
+				_next_id += 1
+				(pack["items"] as Array).append(it)
 
 
 ## Items from the save; an older save's guns and armor levels become items.
@@ -1430,6 +1509,7 @@ func do_rebirth() -> bool:
 	weapon = "pistol"
 	suit = "assault"
 	scrap = 0
+	pack = _new_pack()
 	stage = start_stage()
 	max_stage = stage
 	kills_in_stage = 0

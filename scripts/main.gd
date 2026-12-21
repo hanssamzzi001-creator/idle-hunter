@@ -488,6 +488,8 @@ func _build_hud() -> void:
 	_retention = RetentionHud.new(self)
 	add_child(_retention)
 	_retention.open_feature.connect(_open_feature)
+	# What is at stake: backpack line, 포위전 line, crossroads card.
+	add_child(StakesHud.new(self, battle))
 	_retention.open_settings.connect(_open_screen.bind(_settings_screen))
 	_settings_screen.replay_cards.connect(func() -> void:
 		_open_screen(null)
