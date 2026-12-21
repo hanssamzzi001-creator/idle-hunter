@@ -7,6 +7,8 @@ const BARREL := 30.0
 
 var level := 0
 var aim_angle := -PI / 2.0
+## Last point it turned toward (world pixels), so the 3D barrel can point at it exactly.
+var aim_at := Vector2.INF
 var recoil := 0.0
 var flash := 0.0
 var timer := 0.0
@@ -19,6 +21,7 @@ func muzzle() -> Vector2:
 
 
 func turn_towards(p: Vector2, delta: float) -> void:
+	aim_at = p
 	var want := (p - (position + Vector2(0, -14))).angle()
 	aim_angle = lerp_angle(aim_angle, want, minf(delta * 10.0, 1.0))
 

@@ -167,6 +167,15 @@ func _debug_args() -> void:
 		_debug_bag(2, 24)
 		GameState.defenses = {"wall": 6, "turret": 2, "mine": 1, "wire": 3}
 		GameState.changed.emit()
+	for a in args:
+		if a.begins_with("jinji="):
+			# 진지 look check: -- jinji=1..5 builds every kind at that tier (ring formation).
+			var t := clampi(int(a.substr(6)), 1, 5)
+			var lv: int = [1, 5, 10, 20, 40][t - 1]
+			GameState.max_stage = maxi(GameState.max_stage, 20)
+			GameState.set_formation("ring")
+			GameState.defenses = {"wall": lv, "turret": lv, "mine": [1, 10, 20, 40, 40][t - 1], "wire": lv}
+			GameState.changed.emit()
 	if "codexall" in args:
 		for e in Balance.CODEX_ZOMBIES:
 			GameState.record_kill(e)
