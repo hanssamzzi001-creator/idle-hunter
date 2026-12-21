@@ -817,9 +817,8 @@ func _show_offline_popup(seconds: int, xp_gain: float, gold_gain: float) -> void
 ## The minimap and the lines at the top fade while a zombie is under them,
 ## so nothing coming from the top is hidden (QA 2026-12-21).
 func _fade_over_zombies(delta: float) -> void:
+	# The guide line is never faded: it holds the first rewards (받기).
 	var over: Array[Control] = [_mini_map, _kill_label]
-	if _retention and _retention._bar:
-		over.append(_retention._bar)
 	if _stakes and _stakes._line:
 		over.append(_stakes._line)
 	_fade_t -= delta

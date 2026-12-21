@@ -45,11 +45,12 @@ func _init() -> void:
 	add_child(title)
 	# Growth looks: where the survivor is on the five-step road.
 	for i in HeroLook.NAMES.size():
-		var t := UiKit.label(str(HeroLook.NAMES[i]), 17)
+		var t := UiKit.label(str(HeroLook.NAMES[i]), 22)
 		t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		UiKit.place(t, at(150 + i * 112, 126), Vector2(106, 38))
+		UiKit.place(t, at(118 + i * 118, 120), Vector2(114, 46))
 		add_child(t)
+		UiKit.fit_font(t, 22, 18)
 		_tiers.append(t)
 
 	_halo = TextureRect.new()
