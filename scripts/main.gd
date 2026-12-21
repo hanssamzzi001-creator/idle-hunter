@@ -10,6 +10,7 @@ const ROW_BG := Color("1f1f24")
 const ACCENT := Color("e0202a")
 const GOLD := Color("f2c94c")
 
+var _menu_dirty := false
 var battle: Battle
 
 var _level_label: Label
@@ -585,6 +586,11 @@ func _open_screen(sc: Variant) -> void:
 # --- Refresh ---------------------------------------------------------------
 
 func _process(_delta: float) -> void:
+	if _menu_dirty and not TouchScroll.busy():
+		_menu_dirty = false
+		for sc in _screens():
+			if sc.visible:
+				sc.refresh()
 	# Reload button: rounds left, "장전" while reloading (red).
 	var busy := battle.reload_left > 0.0
 	var t := "장전" if busy else "%d/%d" % [battle.ammo, battle.mag_size()]
@@ -624,9 +630,14 @@ func _refresh() -> void:
 	_points_badge.text = str(gs.stat_points)
 	_points_badge.visible = gs.stat_points > 0 and Guide.is_open("char")
 	_mini_map.position.y = Battle.AREA_TOP + (124.0 if in_boss else 14.0)
-	for sc in _screens():
-		if sc.visible:
-			sc.refresh()
+	if TouchScroll.busy():
+		# A finger is scrolling a menu list: rebuild once it lets go.
+		_menu_dirty = true
+	else:
+		_menu_dirty = false
+		for sc in _screens():
+			if sc.visible:
+				sc.refresh()
 	if _retention:
 		_retention.set_hud(not _screens().any(func(x: Control) -> bool: return x.visible), in_boss)
 

@@ -81,8 +81,10 @@ func refresh() -> void:
 	style_tabs(_tabs, _tab)
 	# Keep each tab's scroll where it was across refreshes.
 	for c in _page.get_children():
-		if c is ScrollContainer:
-			_scroll_y[_tab] = c.scroll_vertical
+		# Several refreshes can land in one frame: skip boxes already on
+		# their way out, and read a new box's pending position, not its 0.
+		if c is TouchScroll and not c.is_queued_for_deletion():
+			_scroll_y[c.get_meta("tab", _tab)] = c.wanted_vertical()
 		c.queue_free()
 	action.visible = _tab != 1
 	match _tab:
@@ -230,7 +232,8 @@ func _bar(ratio: float, fill: Color) -> ProgressBar:
 
 
 func _scroll(top: float) -> VBoxContainer:
-	var sc := ScrollContainer.new()
+	var sc := TouchScroll.new()
+	sc.set_meta("tab", _tab)  # a tab switch must not hand this spot to the next tab
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	UiKit.place(sc, at(24, top), Vector2(676, CONTENT_BOTTOM - top))
 	_page.add_child(sc)
@@ -239,7 +242,7 @@ func _scroll(top: float) -> VBoxContainer:
 	col.custom_minimum_size = Vector2(672, 0)
 	sc.add_child(col)
 	var keep: int = _scroll_y.get(_tab, 0)
-	sc.set_deferred("scroll_vertical", keep)
+	sc.keep_vertical(keep)
 	return col
 
 
