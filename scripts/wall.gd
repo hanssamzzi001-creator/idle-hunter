@@ -41,12 +41,15 @@ func refill() -> void:
 
 
 ## True when a zombie at p is on the far side of the deployed cover,
-## within its width: it has to break through the cover first.
+## within its width and close to it: it has to break through the cover
+## first. Only close up (BLOCK_DEPTH): a zombie far away in the same strip
+## used to switch between "walk to the cover" and "walk to the survivor"
+## every frame when the two paths left through different doors, and stood
+## there forever (idle soft-lock, 2026-12-21).
 func blocks(p: Vector2) -> bool:
 	if not deployed or broken:
 		return false
-	var local := (p - position).rotated(-rotation)
-	return absf(local.x) <= half_width + 4.0 and local.y < 0.0
+	return Balance.cover_blocks((p - position).rotated(-rotation), half_width)
 
 
 ## Spot on the cover's front a zombie at p walks up to.

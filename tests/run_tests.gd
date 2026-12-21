@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_test_armor_sets()
 	_test_retention()
 	_test_stakes()
+	_test_cover_reach()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -925,3 +926,12 @@ func _test_stakes() -> void:
 	st.free()
 	st2.free()
 	low.free()
+
+
+## The cover only pulls zombies close to it (a far zombie in the same strip
+## used to flip between two paths forever: idle soft-lock 2026-12-21).
+func _test_cover_reach() -> void:
+	check(Balance.cover_blocks(Vector2(10, -60), 30.0), "cover blocks a zombie right in front")
+	check(not Balance.cover_blocks(Vector2(10, -1570), 30.0), "cover ignores a far zombie in its strip")
+	check(not Balance.cover_blocks(Vector2(10, 40), 30.0), "cover ignores a zombie behind it")
+	check(not Balance.cover_blocks(Vector2(60, -60), 30.0), "cover ignores a zombie beside it")

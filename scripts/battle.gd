@@ -281,6 +281,7 @@ func _draw() -> void:
 ## A fresh floor: dark rooms, zombies placed in them, survivor at the door.
 func _new_floor() -> void:
 	_burns.clear()
+	_stall_t = 0.0
 	if GameState.stage != _danger_stage:
 		danger = false
 	siege_on = false
@@ -584,6 +585,7 @@ func _wake_zombies(delta: float) -> void:
 
 func _process_floor(delta: float) -> void:
 	_wake_zombies(delta)
+	_watch_stall(delta)
 	if cross_open:
 		_process_cross(delta)
 		return
@@ -621,6 +623,35 @@ func _process_floor(delta: float) -> void:
 		# Floor searched (or the boss is on hold): search it again.
 		announce("다음 수색", Color("e8e8e8"))
 		_reset_delay = 1.5
+
+
+## Last safety net for idle play (이드's bot, 2026-12-21: a floor sat for
+## 14 h with no kill, no xp, no gold). Idle, with zombies on the floor and
+## nothing killed for STALL_TIME seconds: the floor is searched again from
+## scratch, and when the boss was put on hold after a fall while the
+## kill count is already full, the boss challenge turns back on.
+const STALL_TIME := 60.0
+var _stall_t := 0.0
+## Floors rebuilt by _watch_stall (tests / bot).
+var stall_resets := 0
+
+
+func _watch_stall(delta: float) -> void:
+	if manual or in_boss or siege_on or cross_open or down_t >= 0.0 or _hide_left > 0.0 \
+			or start_grace > 0.0 or _boss_delay > 0.0 or _zombies().is_empty():
+		_stall_t = 0.0
+		return
+	_stall_t += delta
+	if _stall_t < STALL_TIME:
+		return
+	_stall_t = 0.0
+	stall_resets += 1
+	if GameState.boss_ready() and not GameState.auto_boss:
+		GameState.request_boss()
+	announce("다시 수색", Color("e8e8e8"))
+	_reserve = 0
+	_reset_delay = 0.0
+	_new_floor()
 
 
 # --- Zombies ---------------------------------------------------------------
@@ -778,6 +809,44 @@ func _process_zombies(delta: float) -> void:
 			z.reach = 0.0
 			if z.position.distance_to(way[0]) < 6.0:
 				z.goal = way[1]
+		_check_stuck(z, delta)
+
+
+## Safety net for any zombie that keeps walking but gets nowhere (a path
+## that flips between two doors, a corner it can't get round): far from
+## the survivor and within STUCK_RADIUS of the same spot for STUCK_TIME, it
+## leaves and the horde sends another one from a far room instead. The
+## boss is never swapped. In idle mode the survivor never moves, so a stuck
+## zombie would otherwise hold the floor forever.
+const STUCK_TIME := 6.0
+const STUCK_RADIUS := 40.0
+const STUCK_NEAR := 250.0
+
+
+func _check_stuck(z: Zombie, delta: float) -> void:
+	if z.is_boss or z.state != Zombie.State.CHASE or z.hold or z.current_speed() <= 0.0 \
+			or z.position.distance_to(hero.position) < STUCK_NEAR:
+		z.stuck_anchor = Vector2.INF
+		z.stuck_t = 0.0
+		return
+	if z.stuck_anchor == Vector2.INF or z.position.distance_to(z.stuck_anchor) > STUCK_RADIUS:
+		z.stuck_anchor = z.position
+		z.stuck_t = 0.0
+		return
+	z.stuck_t += delta
+	if z.stuck_t < STUCK_TIME:
+		return
+	stuck_swaps += 1
+	z.retreat()
+	if siege_on:
+		_siege_queue += 1
+	elif not in_boss:
+		_reserve += 1
+		_reinforce()
+
+
+## Zombies swapped out by _check_stuck (tests / bot).
+var stuck_swaps := 0
 
 
 ## A crowd keeps its shape: zombies closer than their bodies allow ease
@@ -2315,6 +2384,7 @@ func _spark(at: Vector2) -> void:
 
 
 func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
+	_stall_t = 0.0
 	var stage := GameState.stage
 	if z.kind == "bloater":
 		_burst(z)
