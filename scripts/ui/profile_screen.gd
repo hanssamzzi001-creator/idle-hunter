@@ -24,6 +24,7 @@ const CODEX_ART := {
 	"elite": preload("res://assets/ui/codex/elite.png"),
 	"boss_tank": preload("res://assets/ui/codex/boss_tank.png"),
 	"boss_charger": preload("res://assets/ui/codex/boss_charger.png"),
+	"boss_final": preload("res://assets/ui/codex/boss_final.png"),
 }
 const CONTENT_Y := 196.0
 const CONTENT_BOTTOM := 1130.0

@@ -145,6 +145,10 @@ func _debug_args() -> void:
 		_debug_bag(1, 18)
 		GameState.defenses = {"wall": 4, "turret": 0, "mine": 0, "wire": 0}
 		GameState.changed.emit()
+	for a in args:
+		if a.begins_with("formation="):
+			GameState.max_stage = maxi(GameState.max_stage, int(Balance.FORMATIONS[a.substr(10)]["from"]))
+			GameState.set_formation(a.substr(10))
 	if "late" in args:
 		# Stage 35: runners and brutes on the floor, all defenses built.
 		GameState.level = 30
@@ -628,7 +632,11 @@ func _refresh() -> void:
 func _on_boss_updated(boss_ratio: float, hero_ratio: float, time_left: float) -> void:
 	_boss_bar.value = boss_ratio
 	_hero_bar.value = hero_ratio
-	_boss_time_label.text = "보스  %.1f초" % time_left
+	var fb: Zombie = battle.boss
+	if fb != null and fb.is_final:
+		_boss_time_label.text = "최종 보스 %s · %d단계  %.1f초" % [fb.boss_kind, fb.phase, time_left]
+	else:
+		_boss_time_label.text = "보스  %.1f초" % time_left
 
 
 # --- 1st ending ------------------------------------------------------------

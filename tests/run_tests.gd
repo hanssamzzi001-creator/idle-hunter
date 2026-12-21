@@ -181,7 +181,7 @@ func _test_defenses() -> void:
 			walkers += 1
 	check(walkers >= 100, "walkers still come late (%d / 1000)" % walkers)
 	check(Balance.elite_chance(34) == 0.0 and Balance.elite_chance(35) > 0.0 and Balance.elite_chance(200) <= 0.1, "elite chance 0 -> 10%")
-	check(Balance.CODEX_ZOMBIES.size() == 15, "codex lists 15 zombies")
+	check(Balance.CODEX_ZOMBIES.size() == 16, "codex lists 16 zombies")
 	var b := _new_state()
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b.defenses["wall"] == 2 and b.defenses["turret"] == 1, "defenses saved")
@@ -192,25 +192,21 @@ func _test_defenses() -> void:
 
 func _test_camp_board() -> void:
 	var st := _new_state()
-	check(Balance.camp_cells_open(1) == Balance.CAMP_CELLS_START, "11 board cells at start")
-	check(Balance.camp_cells_open(500) == Balance.CAMP_CELL_ORDER.size(), "all cells open late")
-	check(Balance.camp_cell_stage(Balance.CAMP_CELLS_START) == 1 + Balance.CAMP_CELL_EVERY, "next cell opens 5 stages on")
-	check(not Balance.CAMP_CELL_ORDER.has("0,1"), "the survivor's cell is not a board cell")
-	for c in Balance.CAMP_DEFAULT:
-		check(Balance.CAMP_CELL_ORDER.find(c) < Balance.CAMP_CELLS_START, "default piece on a starting cell " + c)
-	check(st.camp_count("wall") == 3, "three wall pieces by default")
-	check(not st.camp_place("-2,0", "wall"), "fourth wall over the limit")
-	check(not st.camp_place("2,2", "mine"), "closed cell refused")
-	check(not st.camp_place("-1,1", "turret"), "unbuilt kind refused")
-	st.camp_remove("1,0")
-	check(st.camp_place("-1,1", "wall"), "wall moved next to the survivor")
-	st.defenses["wall"] = 10
-	check(Balance.camp_max("wall", 10) == 4, "one more wall at Lv.10")
-	check(st.camp_place("1,0", "wall"), "fourth wall at Lv.10")
+	check(st.formation == "front", "front formation at start")
+	check(Balance.formation_count(st.formation, "wall") == 3, "front formation has three wall pieces")
+	check(not st.set_formation("ring"), "ring locked at start")
+	for key in Balance.FORMATION_ORDER:
+		var cells: Dictionary = Balance.formation_cells(key)
+		check(not cells.has("%d,%d" % [Balance.CAMP_HERO.x, Balance.CAMP_HERO.y]), "no piece on the survivor " + key)
+		for c in cells:
+			check(Balance.DEFENSES.has(str(cells[c])), "known kind in " + key)
+	st.max_stage = 20
+	check(st.set_formation("ring"), "ring at stage 20")
 	var b := _new_state()
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
-	check(b.camp_layout.get("-1,1", "") == "wall" and b.camp_count("wall") == 4, "board saved")
-	check(Balance.defense_next_look("wall", 6) == 10 and Balance.camp_max_next("turret", 1) == 20, "next look / next slot")
+	check(b.formation == "ring", "formation saved")
+	check(Balance.formation_count("mines", "mine") == 5, "mine field has five mines")
+	check(Balance.defense_next_look("wall", 6) == 10, "next look")
 	st.free()
 	b.free()
 

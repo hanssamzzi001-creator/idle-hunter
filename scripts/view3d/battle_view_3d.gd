@@ -14,6 +14,8 @@ const HERO_HEIGHT := 1.11  # 60% of a 1.85 m person (이드: 50% read small)
 const ZOMBIE_HEIGHT := 1.06
 ## Props shrink by the same amount in height and depth; walls still span the road.
 const PROP_SCALE := 0.5
+## Height and depth of a 진지 wall or wire piece, against a full wall.
+const PIECE_SCALE := 0.8
 ## Root motion of the zombie clips in model units per second, measured
 ## from the source FBX, so feet don't slide when the speed changes.
 const CLIP_SPEED := {"walk": 1.4708 / 4.0333, "run": 2.6696 / 0.8}
@@ -123,6 +125,8 @@ func _ready() -> void:
 		close.current = true
 		if "front" in OS.get_cmdline_user_args():
 			_close_cam = close
+		if "boss" in OS.get_cmdline_user_args():
+			_boss_cam = close  # "-- closeup boss": follows the final boss
 	battle.hero.shot_fired.connect(_on_hero_shot)
 	battle.hero_down.connect(_on_hero_down)
 	battle.mine_exploded.connect(_on_mine_exploded)
@@ -1270,7 +1274,8 @@ func _sync_defenses(delta: float) -> void:
 			# Width from the board cell; height and depth as a full wall's.
 			var full := Wall.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
 			var ws := w.half_width * 2.0 * _px_m() / _model_width(m)
-			m.scale = Vector3(ws * 1.08, full * PROP_SCALE, full * PROP_SCALE)
+			# Chunkier than a full wall so a piece reads from the top-down camera.
+			m.scale = Vector3(ws * 1.08, full * PIECE_SCALE, full * PIECE_SCALE * 1.6)
 			p["model"] = m
 		_place(p["root"], w, w.deployed, delta)
 		(p["model"] as Node3D).visible = not w.broken
@@ -1301,7 +1306,7 @@ func _sync_defenses(delta: float) -> void:
 				root.add_child(m)
 				var full := BarbedWire.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
 				var s := w.half_width * 2.0 * _px_m() / _model_width(m)
-				m.scale = Vector3(s * 1.05, full * PROP_SCALE, full * PROP_SCALE)
+				m.scale = Vector3(s * 1.05, full * PIECE_SCALE, full * PIECE_SCALE * 1.4)
 		_place(root, w, w.deployed and w.level > 0, delta)
 		root.rotation.z = sin(_time * 30.0) * w._wobble * 0.03
 
@@ -2094,7 +2099,9 @@ func _new_zombie(z: Zombie) -> Character3D:
 		_eye_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_eye_mat.albedo_color = Color("ff2a30")
 	var height := ZOMBIE_HEIGHT
-	if z.is_boss and z.boss_kind == Balance.BOSS_TANK["name"]:
+	if z.is_final:
+		height *= 1.75
+	elif z.is_boss and z.boss_kind == Balance.BOSS_TANK["name"]:
 		height *= 1.45
 	elif z.is_boss:
 		height *= 1.3
@@ -2112,7 +2119,10 @@ func _new_zombie(z: Zombie) -> Character3D:
 	world.add_child(c)
 	c.position = ground(z.position)
 	c.rotation.y = 0.0
-	if z.elite != "" and not z.is_boss:
+	if z.is_final:
+		c.override_material(_final_mat())
+		c.scale = Vector3(1.18, 1.0, 1.18)  # hulking
+	elif z.elite != "" and not z.is_boss:
 		c.override_material(_elite_mat())
 	elif not _day:
 		c.override_material(_boss_mat if z.is_boss else _kind_mat(z.kind))
@@ -2122,7 +2132,9 @@ func _new_zombie(z: Zombie) -> Character3D:
 		c.tint(Color(0.62, 0.7, 0.58))
 	elif z.kind in ["burner", "bloater", "shadow"]:
 		c.override_material(_kind_mat(z.kind))
-	if z.kind == "bloater":
+	if z.is_final:
+		pass
+	elif z.kind == "bloater":
 		c.scale = Vector3(1.45, 1.0, 1.45)  # swollen
 	elif KIND_LOOK.has(z.kind):
 		var w := float(KIND_LOOK[z.kind]["w"])
@@ -2266,7 +2278,12 @@ func _sync_zombies(delta: float) -> void:
 			for e in c.get_meta("eyes", []):
 				(e as Node3D).visible = not z.lurking
 			_sync_kind_parts(c, z, delta)
-			if z.leap > 0.0:
+			if z.is_final and z.leap > 0.0:
+				c.play("run", 0.06, 2.6)  # the charge
+			elif z.is_final and z.cast > 0.0:
+				if c.current != "scream":
+					c.replay("scream", 0.1, 1.2)  # winding up
+			elif z.leap > 0.0:
 				var k := clampf(1.0 - z.leap / Balance.LEAP_TIME, 0.0, 1.0)
 				c.position.y = sin(k * PI) * 0.7
 				c.play("run", 0.08, 2.2)
@@ -2335,6 +2352,7 @@ func _process(delta: float) -> void:
 	_sync_hazards()
 	_sync_blood(delta)
 	_sync_acid()
+	_sync_marks()
 
 
 # --- Zombie variety: looks --------------------------------------------------
@@ -2466,7 +2484,53 @@ func _floor_ring(parent: Node3D, r: float, w: float, col: Color) -> MeshInstance
 	return mi
 
 
+## The final boss: dark crimson flesh with glowing veins, bone spikes
+## down the back, tumours on the shoulders, one swollen club arm and a red
+## ring on the floor (brighter when enraged). Primitives on bones only,
+## so it costs about as much as one more zombie (phone first).
+var _final_m: StandardMaterial3D
+var _boss_cam: Camera3D
+
+
+func _final_mat() -> StandardMaterial3D:
+	if _final_m == null:
+		_final_m = StandardMaterial3D.new()
+		_final_m.albedo_color = Color("2a0b0e") if _day else Color("1e0709")
+		_final_m.roughness = 0.75
+		_final_m.emission_enabled = true
+		_final_m.emission = Color("c0101a")
+		_final_m.emission_energy_multiplier = 0.12
+	return _final_m
+
+
+func _add_final_parts(c: Character3D) -> void:
+	var bone_m := _part_mat("fbone", Color("d8cfc0"), Color.BLACK, 0.0, 0.6)
+	var tumor := _part_mat("ftumor", Color("6a1420"), Color("ff2a2a"), 0.18, 0.4)
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0
+	cm.bottom_radius = 0.045
+	cm.height = 0.26
+	cm.radial_segments = 6
+	for j in 5:
+		var side := -1.0 if j % 2 == 0 else 1.0
+		_bone_part(c, "mixamorig_Spine2" if j < 3 else "mixamorig_Spine", cm, bone_m,
+			Vector3(side * 0.05, 0.18 - (j % 3) * 0.1, -0.14), Vector3(-125, side * 18.0, 0), Vector3(1.6, 1.6 + 0.3 * (j % 2), 1.6))
+	_bone_part(c, "mixamorig_LeftShoulder", _sphere_mesh(0.11), tumor, Vector3(0.0, 0.08, -0.02), Vector3.ZERO, Vector3(1.1, 0.9, 1.0))
+	_bone_part(c, "mixamorig_RightShoulder", _sphere_mesh(0.09), tumor, Vector3(0.0, 0.07, 0.0))
+	_bone_part(c, "mixamorig_Spine2", _sphere_mesh(0.08), tumor, Vector3(0.1, 0.0, 0.1))
+	# Swollen club arm with bone claws.
+	_bone_part(c, "mixamorig_RightForeArm", _sphere_mesh(0.1), _final_mat(), Vector3(0, 0.14, 0), Vector3.ZERO, Vector3(1.0, 1.7, 1.0))
+	_bone_part(c, "mixamorig_RightHand", _sphere_mesh(0.08), tumor, Vector3(0, 0.04, 0))
+	for j in 3:
+		_bone_part(c, "mixamorig_RightHand", cm, bone_m, Vector3((j - 1) * 0.04, 0.12, 0.02), Vector3(0, 0, (j - 1) * 14.0), Vector3(0.8, 0.9, 0.8))
+	var ring := _floor_ring(c, 0.45 / c.scale.x, 0.035, Color(0.55, 0.05, 0.08, 0.5))
+	c.set_meta("aura", ring)
+
+
 func _add_kind_parts(c: Character3D, z: Zombie) -> void:
+	if z.is_final:
+		_add_final_parts(c)
+		return
 	match z.kind:
 		"spitter":
 			var sac := _part_mat("acid", Color("2e5a10"), ACID, 1.6)
@@ -2511,6 +2575,14 @@ func _add_kind_parts(c: Character3D, z: Zombie) -> void:
 
 
 func _sync_kind_parts(c: Character3D, z: Zombie, _delta: float) -> void:
+	if c.has_meta("aura"):
+		var ring: MeshInstance3D = c.get_meta("aura")
+		if _boss_cam:
+			_boss_cam.look_at_from_position(c.position + Vector3(2.6, 4.2, 3.8), c.position + Vector3(0, 0.7, 0))
+		var rage := z.phase >= 3
+		var pulse := 1.0 + (0.12 if rage else 0.05) * sin(Time.get_ticks_msec() * (0.012 if rage else 0.005))
+		ring.scale = Vector3(pulse, 0.05, pulse)
+		_final_mat().emission_energy_multiplier = (0.07 if rage else (0.04 if z.phase == 2 else 0.02)) * (0.8 + 0.4 * (pulse - 1.0) * 8.0)
 	if c.has_meta("arrow"):
 		var ar: MeshInstance3D = c.get_meta("arrow")
 		ar.visible = z.crouch > 0.0
@@ -2529,6 +2601,53 @@ func _sync_kind_parts(c: Character3D, z: Zombie, _delta: float) -> void:
 			var k := 1.0 - z.scream / Balance.SCREAM_WINDUP
 			var r := (0.6 + 2.4 * fmod(k * 3.0, 1.0)) / c.scale.x
 			wave.scale = Vector3(r / 0.5, 0.05, r / 0.5)
+
+
+## Final-boss warning circles: an outer red ring and a red disc inside
+## that grows to fill it as the hit gets close (one pair per circle).
+var _mark_nodes: Array[Node3D] = []
+
+
+func _sync_marks() -> void:
+	var circles: Array = []
+	for m in battle.boss_marks:
+		var k := clampf(1.0 - float(m["t"]) / float(m["total"]), 0.0, 1.0)
+		for p in m["pts"]:
+			circles.append([p, float(m["r"]), k, String(m["kind"])])
+	while _mark_nodes.size() < circles.size():
+		var n := Node3D.new()
+		var ring := MeshInstance3D.new()
+		ring.mesh = _ring_mesh(1.0, 0.08)
+		ring.material_override = _glow_mat(Color(1.0, 0.15, 0.15, 0.9))
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.scale = Vector3(1, 0.05, 1)
+		n.add_child(ring)
+		var disc := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 1.0
+		cm.bottom_radius = 1.0
+		cm.height = 0.004
+		cm.radial_segments = 20
+		cm.rings = 1
+		disc.mesh = cm
+		disc.material_override = _part_mat("markfill", Color(1.0, 0.1, 0.1, 0.32), Color(1.0, 0.1, 0.1), 0.5)
+		disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		disc.name = "disc"
+		n.add_child(disc)
+		world.add_child(n)
+		_mark_nodes.append(n)
+	for i in _mark_nodes.size():
+		var n := _mark_nodes[i]
+		n.visible = i < circles.size()
+		if not n.visible:
+			continue
+		var c: Array = circles[i]
+		var r: float = c[1] * _px_m()
+		n.position = ground(c[0]) + Vector3(0, 0.02, 0)
+		n.scale = Vector3(r, 1, r)
+		var disc := n.get_node("disc") as Node3D
+		var f := maxf(c[2], 0.05)
+		disc.scale = Vector3(f, 1, f)
 
 
 var _acid_nodes: Array[MeshInstance3D] = []

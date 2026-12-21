@@ -29,6 +29,7 @@ var KINDS := [
 	["leaper", "점퍼 NEW", 0.95, 0.9, "run", 0.25],
 	["brood", "번식체 NEW", 1.2, 1.3, "walk", 0.8],
 	["elite", "변이 엘리트 NEW", 1.12, 1.05, "walk", 0.5],
+	["final", "감염 군주 NEW", 1.0, 1.15, "walk", 0.5],
 ]
 
 
@@ -220,7 +221,7 @@ func _make(k: Array, pos: Vector3) -> void:
 	c.position = pos
 	c.rotation.y = deg_to_rad(18.0 if mode != "top" else 180.0 + 20.0)
 	c.scale = Vector3(float(k[3]), 1, float(k[3]))
-	if tile >= 0 and id in ["leaper", "brood"]:
+	if tile >= 0 and id in ["leaper", "brood", "final"]:
 		c.rotation.y = deg_to_rad(125.0)
 	var body := _mat(Color("141416"))
 	var red := Color("ff2a30")
@@ -294,6 +295,31 @@ func _make(k: Array, pos: Vector3) -> void:
 			_att(c, "mixamorig_Spine2", _sphere(0.13), sac, Vector3(0.06, 0.06, -0.14))
 			_att(c, "mixamorig_Spine2", _sphere(0.1), sac, Vector3(-0.1, -0.06, -0.13))
 			_att(c, "mixamorig_Spine2", _sphere(0.08), sac, Vector3(0.1, -0.12, -0.1))
+		"final":
+			# Same add-ons as BattleView3D._add_final_parts (codex card).
+			_eyes(c, red, true)
+			body = _mat(Color("2a0b0e"), Color("c0101a"), 0.04)
+			body.roughness = 0.75
+			var bone_m := _mat(Color("d8cfc0"))
+			bone_m.roughness = 0.6
+			var tumor := _mat(Color("6a1420"), Color("ff2a2a"), 0.18)
+			tumor.roughness = 0.4
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.0
+			cm.bottom_radius = 0.045
+			cm.height = 0.26
+			cm.radial_segments = 6
+			for j in 5:
+				var side := -1.0 if j % 2 == 0 else 1.0
+				_att(c, "mixamorig_Spine2" if j < 3 else "mixamorig_Spine", cm, bone_m,
+					Vector3(side * 0.05, 0.18 - (j % 3) * 0.1, -0.14), Vector3(-125, side * 18.0, 0), Vector3(1.6, 1.6 + 0.3 * (j % 2), 1.6))
+			_att(c, "mixamorig_LeftShoulder", _sphere(0.11), tumor, Vector3(0.0, 0.08, -0.02), Vector3.ZERO, Vector3(1.1, 0.9, 1.0))
+			_att(c, "mixamorig_RightShoulder", _sphere(0.09), tumor, Vector3(0.0, 0.07, 0.0))
+			_att(c, "mixamorig_Spine2", _sphere(0.08), tumor, Vector3(0.1, 0.0, 0.1))
+			_att(c, "mixamorig_RightForeArm", _sphere(0.1), body, Vector3(0, 0.14, 0), Vector3.ZERO, Vector3(1.0, 1.7, 1.0))
+			_att(c, "mixamorig_RightHand", _sphere(0.08), tumor, Vector3(0, 0.04, 0))
+			for j in 3:
+				_att(c, "mixamorig_RightHand", cm, bone_m, Vector3((j - 1) * 0.04, 0.12, 0.02), Vector3(0, 0, (j - 1) * 14.0), Vector3(0.8, 0.9, 0.8))
 		"elite":
 			_eyes(c, Color("d070ff"), true)
 			body = _mat(Color("120d18"), Color("9a40ff"), 0.1)
