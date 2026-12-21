@@ -297,11 +297,11 @@ static func fit_font(l: Label, max_px: int, min_px := 15) -> void:
 
 
 ## Fit the layout to the phone: the width is always 720 (keep_width), a
-## taller screen adds height at the bottom. Call once before building.
+## taller screen adds height at the bottom. Call once before building
+## (main.gd also sets Battle.AREA_BOTTOM; UiKit stays free of Battle).
 static func fit_screen(h: float) -> void:
 	EXTRA_H = maxf(0.0, roundf(h) - 1280.0)
 	STICK_CENTER = Vector2(578, 1130 + EXTRA_H)
-	Battle.AREA_BOTTOM = 1280.0 + EXTRA_H
 const STICK_GRAB := 150.0
 const STICK_BASE := 96.0
 const SKILL_D := 92.0

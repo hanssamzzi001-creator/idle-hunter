@@ -58,6 +58,7 @@ func _ready() -> void:
 
 	# Taller phones: the field and the thumb zone reach the real bottom edge.
 	UiKit.fit_screen(get_viewport().get_visible_rect().size.y)
+	Battle.AREA_BOTTOM = 1280.0 + UiKit.EXTRA_H
 	# Headless runs (tests, balance sims) keep the light 2D path.
 	Battle.use_3d = DisplayServer.get_name() != "headless"
 	battle = Battle.new()
