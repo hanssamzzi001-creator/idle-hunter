@@ -452,7 +452,40 @@ const BOSS_LATE_RAMP := 1.02
 
 
 static func monster_hp(stage: int) -> float:
-	return 25.0 * pow(MOB_HP_GROWTH, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage)
+	return 25.0 * pow(MOB_HP_GROWTH, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage) * (1.0 + early_hump(stage)) * late_ease(stage)
+
+
+## Past LATE_EASE_FROM every enemy number grows a little slower, so gear
+## that tops out near S still reaches the final boss in about a day (bot:
+## ~17 h with 0.95). It stops easing at the final stage: after the ending
+## the full growth is back.
+const LATE_EASE_FROM := 80
+const LATE_EASE := 0.95
+
+
+static func late_ease(stage: int) -> float:
+	return pow(LATE_EASE, maxi(mini(stage, FINAL_STAGE) - LATE_EASE_FROM, 0))
+
+
+## 고비 구간 (balance 2026-12-21): from EARLY_HUMP_FROM to EARLY_HUMP_TO
+## zombies are tougher (hp up to +EARLY_HUMP at the middle) and bite a bit
+## harder, so the first chapters have close calls; the tutorial floors
+## before it stay soft.
+const EARLY_HUMP_FROM := 6
+const EARLY_HUMP_TO := 38
+const EARLY_HUMP := 0.6
+## Share of the hump that also goes to bites.
+const EARLY_HUMP_BITE := 0.5
+
+
+static func early_hump(stage: int) -> float:
+	if stage <= EARLY_HUMP_FROM or stage >= EARLY_HUMP_TO:
+		return 0.0
+	return EARLY_HUMP * sin(PI * float(stage - EARLY_HUMP_FROM) / float(EARLY_HUMP_TO - EARLY_HUMP_FROM))
+
+
+static func early_bite(stage: int) -> float:
+	return 1.0 + early_hump(stage) * EARLY_HUMP_BITE
 
 
 ## The first three floors are softer (hp and bite) while the player learns.
@@ -463,7 +496,7 @@ static func early_ramp(stage: int) -> float:
 static func boss_hp(stage: int) -> float:
 	return 25.0 * pow(BOSS_HP_GROWTH, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage) \
 		* BOSS_HP_MULT * pow(BOSS_LATE_RAMP, maxi(stage - BOSS_LATE_FROM, 0)) \
-		* (FINAL_BOSS_HP if stage == FINAL_STAGE else 1.0)
+		* (FINAL_BOSS_HP if stage == FINAL_STAGE else 1.0) * (1.0 + early_hump(stage)) * late_ease(stage)
 
 
 static func boss_time_limit(stage: int) -> float:
@@ -522,7 +555,7 @@ static func rebirth_effect_text(key: String, lv: int) -> String:
 
 
 static func boss_damage(stage: int) -> float:
-	return 15.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0)
+	return 15.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_bite(stage) * late_ease(stage)
 
 
 static func base_attack(level: int) -> float:
@@ -851,7 +884,7 @@ static func boss_type(stage: int) -> Dictionary:
 
 
 static func zombie_damage(stage: int) -> float:
-	return 4.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage)
+	return 4.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage) * early_bite(stage) * late_ease(stage)
 
 
 ## Wall durability as a share of the survivor's max health.

@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_test_armor_sets()
 	_test_retention()
 	_test_stakes()
+	_test_curve_shape()
 	_test_cover_reach()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -692,12 +693,20 @@ func _fan_ok(spots: Array, c: Vector2, r: float) -> bool:
 	return ok
 
 
+func _test_curve_shape() -> void:
+	check(Balance.early_hump(1) == 0.0 and Balance.early_hump(6) == 0.0 and Balance.early_hump(38) == 0.0, "고비 구간 only between floors 6 and 38")
+	check(Balance.early_hump(22) > Balance.early_hump(10) and Balance.early_hump(22) <= Balance.EARLY_HUMP, "고비 구간 peaks in the middle")
+	check(Balance.late_ease(80) == 1.0 and Balance.late_ease(90) < 1.0, "late ease starts after stage 80")
+	check(is_equal_approx(Balance.late_ease(150), Balance.late_ease(Balance.FINAL_STAGE)), "late ease stops at the final stage")
+	check(Balance.monster_hp(Balance.FINAL_STAGE + 1) > Balance.monster_hp(Balance.FINAL_STAGE), "enemies still grow past the ending")
+
+
 func _test_rebirth() -> void:
 	check(Balance.rebirth_points(59) == 0, "no points before stage 60")
 	check(Balance.rebirth_points(60) == 36 and Balance.rebirth_points(100) == 100, "points (stage/10)^2")
 	check(Balance.rebirth_cost("atk", 0) == 1 and Balance.rebirth_cost("atk", 10) == 2, "pct cost 1 then 2")
 	check(Balance.rebirth_cost("keep", 0) == 15 and Balance.rebirth_cost("keep", 1) == 30, "keep cost")
-	check(is_equal_approx(Balance.boss_hp(Balance.FINAL_STAGE) / Balance.boss_hp(99), 1.13 * (1.0 + 99 / 20.0) / (1.0 + 98 / 20.0) * 1.02 * Balance.FINAL_BOSS_HP), "final boss x2")
+	check(is_equal_approx(Balance.boss_hp(Balance.FINAL_STAGE) / Balance.boss_hp(99), 1.13 * (1.0 + 99 / 20.0) / (1.0 + 98 / 20.0) * 1.02 * Balance.LATE_EASE * Balance.FINAL_BOSS_HP), "final boss x2")
 	check(Balance.monster_hp(50) < Balance.boss_hp(50) / Balance.BOSS_HP_MULT, "mobs grow slower than bosses")
 	var st = _new_state()
 	st.max_stage = 50
