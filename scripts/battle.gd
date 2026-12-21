@@ -311,7 +311,6 @@ func _new_floor() -> void:
 	_search_i = 0
 	acid_pools.clear()
 	boss_marks.clear()
-	_dodge_to = Vector2.INF
 	spits.clear()
 	_route.clear()
 	_fighting = false
@@ -1852,16 +1851,15 @@ func _process_hero(delta: float) -> void:
 	if manual:
 		_process_manual(delta)
 		return
-	# Idle waits where it stands (it no longer runs back to the camp), but
-	# steps out of an acid puddle instead of standing in it.
-	_dodge_acid(delta)
+	# Idle waits where it stands and never moves on its own (이드: in idle
+	# mode the survivor must not walk by itself, not even out of acid).
 	if _target != null:
 		_calm = 0.0
 		# Idle: the gear is set up once, toward the first threat, and then
 		# stays where it stands until the survivor moves on.
 		_fighting = true
-		hero.running = _dodge_to != Vector2.INF
-		hero.in_cover = _dodge_to == Vector2.INF
+		hero.running = false
+		hero.in_cover = true
 		var on := _swing_aim(_target, delta)
 		_attack_timer += delta
 		if _attack_timer >= _fire_interval() and not hero.firing and on and reload_left <= 0.0:
@@ -1871,8 +1869,8 @@ func _process_hero(delta: float) -> void:
 	# Idle mode: hold this spot with the gear set out; the floor's zombies
 	# come out to it a few at a time (see _wake_zombies).
 	_calm += delta
-	hero.running = _dodge_to != Vector2.INF
-	hero.in_cover = _dodge_to == Vector2.INF
+	hero.running = false
+	hero.in_cover = true
 	_attack_timer = minf(_attack_timer + delta, _fire_interval())
 	var coming := _nearest_charger()
 	if coming != null:
@@ -1929,43 +1927,6 @@ func _process_manual(delta: float) -> void:
 	if _attack_timer >= _fire_interval() and not hero.firing and on and reload_left <= 0.0:
 		_attack_timer = 0.0
 		_fire_at(_target)
-
-
-## Idle: a short side step out of an acid puddle, staying at the camp
-## when it can (이드: the survivor just stood there taking hits).
-var _dodge_to := Vector2.INF
-
-
-const DODGE_REACT := 0.3
-
-
-func _dodge_acid(delta: float) -> void:
-	if _dodge_to == Vector2.INF:
-		if not in_acid(hero.position) and not in_mark(hero.position, DODGE_REACT):
-			return
-		var best := Vector2.INF
-		var best_score := INF
-		for r in [64.0, 100.0, 135.0, 175.0]:
-			for i in 12:
-				var p: Vector2 = hero.position + Vector2.from_angle(TAU * i / 12.0) * r
-				if in_danger(p) or not FloorMap.walkable(p) or not FloorMap.line_clear(hero.position, p):
-					continue
-				var score := p.distance_to(hero.position) + (0.0 if p.distance_to(_camp) <= CAMP_RADIUS else 200.0)
-				if score < best_score:
-					best_score = score
-					best = p
-		if best == Vector2.INF:
-			return
-		_dodge_to = best
-	var d := _dodge_to - hero.position
-	var step := RUN_SPEED * 0.7 * (Balance.ACID_SLOW if in_acid(hero.position) else 1.15) * delta
-	if d.length() <= step:
-		hero.position = _dodge_to
-		_dodge_to = Vector2.INF
-		hero.running = false
-		return
-	hero.position += d.normalized() * step
-	hero.running = true
 
 
 func _any_at_wall() -> bool:
@@ -2657,23 +2618,6 @@ func elite_chance() -> float:
 	return Balance.elite_chance(GameState.stage)
 
 
-## Acid on the floor, or a final-boss circle about to land.
-func in_danger(p: Vector2) -> bool:
-	return in_acid(p) or in_mark(p)
-
-
-## react: idle only reacts once a circle has been on the floor this long
-## (an instant dodge looked robotic and left no tension).
-func in_mark(p: Vector2, react := 0.0) -> bool:
-	for m in boss_marks:
-		if float(m["total"]) - float(m["t"]) < react:
-			continue
-		for c in m["pts"]:
-			if p.distance_to(c) <= float(m["r"]) + 12.0:
-				return true
-	return false
-
-
 func in_acid(p: Vector2) -> bool:
 	for a in acid_pools:
 		if p.distance_to(a["at"]) <= Balance.ACID_RADIUS:
@@ -2835,8 +2779,8 @@ func _showcase() -> void:
 # --- Final boss (감염 군주) ----------------------------------------------------
 # Readable, learnable patterns (references: telegraph shape language and
 # phase design write-ups): every attack is a red circle on the floor that
-# fills up before it lands, so a player can step out and idle mode steps
-# out on its own (_dodge_acid). Three phases by hp: slam only, then a
+# fills up before it lands. In manual a player can step out; idle mode
+# never moves the survivor, so it takes the hits. Three phases by hp: slam only, then a
 # roar that calls zombies + acid barrage, then enraged with a charge.
 
 ## Circles on the floor: {"kind", "pts": [Vector2], "r", "t", "total",
@@ -2962,9 +2906,11 @@ func _final_land(m: Dictionary) -> void:
 		"barrage":
 			var at: Vector2 = m["pts"][0]
 			_shake = maxf(_shake, 5.0)
-			acid_pools.append({"at": at, "t": Balance.ACID_TIME})
 			if hero.position.distance_to(at) <= float(m["r"]):
 				_final_hit(Balance.BARRAGE_DMG, "산성!")
+			else:
+				# Puddles only where the survivor isn't: idle can't step out.
+				acid_pools.append({"at": at, "t": Balance.ACID_TIME})
 		"charge":
 			b.leap = Balance.CHARGE_TIME
 			b.leap_from = b.position
