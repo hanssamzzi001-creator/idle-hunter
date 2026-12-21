@@ -280,7 +280,28 @@ static func defense_effect(key: String, lv: int) -> String:
 
 ## The movement stick is fixed at the bottom right under the right thumb;
 ## a touch within STICK_GRAB of its centre takes it.
-const STICK_CENTER := Vector2(578, 1130)
+static var STICK_CENTER := Vector2(578, 1130)
+## Screen height beyond the 1280 layout on taller phones (20:9 = ~320).
+## Everything in the bottom thumb zone moves down by this much.
+static var EXTRA_H := 0.0
+
+
+## Shrinks a one-line label's font until its text fits its width, so a
+## long line is not cut off (down to min_px, then it is clipped).
+static func fit_font(l: Label, max_px: int, min_px := 15) -> void:
+	var f := l.get_theme_font("font")
+	var px := max_px
+	while px > min_px and f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > l.size.x:
+		px -= 1
+	l.add_theme_font_size_override("font_size", px)
+
+
+## Fit the layout to the phone: the width is always 720 (keep_width), a
+## taller screen adds height at the bottom. Call once before building.
+static func fit_screen(h: float) -> void:
+	EXTRA_H = maxf(0.0, roundf(h) - 1280.0)
+	STICK_CENTER = Vector2(578, 1130 + EXTRA_H)
+	Battle.AREA_BOTTOM = 1280.0 + EXTRA_H
 const STICK_GRAB := 150.0
 const STICK_BASE := 96.0
 const SKILL_D := 92.0

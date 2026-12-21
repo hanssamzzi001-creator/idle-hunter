@@ -16,10 +16,11 @@ signal open_settings
 ## covered the field), in the strip the kill count already uses.
 const BAR_POS := Vector2(196, 124)
 const BAR_SIZE := Vector2(346, 46)
-const COL_X := 46.0
-const COL_Y := 218.0
-const COL_STEP := 74.0
-const COL_D := 62.0
+## Round buttons at least 48 dp on a phone (QA: 62 px was ~34 dp).
+const COL_X := 56.0
+const COL_Y := 232.0
+const COL_STEP := 100.0
+const COL_D := 88.0
 
 var main: Node
 var _bar: Button
@@ -121,7 +122,7 @@ func _on_bar() -> void:
 
 func _style_bar(ready: bool) -> void:
 	for st in ["normal", "hover", "pressed"]:
-		var sb := UiKit.box(Color(0, 0, 0, 0.55) if not ready else Color(UiKit.ACCENT, 0.75 if st != "pressed" else 0.95), 23, 0, 2 if ready else 0, UiKit.GOLD)
+		var sb := UiKit.box(Color(0.02, 0.02, 0.03, 0.8) if not ready else Color(UiKit.ACCENT, 0.75 if st != "pressed" else 0.95), 23, 0, 2 if ready else 0, UiKit.GOLD)
 		_bar.add_theme_stylebox_override(st, sb)
 	_bar.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 
@@ -138,12 +139,12 @@ func _build_column() -> void:
 			b.add_theme_stylebox_override(st, UiKit.box(Color(0.04, 0.04, 0.05, 0.6) if st != "pressed" else Color(UiKit.ACCENT, 0.5), int(COL_D / 2.0), 0, 3, UiKit.WHITE))
 		b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		UiKit.place(b, Vector2.ZERO, Vector2(COL_D, COL_D))
-		var ic := UiKit.art_rect(UiKit.icon(spec[1], 24, UiKit.WHITE, 2.0), 24)
-		ic.position = Vector2((COL_D - 24) / 2.0, 9)
+		var ic := UiKit.art_rect(UiKit.icon(spec[1], 32, UiKit.WHITE, 2.2), 32)
+		ic.position = Vector2((COL_D - 32) / 2.0, 14)
 		b.add_child(ic)
-		var cap := UiKit.label(spec[2], 13)
+		var cap := UiKit.label(spec[2], 17)
 		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		UiKit.place(cap, Vector2(0, 34), Vector2(COL_D, 18))
+		UiKit.place(cap, Vector2(0, 50), Vector2(COL_D, 24))
 		b.add_child(cap)
 		add_child(b)
 		_col[spec[0]] = b
@@ -183,13 +184,37 @@ func _build_locks() -> void:
 		lock.set_meta("no_click", true)
 		lock.focus_mode = Control.FOCUS_NONE
 		for st in ["normal", "hover", "pressed", "focus"]:
-			lock.add_theme_stylebox_override(st, UiKit.box(Color(0.05, 0.05, 0.06, 1.0), int(b.size.x / 2.0), 0, 3, Color(1, 1, 1, 0.3)))
-		lock.icon = UiKit.icon("lock", 30, Color(1, 1, 1, 0.6), 2.2)
+			var sb := UiKit.box(Color(0.05, 0.05, 0.06, 1.0), int(b.size.x / 2.0), 0, 3, Color(1, 1, 1, 0.3))
+			sb.content_margin_top = b.size.y * 0.16
+			lock.add_theme_stylebox_override(st, sb)
+		lock.icon = UiKit.icon("lock", 26, Color(1, 1, 1, 0.6), 2.2)
 		lock.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lock.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		UiKit.place(lock, b.position, b.size)
-		lock.pressed.connect(func() -> void: show_toast("가이드를 따라가면 열려요"))
+		# Its name under the lock, so the player knows what is coming.
+		var cap := UiKit.label(str({"char": "캐릭터", "bag": "가방", "camp": "진지"}[f]), 16, Color(1, 1, 1, 0.55))
+		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UiKit.place(cap, Vector2(0, b.size.y * 0.52), Vector2(b.size.x, 24))
+		lock.add_child(cap)
+		var key: String = f
+		lock.pressed.connect(func() -> void: show_toast(_unlock_hint(key)))
 		add_child(lock)
 		_locks[f] = lock
+
+
+## "가방: '첫 보스 처치' 하면 열려요" from the guide step that opens it.
+func _unlock_hint(f: String) -> String:
+	var name := str({"char": "캐릭터", "bag": "가방", "camp": "진지"}.get(f, ""))
+	for st in Guide.STEPS:
+		if str(st.get("open", "")) == f:
+			var t := str(st["text"])
+			if t.contains("%s"):
+				t = t % Balance.stage_label(int(st["goal"]))
+			elif t.contains("%d"):
+				t = t % int(st["goal"])
+			return "%s: 가이드 '%s' 하면 열려요" % [name, t]
+	return "가이드를 따라가면 열려요"
 
 
 # --- Refresh ---------------------------------------------------------------------
@@ -211,6 +236,7 @@ func refresh() -> void:
 	if Guide.show_count() and not ready:
 		t += "  %d/%d" % [Guide.progress(), int(s["goal"])]
 	_bar_text.text = t
+	UiKit.fit_font(_bar_text, 19)
 	_bar_prog.max_value = float(s["goal"])
 	_bar_prog.value = float(Guide.progress())
 	_bar_reward.text = "받기 ›" if ready else _short_reward(s["reward"])
