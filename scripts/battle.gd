@@ -803,6 +803,11 @@ func _process_zombies(delta: float) -> void:
 			z.reach = 8.0
 		# Spitters and screamers stop at range once they see the survivor.
 		var keep := Balance.SPIT_RANGE * 0.9 if z.kind == "spitter" else (Balance.SCREAM_KEEP if z.kind == "screamer" else 0.0)
+		# Idle: the survivor never walks up to them, so they stop inside the
+		# gun's reach (a screamer at 300 px outranged a pistol on a dark
+		# floor, a shotgun or a flamer and held the floor forever).
+		if keep > 0.0 and not manual:
+			keep = minf(keep, GameState.weapon_range() * FloorMap.reach_mult() * HOLD_IN_REACH)
 		z.hold = keep > 0.0 and z.position.distance_to(hero.position) <= keep and FloorMap.line_clear(z.position, hero.position)
 		var way := FloorMap.path(z.position, dest)
 		z.goal = way[0]
@@ -820,6 +825,8 @@ func _process_zombies(delta: float) -> void:
 ## boss is never swapped. In idle mode the survivor never moves, so a stuck
 ## zombie would otherwise hold the floor forever.
 const STUCK_TIME := 6.0
+## Idle: ranged zombies stop at this share of the gun's reach.
+const HOLD_IN_REACH := 0.85
 const STUCK_RADIUS := 40.0
 const STUCK_NEAR := 250.0
 
