@@ -47,7 +47,7 @@ const FIGHT_COOLDOWN := 1.2
 ## The 3D view, when use_3d is on.
 var view: BattleView3D
 var hero: Hero
-## The 진지 pieces set up from the camp board (GameState.camp_layout).
+## The 진지 pieces set up from the picked formation (GameState.camp_layout).
 var walls: Array[Wall] = []
 var wires: Array[BarbedWire] = []
 var turrets: Array[Turret] = []
@@ -854,7 +854,13 @@ func _deploy_gear(dir: Vector2) -> void:
 				_entities.add_child(w)
 				walls.append(w)
 				w.position = p
-				w.rotation = rot
+				# Each piece faces away from the survivor: front, side or back.
+				var face := 0.0
+				if absi(c.x) > absi(c.y):
+					face = signf(c.x) * PI / 2.0
+				elif c.y > 0:
+					face = PI
+				w.rotation = rot + face
 				w.deployed = true
 			"wire":
 				var w := BarbedWire.new()
@@ -881,13 +887,15 @@ func _deploy_gear(dir: Vector2) -> void:
 	_deployed_sig = _camp_sig()
 
 
-## Board cells with a built kind on an open cell, front rows first.
+## Formation cells whose kind is built, front rows first.
 func _camp_cells() -> Array[String]:
 	var out: Array[String] = []
-	for cell in Balance.CAMP_CELL_ORDER:
-		if GameState.camp_layout.has(cell) and GameState.camp_cell_open(cell) \
-				and int(GameState.defenses.get(GameState.camp_layout[cell], 0)) > 0:
+	var layout: Dictionary = GameState.camp_layout
+	for cell in layout:
+		if int(GameState.defenses.get(layout[cell], 0)) > 0:
 			out.append(cell)
+	# Front rows first, so the pieces that matter most get the room.
+	out.sort_custom(func(a, b): return Balance.camp_cell(a).y < Balance.camp_cell(b).y)
 	return out
 
 
