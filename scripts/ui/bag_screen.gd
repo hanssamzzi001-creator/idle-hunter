@@ -308,7 +308,7 @@ func _build_card(it: Dictionary) -> void:
 			_body.add_child(tl)
 		y += tiers.size() * 24.0 + 4.0
 
-	var head := UiKit.label("랜덤 옵션 %d / %d줄" % [it["opts"].size(), Balance.OPT_LINES[g]], 18, UiKit.DIM)
+	var head := UiKit.label("옵션 %d/%d" % [it["opts"].size(), Balance.OPT_LINES[g]], 18, UiKit.DIM)
 	head.position = Vector2(24, y)
 	_body.add_child(head)
 	y += 26.0
@@ -325,7 +325,7 @@ func _build_card(it: Dictionary) -> void:
 	# The next grade that opens one more line.
 	for ng in range(g + 1, Balance.OPT_LINES.size()):
 		if Balance.OPT_LINES[ng] > it["opts"].size():
-			col.add_child(UiKit.label("□  %s등급이 되면 %d번째 옵션이 열려요" % [Balance.GRADE_LETTERS[ng], it["opts"].size() + 1], 19, Color(1, 1, 1, 0.38)))
+			col.add_child(UiKit.label("□  %s등급 +1줄" % Balance.GRADE_LETTERS[ng], 19, Color(1, 1, 1, 0.38)))
 			break
 
 
@@ -342,12 +342,12 @@ func _build_banner(y: float) -> void:
 	var box := Control.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_banner.add_child(box)
-	var t := UiKit.label("합성할 수 있는 장비 %d묶음" % sets if on else "합성할 장비 없음", 23, UiKit.GOLD if on else Color("c8c8d0"))
-	t.position = Vector2(18, 8)
+	# Short: the count, the rule on a long press (이드: less text).
+	var t := UiKit.label("합성 가능 %d" % sets if on else "합성 없음", 24, UiKit.GOLD if on else Color("c8c8d0"))
+	t.position = Vector2(18, 14)
 	box.add_child(t)
-	var sub := UiKit.label("같은 장비 3개 → 한 등급 위, 좋은 것이 남아요" if on else "같은 장비·같은 등급 3개를 모으면 합성돼요", 17, UiKit.DIM)
-	sub.position = Vector2(18, 38)
-	box.add_child(sub)
+	_banner.mouse_filter = Control.MOUSE_FILTER_STOP
+	UiKit.add_tip(_banner, "같은 장비·같은 등급 3개 → 한 등급 위. 좋은 것이 남아요")
 	var al := UiKit.label("자동 합성", 19, Color("e0e0e6"))
 	al.position = Vector2(18, 63)
 	box.add_child(al)

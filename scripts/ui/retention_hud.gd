@@ -139,13 +139,12 @@ func _build_column() -> void:
 			b.add_theme_stylebox_override(st, UiKit.box(Color(0.04, 0.04, 0.05, 0.6) if st != "pressed" else Color(UiKit.ACCENT, 0.5), int(COL_D / 2.0), 0, 3, UiKit.WHITE))
 		b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		UiKit.place(b, Vector2.ZERO, Vector2(COL_D, COL_D))
-		var ic := UiKit.art_rect(UiKit.icon(spec[1], 32, UiKit.WHITE, 2.2), 32)
-		ic.position = Vector2((COL_D - 32) / 2.0, 14)
+		# Icon only; the name shows on a long press.
+		var ic := UiKit.art_rect(UiKit.icon(spec[1], 38, UiKit.WHITE, 2.2), 38)
+		ic.position = Vector2((COL_D - 38) / 2.0, (COL_D - 38) / 2.0)
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(ic)
-		var cap := UiKit.label(spec[2], 17)
-		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		UiKit.place(cap, Vector2(0, 50), Vector2(COL_D, 24))
-		b.add_child(cap)
+		UiKit.add_tip(b, {"attend": "출석 보상", "daily": "일일 미션", "settings": "설정"}[spec[0]])
 		add_child(b)
 		_col[spec[0]] = b
 		if spec[0] != "settings":
