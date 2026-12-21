@@ -45,11 +45,11 @@ static var _sort := 0
 const SORTS := ["등급순", "레벨순", "최신순"]
 const CHIP_H := 42.0
 var _chips: Control
-var _chip_scroll: ScrollContainer
+var _chip_scroll: TouchScroll
 var _chip_row: HBoxContainer
 var _empty: Label
 var _grid: GridContainer
-var _scroll: ScrollContainer
+var _scroll: TouchScroll
 var _note := ""
 var _note_t := 0.0
 var detail := WeaponDetail.new()
@@ -83,14 +83,14 @@ func _init() -> void:
 	_chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_chips)
 	# Filter chips scroll sideways when they do not fit (9 guns, 6 armor pieces).
-	_chip_scroll = ScrollContainer.new()
+	_chip_scroll = TouchScroll.new()
 	_chip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_chip_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	_chips.add_child(_chip_scroll)
 	_chip_row = HBoxContainer.new()
 	_chip_row.add_theme_constant_override("separation", 7)
 	_chip_scroll.add_child(_chip_row)
-	_scroll = ScrollContainer.new()
+	_scroll = TouchScroll.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
 	_grid = GridContainer.new()
