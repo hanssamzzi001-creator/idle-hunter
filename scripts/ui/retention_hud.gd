@@ -243,7 +243,8 @@ func refresh() -> void:
 	_bar_reward.add_theme_font_size_override("font_size", 20 if ready else 16)
 	_bar.visible = hud_on and not _in_boss
 	# Left column: shown once open.
-	var y := COL_Y
+	# In a boss fight the boss health bars run across the top: start lower.
+	var y := COL_Y + (104.0 if _in_boss else 0.0)
 	for f in ["attend", "daily", "settings"]:
 		var b: Button = _col[f]
 		var show: bool = hud_on and (f == "settings" or Guide.is_open(f))

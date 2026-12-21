@@ -105,6 +105,13 @@ var _fighting := false
 var _calm := 0.0
 var _threat_dir := Vector2.UP
 var _reset_delay := 0.0
+# Kill rewards close in time and place share one popup ("+12 G · 고철 3"),
+# so a crowd of kills does not stack unreadable "+1 G" numbers.
+var _loot_label: Label
+var _loot_at := Vector2.ZERO
+var _loot_age := 0.0
+var _loot_gold := 0.0
+var _loot_scrap := 0
 var _farming := false
 ## Top-left world pixel of the screen; the view follows the survivor.
 var scroll := Vector2.ZERO
@@ -503,6 +510,7 @@ func _follow(delta: float, snap := false) -> void:
 
 
 func _process(delta: float) -> void:
+	_tick_loot_popup(delta)
 	if _process_down(delta):
 		return
 	# Debug: "-- die" knocks the survivor down after 9 s (death transition).
@@ -547,6 +555,56 @@ func _process(delta: float) -> void:
 ## Quiet seconds left at the start of a floor (countdown on screen).
 var start_grace := 0.0
 var _grace_shown := -1
+
+
+## Adds a kill's gold/scrap to the running loot popup, or starts a new
+## one when the last is old or far away.
+func _loot_popup(at: Vector2, gold: float, scrap: int) -> void:
+	if _fx_layer == null:
+		return
+	var fresh := _loot_label == null or not is_instance_valid(_loot_label) \
+		or _loot_age > 0.8 or _loot_at.distance_to(at) > 260.0
+	if fresh:
+		if _loot_label and is_instance_valid(_loot_label):
+			_loot_label.queue_free()
+		_loot_label = Label.new()
+		_loot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_loot_label.add_theme_font_size_override("font_size", 26)
+		_loot_label.add_theme_color_override("font_color", Color("f2c94c"))
+		_loot_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+		_loot_label.add_theme_constant_override("outline_size", 8)
+		_loot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_fx_layer.add_child(_loot_label)
+		_loot_at = at
+		_loot_gold = 0.0
+		_loot_scrap = 0
+	_loot_age = 0.0
+	_loot_gold += gold
+	_loot_scrap += scrap
+	var t := "+" + Balance.format_num(_loot_gold) + " G" if _loot_gold > 0.0 else ""
+	if _loot_scrap > 0:
+		t += ("  " if t != "" else "") + "고철 +%d" % _loot_scrap
+	_loot_label.text = t
+	_loot_label.modulate.a = 1.0
+	_loot_label.size = Vector2(maxf(200.0, _loot_label.get_minimum_size().x + 20.0), 44)
+	_loot_label.pivot_offset = _loot_label.size / 2.0
+	_loot_label.position = _loot_at - _loot_label.size / 2.0
+	_loot_label.scale = Vector2.ONE * 1.18
+	var tw := _loot_label.create_tween()
+	tw.tween_property(_loot_label, "scale", Vector2.ONE, 0.12)
+
+
+func _tick_loot_popup(delta: float) -> void:
+	if _loot_label == null or not is_instance_valid(_loot_label):
+		return
+	_loot_age += delta
+	_loot_label.position.y -= 36.0 * delta
+	_loot_at.y -= 36.0 * delta
+	if _loot_age > 0.9:
+		_loot_label.modulate.a = clampf(1.0 - (_loot_age - 0.9) / 0.3, 0.0, 1.0)
+	if _loot_age > 1.2:
+		_loot_label.queue_free()
+		_loot_label = null
 
 
 func _process_grace(delta: float) -> void:
@@ -2408,7 +2466,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	var gold_gain := Balance.kill_gold(stage) * mult
 	if GameState.set_rush():
 		_rush_left = Balance.SET_RUSH_TIME
-	DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -20), "+" + Balance.format_num(gold_gain) + " G", Color("f2c94c"))
+	_loot_popup(z.position + Vector2(0, -30), gold_gain, 0)
 	Sfx.play("zombie_die")
 	Sfx.play("coin")
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain, true)
@@ -2438,7 +2496,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		GameState.register_kill()
 		var got := GameState.zombie_drop(stage, float(Balance.DANGER["reward"]) if danger else 1.0)
 		if got > 0:
-			DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -44), "고철 +%d" % got, Color("b8bcc4"))
+			_loot_popup(z.position + Vector2(0, -30), 0.0, got)
 		if danger and _rng.randf() < float(Balance.DANGER["gear_chance"]):
 			GameState.loot_item(GameState.random_drop(stage, false))
 			DamagePopup.spawn(_fx_layer, z.position + Vector2(0, -88), "장비 획득!", Color("ffd36a"), true)
