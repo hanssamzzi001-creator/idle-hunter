@@ -13,7 +13,7 @@ var _rows := {}
 
 func _init() -> void:
 	position = Vector2(0, TOP)
-	size = Vector2(720, 1280 - TOP)
+	size = Vector2(720, 1280 + UiKit.EXTRA_H - TOP)
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var bg := ColorRect.new()
@@ -77,7 +77,7 @@ func _init() -> void:
 	var close := Button.new()
 	close.icon = UiKit.icon("x", 54)
 	close.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiKit.place(close, Vector2(570, 1030), Vector2(120, 120))
+	UiKit.place(close, Vector2(570, 1030 + UiKit.EXTRA_H), Vector2(120, 120))
 	UiKit.style_button(close, Color("26262c"), 60)
 	close.pressed.connect(func() -> void: visible = false)
 	add_child(close)

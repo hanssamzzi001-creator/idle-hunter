@@ -10,7 +10,7 @@ var _card: PanelContainer
 
 
 func _init() -> void:
-	UiKit.place(self, Vector2.ZERO, Vector2(720, 1280))
+	UiKit.place(self, Vector2.ZERO, Vector2(720, 1280 + UiKit.EXTRA_H))
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
 

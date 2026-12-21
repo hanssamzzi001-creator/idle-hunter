@@ -40,6 +40,8 @@ func refresh() -> void:
 	title.position = at(30, 132)
 	_rows.add_child(title)
 	action.text = "뒤로" if _credits else "닫기"
+	# The round X already closes; the big button only shows as "뒤로" in credits.
+	action.visible = _credits
 	if _credits:
 		var l := UiKit.label(CREDITS, 21, Color("cfcfd4"))
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
