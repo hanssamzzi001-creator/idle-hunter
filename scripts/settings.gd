@@ -16,6 +16,8 @@ var vibration := true
 var shake := true
 var quality := 1
 var saver := false
+## Crossroads auto pick (방치 중 갈림길): true = 감염 구역.
+var cross_risky := false
 
 
 func _ready() -> void:
@@ -28,6 +30,7 @@ func _ready() -> void:
 		shake = bool(cfg.get_value("s", "shake", shake))
 		quality = clampi(int(cfg.get_value("s", "quality", quality)), 0, 2)
 		saver = bool(cfg.get_value("s", "saver", saver))
+		cross_risky = bool(cfg.get_value("s", "cross_risky", cross_risky))
 	apply()
 
 
@@ -40,7 +43,7 @@ func set_value(key: String, value: Variant) -> void:
 
 func save() -> void:
 	var cfg := ConfigFile.new()
-	for k in ["music", "sfx", "vibration", "shake", "quality", "saver"]:
+	for k in ["music", "sfx", "vibration", "shake", "quality", "saver", "cross_risky"]:
 		cfg.set_value("s", k, get(k))
 	cfg.save(PATH)
 
@@ -69,3 +72,8 @@ func buzz(ms: int) -> void:
 ## Screen-shake strength (0 = off).
 func shake_mult() -> float:
 	return 1.0 if shake else 0.0
+
+
+## The crossroads road picked when nobody answers the card.
+func cross_danger() -> bool:
+	return cross_risky

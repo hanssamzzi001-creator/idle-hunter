@@ -928,3 +928,49 @@ static func codex_name(entry: String) -> String:
 		return str(ZOMBIE_KINDS[entry]["name"])
 	return str(ITEM_NAMES.get(entry, entry))
 
+
+
+# --- Stakes: 회수 배낭 / 갈림길 / 포위전 (이드 chose B, 2026-12-21) -------------
+
+## From this max stage on, floor loot goes into the backpack first and the
+## crossroads and sieges appear (the first chapter teaches the game).
+const PACK_FROM := 11
+## The backpack is secured when the boss of a stage divisible by this is beaten.
+const PACK_SECURE_EVERY := 5
+## Share of the backpack lost when the survivor goes down.
+const PACK_LOSS := 0.5
+## Crossroads before these stages of a chapter (x-3, x-7).
+const CROSS_AT := [3, 7]
+## Seconds the crossroads card waits before it picks the auto choice.
+const CROSS_WAIT := 8.0
+## 감염 구역 (the risky road): tougher and busier, three times the loot.
+const DANGER := {"reward": 3.0, "hp": 1.3, "dmg": 1.25, "wake": 2.0, "elite": 0.25, "gear_chance": 0.06}
+## 포위전: the last stage of a chapter (not the final boss) holds a siege
+## between the floor and the boss: waves from far rooms, all charging.
+const SIEGE_TIME := 90.0
+const SIEGE_WAVES := [0.0, 30.0, 60.0]
+const SIEGE_WAVE_SIZE := [8, 11, 14]
+const SIEGE_MAX_ALIVE := 20
+## Bonus gold for holding out, in floor-zombie kills.
+const SIEGE_BONUS_KILLS := 20.0
+
+
+static func pack_active(max_stage: int) -> bool:
+	return max_stage >= PACK_FROM
+
+
+static func is_cross_stage(stage: int) -> bool:
+	return (stage - 1) % STAGES_PER_CHAPTER + 1 in CROSS_AT
+
+
+static func is_siege_stage(stage: int) -> bool:
+	return stage % STAGES_PER_CHAPTER == 0 and stage != FINAL_STAGE and stage >= PACK_FROM
+
+
+static func is_safe_house(stage: int) -> bool:
+	return stage % PACK_SECURE_EVERY == 0
+
+
+## Stages until the next safe house (0 = this stage's boss secures it).
+static func to_safe_house(stage: int) -> int:
+	return (PACK_SECURE_EVERY - stage % PACK_SECURE_EVERY) % PACK_SECURE_EVERY

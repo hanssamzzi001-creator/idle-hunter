@@ -31,6 +31,7 @@ func _initialize() -> void:
 	_test_one_hand_layout()
 	_test_armor_sets()
 	_test_retention()
+	_test_stakes()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -886,3 +887,41 @@ func _test_retention() -> void:
 	check(not daily.attend_ready() and daily.claim_attend() == "", "attend: once a day")
 	daily.reset()
 	guide.reset()
+
+
+func _test_stakes() -> void:
+	check(not Balance.pack_active(10) and Balance.pack_active(11), "backpack opens with chapter 2")
+	check(Balance.is_cross_stage(13) and Balance.is_cross_stage(17) and not Balance.is_cross_stage(15), "crossroads at x-3 and x-7")
+	check(Balance.is_siege_stage(20) and not Balance.is_siege_stage(10) and not Balance.is_siege_stage(Balance.FINAL_STAGE), "siege on x-10 from chapter 2, not the final boss")
+	check(Balance.to_safe_house(13) == 2 and Balance.to_safe_house(15) == 0, "floors to the safe house")
+	var st := _new_state()
+	st.stage = 12
+	st.max_stage = 12
+	var g0: float = st.gold
+	st.add_rewards(0.0, 100.0, true)
+	check(is_equal_approx(st.gold, g0) and float(st.pack["gold"]) > 99.0, "kill gold goes into the backpack")
+	st.loot_item(st.new_item("helmet", "", 2))
+	st.loot_item(st.new_item("armor", "", 2))
+	check((st.pack["items"] as Array).size() == 2, "floor gear waits in the backpack")
+	var lost: Dictionary = st.lose_pack()
+	check(is_equal_approx(float(lost["gold"]), 50.0) and (lost["items"] as Array).size() == 1, "a fall loses half of the backpack")
+	var n0: int = st.items.size()
+	st.secure_pack()
+	check(st.pack_empty() and is_equal_approx(st.gold, g0 + 50.0) and st.items.size() >= n0, "safe house moves the backpack into the bag")
+	st.add_rewards(0.0, 10.0, true)
+	var d: Dictionary = st.to_dict()
+	var st2 := _new_state()
+	st2.from_dict(d)
+	check(is_equal_approx(float(st2.pack["gold"]), 10.0), "backpack is saved")
+	st.stage = 15
+	st.boss_cleared()
+	check(st.pack_empty() and st.stage == 16, "beating the x-5 boss secures the backpack")
+	st.add_rewards(0.0, 10.0, true)
+	st.boss_cleared()
+	check(not st.pack_empty(), "other bosses keep it in the backpack")
+	var low := _new_state()
+	low.add_rewards(0.0, 10.0, true)
+	check(low.pack_empty() and low.gold >= 10.0, "first chapter pays straight into the bag")
+	st.free()
+	st2.free()
+	low.free()
