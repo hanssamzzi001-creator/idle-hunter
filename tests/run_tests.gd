@@ -881,10 +881,12 @@ func _test_retention() -> void:
 	daily.att_count = 3
 	daily.att_last = "2000-01-01"
 	check(daily.attend_ready() and daily.attend_index() == 3, "attend: day 4 next after a gap")
+	gs.auto_merge = false  # a gear box that completes a merge set would shrink the bag
 	var n0: int = gs.items.size()
 	daily.att_count = 2
 	daily.claim_attend()
 	check(gs.items.size() == n0 + 1 or n0 >= Balance.BAG_MAX, "attend: day 3 gives a gear box")
+	gs.auto_merge = true
 	check(not daily.attend_ready() and daily.claim_attend() == "", "attend: once a day")
 	daily.reset()
 	guide.reset()
