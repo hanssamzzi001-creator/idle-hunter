@@ -191,6 +191,9 @@ func _debug_args() -> void:
 		GameState.rebirth["shop"]["atk"] = 6
 		GameState.rebirth["shop"]["keep"] = 1
 		GameState.changed.emit()
+	if "boss" in args:
+		# Boss fight HUD check: -- boss starts the boss after 4 s.
+		get_tree().create_timer(4.0).timeout.connect(func() -> void: battle._start_boss())
 	if "mergeset" in args:
 		# Sets ready to merge: one more D rifle, two more E pistols, F boots x3.
 		var g := GameState.worn_item("gun")
