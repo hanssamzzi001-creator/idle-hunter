@@ -592,10 +592,9 @@ func zombie_drop(at_stage: int, mult := 1.0) -> int:
 	var got := 0
 	if randf() < Balance.SCRAP_DROP_CHANCE:
 		got = roundi(Balance.scrap_per_kill(at_stage) * mult)
-		if pack_on():
-			pack["scrap"] = int(pack["scrap"]) + got
-		else:
-			scrap += got
+		# Scrap is paid at once (balance 2026-12-21): a stuck player must
+		# still be able to upgrade; only floor gear rides in the backpack.
+		scrap += got
 	return got
 
 
@@ -651,6 +650,12 @@ func lose_pack() -> Dictionary:
 	return lost
 
 
+## Grade of the gun in hand (0 when none).
+func gun_grade_worn() -> int:
+	var g := worn_item("gun")
+	return 0 if g.is_empty() else int(g["grade"])
+
+
 func random_drop(at_stage: int, boss: bool) -> Dictionary:
 	var g := Balance.drop_grade(at_stage, boss, randf())
 	if randf() < Balance.GUN_DROP_SHARE:
@@ -658,6 +663,11 @@ func random_drop(at_stage: int, boss: bool) -> Dictionary:
 		for k in Balance.WEAPON_ORDER:
 			if max_stage >= int(Balance.WEAPONS[k]["unlock"]):
 				owned.append(k)
+		# Half the guns are the type in hand, so merging it stays in reach
+		# even with eight types out.
+		var held := worn_item("gun")
+		if not held.is_empty() and randf() < Balance.GUN_DROP_HELD_SHARE:
+			return new_item("gun", str(held["type"]), g)
 		return new_item("gun", owned[randi() % owned.size()], g)
 	return new_item(Balance.ARMOR_PARTS[randi() % Balance.ARMOR_PARTS.size()], "", g)
 
@@ -845,12 +855,11 @@ func _check_retry() -> void:
 		retry_power = 0.0
 
 
-func add_rewards(xp_gain: float, gold_gain: float, to_pack := false) -> void:
+func add_rewards(xp_gain: float, gold_gain: float, _to_pack := false) -> void:
 	xp += xp_gain * (1.0 + rebirth_bonus("exp"))
-	if to_pack and pack_on():
-		pack["gold"] = float(pack["gold"]) + gold_gain * (1.0 + rebirth_bonus("gold"))
-	else:
-		gold += gold_gain * (1.0 + rebirth_bonus("gold"))
+	# Gold is paid at once even on backpack floors (balance 2026-12-21):
+	# holding it until a safe house froze all upgrades while stuck.
+	gold += gold_gain * (1.0 + rebirth_bonus("gold"))
 	while xp >= Balance.exp_to_next(level):
 		xp -= Balance.exp_to_next(level)
 		level += 1
@@ -874,11 +883,12 @@ func boss_cleared() -> void:
 	stage += 1
 	if stage > max_stage:
 		max_stage = stage
-		# A new gun type is the chapter boss's drop (an F one); hold it
-		# when it is already stronger than the gun in hand.
+		# A new gun type is the chapter boss's drop, a grade below the gun
+		# in hand (an F one at first) so it can catch up; hold it when it
+		# is already stronger than the gun in hand.
 		for key in Balance.WEAPON_ORDER:
 			if int(Balance.WEAPONS[key]["unlock"]) == max_stage and not weapon_owned(key):
-				var it := new_item("gun", key, 0)
+				var it := new_item("gun", key, maxi(0, gun_grade_worn() - Balance.NEW_GUN_GRADE_BEHIND))
 				items.append(it)
 				note_gear(it)
 				if item_rating(it) >= item_rating(worn_item("gun")):

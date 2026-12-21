@@ -241,6 +241,10 @@ const START_GRACE := 6.0
 const LOOT_PICKUP := 36.0
 const SCRAP_DROP_CHANCE := 0.35
 const GUN_DROP_SHARE := 0.4
+## Of the dropped guns, this share is the type in hand (merges stay in reach).
+const GUN_DROP_HELD_SHARE := 0.5
+## A newly unlocked gun type arrives this many grades below the gun in hand.
+const NEW_GUN_GRADE_BEHIND := 1
 
 
 static func opts_for(kind: String) -> Dictionary:
@@ -944,7 +948,8 @@ const CROSS_AT := [3, 7]
 ## Seconds the crossroads card waits before it picks the auto choice.
 const CROSS_WAIT := 8.0
 ## 감염 구역 (the risky road): tougher and busier, three times the loot.
-const DANGER := {"reward": 3.0, "hp": 1.3, "dmg": 1.25, "wake": 2.0, "elite": 0.25, "gear_chance": 0.06}
+## Toned down 2026-12-21 (bot: 1.3/1.25/2.0 walled every risky floor 15-70 min).
+const DANGER := {"reward": 3.0, "hp": 1.15, "dmg": 1.1, "wake": 1.5, "elite": 0.15, "gear_chance": 0.06}
 ## 포위전: the last stage of a chapter (not the final boss) holds a siege
 ## between the floor and the boss: waves from far rooms, all charging.
 const SIEGE_TIME := 90.0
