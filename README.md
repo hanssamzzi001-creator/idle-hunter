@@ -71,3 +71,10 @@ godot --headless --path . -s res://tools/convert_mixamo.gd -- assets/models/hero
 - AdMob 보상형 광고, Google Play 결제 플러그인 연결
 - 저사양 안드로이드 폰에서 3D 성능 확인 (그림자·안티에일리어싱 단계 조절)
 - 스킬 2종, 장비 등급, 사운드
+
+### 요원 성장 외형 (hero_look)
+
+- `scripts/view3d/hero_look.gd`: 착용 장비(총 + 방어구 6부위) 평균 등급으로 5단계 외형을 고릅니다. 생존자(F·E) → 정규군(D·C) → 특수부대(B·A, 주황 야간투시경·적외선 점멸등) → 강화 외골격(S·SS, 청록 발광선·등 동력원) → 프로토타입(SSS, 흰 광택·후광 고리·빛 입자).
+- 몸체는 셰이더 하나(`assets/shaders/hero_look.gdshader`: 텍스처 재색칠 + 가장자리 빛 + 발광선)와 화면 기준 외곽선(`outline.gdshader`)으로 그려 휴대폰 부담이 작습니다.
+- 손에 든 총은 무료 CC0 모델(3dmodelscc0.itch.io "Free CC0 Guns & Explosives Pack")을 `tools/pack_guns.gd`로 합쳐 줄인 `assets/models/guns/*.res`입니다. 소총·권총·기관단총은 B등급부터 상위 모델로 바뀝니다.
+- 확인용: `-- herotier=0..4` 로 단계 고정.

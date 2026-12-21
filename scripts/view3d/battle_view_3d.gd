@@ -10,7 +10,7 @@ const HERO_SCENE := preload("res://assets/models/hero.glb")
 const ZOMBIE_SCENE := preload("res://assets/models/zombie.glb")
 const DEF := "res://assets/models/defense/"
 ## Characters are drawn at half life size so more of the street shows.
-const HERO_HEIGHT := 1.11  # 60% of a 1.85 m person (이드: 50% read small)
+const HERO_HEIGHT := 1.25  # 68% of a 1.85 m person (이드: 50% read small; raised for the tier looks)
 const ZOMBIE_HEIGHT := 1.06
 ## Props shrink by the same amount in height and depth; walls still span the road.
 const PROP_SCALE := 0.5
@@ -1503,22 +1503,6 @@ func _build_hero() -> void:
 	_beam.material_override = bm
 	_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	world.add_child(_beam)
-	# Red ring at the survivor's feet.
-	var ring := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.21
-	tm.outer_radius = 0.24
-	tm.rings = 32
-	ring.mesh = tm
-	ring.scale = Vector3(1, 0.15, 1)
-	var rm := StandardMaterial3D.new()
-	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rm.albedo_color = RED
-	ring.material_override = rm
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.position = Vector3(0, 0.02, 0)
-	hero3d.add_child(ring)
-	_hero_ring = ring
 
 
 ## The packed clips have no two-handed rifle pose, so the rifle is fixed
@@ -1583,12 +1567,44 @@ func _gun_signature() -> String:
 func _on_gear_changed() -> void:
 	if _gun_signature() != _gun_kind:
 		_build_gun_mesh()
-	if GameState.armor_grade("helmet") != _helmet_tier or GameState.armor_grade("armor") != _vest_tier \
-			or GameState.armor_grade("boots") != _boots_grade or GameState.suit != _suit:
+	if _look_signature() != _look_sig:
 		_build_armor()
 
 
 var _suit := ""
+
+
+## Real CC0 gun models (tools/pack_guns.gd) per type, the better one from
+## grade B: [low grade, high grade, back end z, muzzle z] in meters on a
+## 1.85 m person. Other types keep the built shapes below.
+const REAL_GUNS := {
+	"rifle": ["ak47", "m4a1", 0.33, -0.68],
+	"pistol": ["makarov", "luger", -0.25, -0.47],
+	"smg": ["grease", "suomi", 0.13, -0.51],
+	"shotgun": ["pump", "pump", 0.32, -0.7],
+	"sniper": ["sniper", "sniper", 0.38, -0.84],
+}
+
+
+## Puts the real model for the worn gun on _gun; returns the muzzle z
+## (0.0 = no model for this type).
+func _real_gun() -> float:
+	var r: Array = REAL_GUNS.get(GameState.weapon, [])
+	if r.is_empty():
+		return 0.0
+	var gg := GameState.gun_grade(GameState.weapon)
+	var mesh := load("res://assets/models/guns/%s.res" % r[1 if gg >= 4 else 0]) as Mesh
+	if mesh == null:
+		return 0.0
+	var box := mesh.get_aabb()
+	var sc: float = (float(r[2]) - float(r[3])) / box.size.z
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.scale = Vector3.ONE * sc
+	# Muzzle (the -Z end) on the tip, centred, receiver top at 8 cm.
+	mi.position = Vector3(-box.get_center().x * sc, 0.08 - box.end.y * sc, float(r[3]) - box.position.z * sc)
+	_gun.add_child(mi)
+	return float(r[3])
 
 
 ## Gun shape follows the equipped weapon (meters on a 1.85 m person;
@@ -1600,7 +1616,10 @@ func _build_gun_mesh() -> void:
 	var metal := _mat(Color("23272e"), 0.4, 0.6)
 	var dark := _mat(Color("3a3f48"), 0.6)
 	var tip := -0.68
-	match GameState.weapon:
+	var real := _real_gun()
+	match "real" if real else GameState.weapon:
+		"real":
+			tip = real
 		"pistol":
 			_box(Vector3(0.045, 0.07, 0.2), Vector3(0, 0.0, -0.36), metal, _gun)
 			_box(Vector3(0.04, 0.11, 0.05), Vector3(0, -0.07, -0.3), dark, _gun)
@@ -1652,12 +1671,12 @@ func _build_gun_mesh() -> void:
 	# Parts: each shows once fitted and grows with its tier.
 	var red := _mat(RED, 0.5)
 	var bt := Balance.part_tier(GameState.equip["weapon"])
-	if bt > 0:  # heavy barrel shroud with cooling slots
+	if bt > 0 and not real:  # heavy barrel shroud with cooling slots
 		_box(Vector3(0.07, 0.07, 0.12 + bt * 0.04), Vector3(0, 0.03, tip + 0.1), dark, _gun)
 		if bt >= 3:
 			_box(Vector3(0.075, 0.012, 0.1), Vector3(0, 0.07, tip + 0.1), red, _gun)
 	var mt := Balance.part_tier(GameState.equip["gloves"])
-	if mt > 0:  # longer magazine, a drum at the top tier
+	if mt > 0 and not real:  # longer magazine, a drum at the top tier
 		if mt >= 3:
 			_box(Vector3(0.12, 0.14, 0.14), Vector3(0, -0.12, tip * 0.45), metal, _gun)
 		else:
@@ -1687,7 +1706,8 @@ func _build_gun_mesh() -> void:
 		_arm_aim.left_grip = _left_grip
 	# Gun grade: a stripe along the receiver in the grade colour (glowing from S).
 	var gg := GameState.gun_grade(GameState.weapon)
-	if gg >= 1:
+	# Real models keep their own finish (the survivor's look shows the grade).
+	if gg >= 1 and not real:
 		var gm := _grade_mat(gg, 0.85)
 		_box(Vector3(0.068, 0.014 + 0.002 * gg, 0.12 + 0.02 * gg), Vector3(0, 0.068, -0.12), gm, _gun)
 		if gg >= 4:
@@ -1696,8 +1716,9 @@ func _build_gun_mesh() -> void:
 	_gun_tip.add_child(_muzzle_fx)
 
 
-## Helmet and plate vest, bigger and heavier with each tier. Greys, with
-## a red stripe on the top tier.
+## The survivor's look follows the worn gear: HeroLook turns the average
+## grade into a tier (survivor -> regular -> special ops -> exo-suit ->
+## prototype) and dresses the body for it. Debug "-- herotier=N" forces one.
 func _build_armor() -> void:
 	for n in _armor_nodes:
 		n.queue_free()
@@ -1706,93 +1727,39 @@ func _build_armor() -> void:
 	_vest_tier = GameState.armor_grade("armor")
 	_boots_grade = GameState.armor_grade("boots")
 	_suit = GameState.suit
-	var k := (HERO_HEIGHT / 1.85) / hero3d.model_scale
-	# The suit sets the outline seen from above: a dark slim scout, the
-	# standard kit, or a bulky heavy suit with oversized plates.
-	hero3d.tint(Color(0.35, 0.37, 0.4) if _suit == "scout" else Color(1.35, 1.33, 1.3) if _suit == "heavy" else Color.WHITE)
-	if _suit == "scout":
-		var hood := _part("mixamorig_Head", Vector3(0, 0.07, -0.03), k)
-		if hood:
-			var hm := MeshInstance3D.new()
-			var hs := SphereMesh.new()
-			hs.radius = 0.17
-			hs.height = 0.3
-			hm.mesh = hs
-			var black := StandardMaterial3D.new()
-			black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			black.albedo_color = Color("0c0d10")
-			hm.material_override = black
-			hood.add_child(hm)
-			_box(Vector3(0.1, 0.02, 0.01), Vector3(0, 0.0, 0.135), _mat(RED, 0.5), hood)
-		var cape := _part("mixamorig_Spine2", Vector3(0, 0.0, -0.14), k)
-		if cape:
-			_box(Vector3(0.42, 0.5, 0.03), Vector3(0, -0.15, 0), _mat(Color("0c0d10"), 1.0), cape)
-		return
-	var big := 1.4 if _suit == "heavy" else 1.0
-	if _suit == "heavy":
-		_helmet_tier = maxi(_helmet_tier, 0)
-		_vest_tier = maxi(_vest_tier, 0)
-		var back := _part("mixamorig_Spine2", Vector3(0, -0.02, -0.17), k)
-		if back:
-			_box(Vector3(0.5, 0.5, 0.1), Vector3.ZERO, _mat(Color("8a8d94"), 0.9), back)
-			_box(Vector3(0.36, 0.03, 0.02), Vector3(0, 0.12, -0.045), _mat(RED, 0.5), back)
-	_build_graded_armor(k, big)
+	_look_sig = _look_signature()
+	var t := HeroLook.tier_for(_worn_grades())
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("herotier="):
+			t = int(a.substr(9))
+	if _look == null:
+		_look = HeroLook.new(hero3d, HERO_HEIGHT)
+		hero3d.add_child(_look)
+	_look.apply(t)
+	if _hero_ring:
+		_hero_ring.queue_free()
+	_hero_ring = _look.make_ring()
+	hero3d.add_child(_hero_ring)
+	if _hero_dead > 0.0:
+		_hero_ring.visible = false
 
 
-## Helmet, shoulder plates and shin guards by letter grade (-1 = none):
-## the shell takes the grade colour, more pieces come with each grade
-## (brim from D, band from B, crest from S), and from S they glow.
-func _build_graded_armor(k: float, big: float) -> void:
-	var g := _helmet_tier
-	if g >= 0:
-		var node := _part("mixamorig_Head", Vector3(0, 0.135, -0.015), k)
-		if node:
-			var r := (0.12 + 0.003 * g) * (1.12 if big > 1.0 else 1.0)
-			var shell := _grade_mat(g, 0.35)
-			var dome := MeshInstance3D.new()
-			var sm := SphereMesh.new()
-			sm.radius = r
-			sm.height = r * 1.6
-			dome.mesh = sm
-			dome.material_override = shell
-			node.add_child(dome)
-			if g >= 2:
-				_box(Vector3(r * 2.1, 0.025, r * 1.6), Vector3(0, -0.06, 0.0), shell, node)
-			if g >= 4:
-				var band := MeshInstance3D.new()
-				var tm := TorusMesh.new()
-				tm.inner_radius = r * 0.93
-				tm.outer_radius = r * 1.03
-				band.mesh = tm
-				band.material_override = _grade_mat(g, 1.0)
-				band.position = Vector3(0, -0.035, 0)
-				band.scale = Vector3(1, 0.6, 1)
-				node.add_child(band)
-			if g >= Balance.GRADE_GLOW_FROM:
-				_box(Vector3(0.025, 0.05 + 0.01 * (g - 6), r * 1.5), Vector3(0, r * 0.75, 0), _grade_mat(g, 1.0), node)
-	var v := _vest_tier
-	if v >= 0:
-		# The model already wears a backpack and webbing, so the vest shows
-		# where the top-down camera sees it: plates riding the upper arms.
-		var plate := _grade_mat(v, 0.3)
-		for arm in ["mixamorig_LeftArm", "mixamorig_RightArm"]:
-			var node := _part(arm, Vector3(0, 0.035, 0), k)
-			if node == null:
-				continue
-			var w := (0.095 + 0.006 * v) * big
-			_box(Vector3(w, (0.032 + v * 0.005) * big, (0.1 + v * 0.007) * big), Vector3.ZERO, plate, node)
-			if v >= 3:
-				_box(Vector3(w * 0.9, 0.012, 0.025), Vector3(0, 0.03 + v * 0.002, 0), _grade_mat(v, 1.0), node)
-	var b := _boots_grade
-	if b >= 0:
-		var guard := _grade_mat(b, 0.3)
-		for leg in ["mixamorig_LeftLeg", "mixamorig_RightLeg"]:
-			var node := _part(leg, Vector3(0, 0.2, 0.06), k)
-			if node == null:
-				continue
-			_box(Vector3(0.07 + 0.004 * b, 0.16 + 0.01 * b, 0.03), Vector3.ZERO, guard, node)
-			if b >= 4:
-				_box(Vector3(0.06, 0.015, 0.032), Vector3(0, 0.05, 0.005), _grade_mat(b, 1.0), node)
+var _look: HeroLook
+var _look_sig := ""
+
+
+## Grades of the gun and the six armour parts (-1 = empty slot).
+func _worn_grades() -> Array:
+	var gs: Array = []
+	var g := GameState.worn_item("gun")
+	gs.append(-1 if g.is_empty() else int(g["grade"]))
+	for slot in ["helmet", "shoulder", "armor", "hands", "knee", "boots"]:
+		gs.append(GameState.armor_grade(slot))
+	return gs
+
+
+func _look_signature() -> String:
+	return str(_worn_grades()) + GameState.suit
 
 
 ## Material in a grade's colour: `amount` of the colour over dark steel;
@@ -2062,6 +2029,8 @@ func _sync_hero(delta: float) -> void:
 	_last_hp = h.hp_ratio
 	_hurt_flash = move_toward(_hurt_flash, 0.0, delta * 5.0)
 	hero3d.set_flash(_hurt_flash * 0.6)
+	if _look:
+		_look.set_flash(_hurt_flash)
 	if _hero_dead > 0.0:
 		_hero_dead -= delta
 		return
