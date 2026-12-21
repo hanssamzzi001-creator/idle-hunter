@@ -181,7 +181,7 @@ func _test_defenses() -> void:
 			walkers += 1
 	check(walkers >= 100, "walkers still come late (%d / 1000)" % walkers)
 	check(Balance.elite_chance(34) == 0.0 and Balance.elite_chance(35) > 0.0 and Balance.elite_chance(200) <= 0.1, "elite chance 0 -> 10%")
-	check(Balance.CODEX_ZOMBIES.size() == 15, "codex lists 15 zombies")
+	check(Balance.CODEX_ZOMBIES.size() == 16, "codex lists 16 zombies")
 	var b := _new_state()
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b.defenses["wall"] == 2 and b.defenses["turret"] == 1, "defenses saved")

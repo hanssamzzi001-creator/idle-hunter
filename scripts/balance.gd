@@ -463,7 +463,7 @@ static func boss_hp(stage: int) -> float:
 
 
 static func boss_time_limit(stage: int) -> float:
-	return FINAL_BOSS_TIME if stage == FINAL_STAGE else BOSS_TIME_LIMIT
+	return FINAL_BOSS_TIME if is_final_stage(stage) else BOSS_TIME_LIMIT
 
 
 # --- Ending and rebirth (환생) ---------------------------------------------------
@@ -800,13 +800,49 @@ const MINE_RADIUS := 90.0
 ## chargers need survival (wall, wire).
 const BOSS_TANK := {"name": "탱커", "hp": 1.3, "atk": 0.6}
 const BOSS_CHARGER := {"name": "돌격", "hp": 0.8, "atk": 2.0}
+## The final boss (stage 100, then every 100th stage): its own look and
+## three phases of telegraphed attacks (red circles on the floor that
+## fill up before they hit). Same hp as the charger it replaces; its
+## plain swing is softer because the patterns carry the danger.
+const BOSS_FINAL := {"name": "감염 군주", "hp": 0.8, "atk": 1.2}
+## Phases by hp left: 1 slam, 2 (+ roar summons, acid barrage),
+## 3 (enraged: faster, + charge).
+const FINAL_PHASE2 := 0.66
+const FINAL_PHASE3 := 0.33
+## 내려찍기: a circle on the survivor, hits after the windup.
+const SLAM_RADIUS := 95.0
+const SLAM_WINDUP := 1.1
+const SLAM_DMG := 1.6
+## 산성 포격: three circles around the survivor, acid stays after.
+const BARRAGE_COUNT := 3
+const BARRAGE_RADIUS := 62.0
+const BARRAGE_WINDUP := 1.3
+const BARRAGE_DMG := 0.8
+## 돌진: a lane of circles toward the survivor, then a fast dash.
+const CHARGE_RADIUS := 58.0
+const CHARGE_WINDUP := 0.9
+const CHARGE_TIME := 0.45
+const CHARGE_DMG := 2.0
+## Seconds between patterns, by phase (1..3).
+const FINAL_PATTERN_GAP: Array[float] = [4.2, 3.4, 2.6]
+## Roar at the start of phase 2 and 3: this many zombies join.
+const FINAL_SUMMON := 4
+## Phase 3: moves and swings faster.
+const FINAL_RAGE_SPEED := 1.4
+const FINAL_RAGE_ATTACK := 0.7
 
 
 static func defense_cost(key: String, current_level: int) -> float:
 	return float(DEFENSE_BASE_COST[key]) * pow(DEFENSE_COST_GROWTH, current_level)
 
 
+static func is_final_stage(stage: int) -> bool:
+	return stage > 0 and stage % FINAL_STAGE == 0
+
+
 static func boss_type(stage: int) -> Dictionary:
+	if is_final_stage(stage):
+		return BOSS_FINAL
 	return BOSS_TANK if stage % 2 == 1 else BOSS_CHARGER
 
 
@@ -841,8 +877,8 @@ static func wire_ratio(level: int) -> float:
 
 # --- Codex and achievements (the survivor's lifetime record) ------------------
 ## Codex entries for zombies: the floor kinds, then the two boss types.
-const CODEX_ZOMBIES: Array[String] = ["walker", "runner", "brute", "crawler", "spitter", "screamer", "riot", "leaper", "brood", "elite", "shadow", "bloater", "burner", "boss_tank", "boss_charger"]
-const CODEX_BOSS_NAMES := {"boss_tank": "탱커형 보스", "boss_charger": "돌격형 보스", "elite": "변이 엘리트"}
+const CODEX_ZOMBIES: Array[String] = ["walker", "runner", "brute", "crawler", "spitter", "screamer", "riot", "leaper", "brood", "elite", "shadow", "bloater", "burner", "boss_tank", "boss_charger", "boss_final"]
+const CODEX_BOSS_NAMES := {"boss_tank": "탱커형 보스", "boss_charger": "돌격형 보스", "boss_final": "감염 군주", "elite": "변이 엘리트"}
 ## Kills for each star of a zombie entry (the first star = found).
 const CODEX_KILL_STARS: Array[int] = [1, 50, 500, 5000]
 const CODEX_BOSS_STARS: Array[int] = [1, 10, 50, 200]

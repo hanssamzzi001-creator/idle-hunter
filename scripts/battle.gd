@@ -310,6 +310,7 @@ func _new_floor() -> void:
 		_follow(0.0, true)
 	_search_i = 0
 	acid_pools.clear()
+	boss_marks.clear()
 	_dodge_to = Vector2.INF
 	spits.clear()
 	_route.clear()
@@ -782,7 +783,15 @@ func _on_zombie_attack(z: Zombie) -> void:
 		_on_hero_down()
 
 
+var _wall_popup_at := -10.0
+
+
 func _on_wall_broke(w: Wall) -> void:
+	_shake = 10.0
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _wall_popup_at < 0.5:
+		return  # several pieces at once: one caption
+	_wall_popup_at = now
 	DamagePopup.spawn(_fx_layer, w.position + Vector2(0, -50), "방벽 붕괴!", Color("ffb4b4"), true)
 	_shake = 10.0
 
@@ -1927,16 +1936,19 @@ func _process_manual(delta: float) -> void:
 var _dodge_to := Vector2.INF
 
 
+const DODGE_REACT := 0.3
+
+
 func _dodge_acid(delta: float) -> void:
 	if _dodge_to == Vector2.INF:
-		if not in_acid(hero.position):
+		if not in_acid(hero.position) and not in_mark(hero.position, DODGE_REACT):
 			return
 		var best := Vector2.INF
 		var best_score := INF
-		for r in [64.0, 100.0]:
+		for r in [64.0, 100.0, 135.0, 175.0]:
 			for i in 12:
 				var p: Vector2 = hero.position + Vector2.from_angle(TAU * i / 12.0) * r
-				if in_acid(p) or not FloorMap.walkable(p) or not FloorMap.line_clear(hero.position, p):
+				if in_danger(p) or not FloorMap.walkable(p) or not FloorMap.line_clear(hero.position, p):
 					continue
 				var score := p.distance_to(hero.position) + (0.0 if p.distance_to(_camp) <= CAMP_RADIUS else 200.0)
 				if score < best_score:
@@ -1946,7 +1958,7 @@ func _dodge_acid(delta: float) -> void:
 			return
 		_dodge_to = best
 	var d := _dodge_to - hero.position
-	var step := RUN_SPEED * 0.7 * Balance.ACID_SLOW * delta
+	var step := RUN_SPEED * 0.7 * (Balance.ACID_SLOW if in_acid(hero.position) else 1.15) * delta
 	if d.length() <= step:
 		hero.position = _dodge_to
 		_dodge_to = Vector2.INF
@@ -2283,7 +2295,9 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 	Sfx.play("coin")
 	GameState.add_rewards(Balance.kill_exp(stage) * mult, gold_gain)
 	# Codex: the first kill of a kind adds it to the 도감.
-	var entry := ("boss_tank" if z.boss_kind == Balance.BOSS_TANK["name"] else "boss_charger") if was_boss else z.kind
+	var entry := z.kind
+	if was_boss:
+		entry = "boss_final" if z.is_final else ("boss_tank" if z.boss_kind == Balance.BOSS_TANK["name"] else "boss_charger")
 	var first := GameState.codex_kills(entry) == 0
 	GameState.record_kill(entry)
 	if first:
@@ -2357,6 +2371,9 @@ func restart_run() -> void:
 
 func _on_hero_down() -> void:
 	if down_t >= 0.0:
+		return
+	if _god:
+		_hero_hp = _hero_hp_max  # debug: never falls
 		return
 	hero_down.emit()
 	_shake = 10.0
@@ -2514,7 +2531,22 @@ func _start_boss() -> void:
 	_refill_walls()
 	boss = _spawn_zombie(true, _boss_spawn_point())
 	_target = boss
-	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 360)), "%s형 보스" % boss.boss_kind, Color("ff8a8e"), true)
+	boss_marks.clear()
+	if boss.is_final:
+		_final_gap = 2.5
+		# Debug "-- fphase=N": start the final boss in phase N.
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("fphase="):
+				var n := int(a.substr(7))
+				if _fdebug:
+					boss.max_hp *= 100.0  # long fight for measuring patterns
+				boss.hp = boss.max_hp * (0.5 if n == 2 else 0.2 if n == 3 else 1.0)
+				_final_gap = 0.8
+		_shake = maxf(_shake, 16.0)
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "최종 보스", Color("ff3a40"), true)
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), boss.boss_kind, Color("ffd0d0"), true)
+	else:
+		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 360)), "%s형 보스" % boss.boss_kind, Color("ff8a8e"), true)
 	boss_started.emit()
 	_emit_boss_update()
 
@@ -2551,7 +2583,10 @@ func _boss_spawn_point() -> Vector2:
 
 func _process_boss(delta: float) -> void:
 	if boss == null or not boss.alive:
+		boss_marks.clear()
 		return
+	if boss.is_final:
+		_process_final(delta)
 	if _can_see(boss):
 		_boss_time -= delta
 	_emit_boss_update()
@@ -2566,7 +2601,10 @@ func _emit_boss_update() -> void:
 
 
 func _end_boss(cleared: bool) -> void:
+	if _fdebug:
+		print("FEND cleared=%s time=%.1f" % [cleared, _boss_time])
 	in_boss = false
+	boss_marks.clear()
 	if cleared:
 		GameState.boss_cleared()
 		_refill_walls()
@@ -2606,6 +2644,7 @@ func _update_shake(delta: float) -> void:
 
 var _blast_kill := false
 var _god := "god" in OS.get_cmdline_user_args()
+var _fdebug := "fdebug" in OS.get_cmdline_user_args()
 ## Acid puddles on the floor: {"at": Vector2, "t": seconds left}.
 var acid_pools: Array[Dictionary] = []
 ## Acid blobs in the air: {"from", "to", "t" (0..1), "wall": bool}.
@@ -2616,6 +2655,23 @@ func elite_chance() -> float:
 	if "elite" in OS.get_cmdline_user_args():
 		return 0.5
 	return Balance.elite_chance(GameState.stage)
+
+
+## Acid on the floor, or a final-boss circle about to land.
+func in_danger(p: Vector2) -> bool:
+	return in_acid(p) or in_mark(p)
+
+
+## react: idle only reacts once a circle has been on the floor this long
+## (an instant dodge looked robotic and left no tension).
+func in_mark(p: Vector2, react := 0.0) -> bool:
+	for m in boss_marks:
+		if float(m["total"]) - float(m["t"]) < react:
+			continue
+		for c in m["pts"]:
+			if p.distance_to(c) <= float(m["r"]) + 12.0:
+				return true
+	return false
 
 
 func in_acid(p: Vector2) -> bool:
@@ -2774,3 +2830,183 @@ func _showcase() -> void:
 	for z in zs.slice(placed):
 		z.retreat()
 	_reserve = 0
+
+
+# --- Final boss (감염 군주) ----------------------------------------------------
+# Readable, learnable patterns (references: telegraph shape language and
+# phase design write-ups): every attack is a red circle on the floor that
+# fills up before it lands, so a player can step out and idle mode steps
+# out on its own (_dodge_acid). Three phases by hp: slam only, then a
+# roar that calls zombies + acid barrage, then enraged with a charge.
+
+## Circles on the floor: {"kind", "pts": [Vector2], "r", "t", "total",
+## "from", "to"} (from/to for the charge lane).
+var boss_marks: Array[Dictionary] = []
+var _final_gap := 0.0
+var _final_turn := 0
+var _charge_hit := false
+var _charge_walls: Array = []
+
+
+func _process_final(delta: float) -> void:
+	var b := boss
+	var frac := b.hp / b.max_hp
+	if b.phase == 1 and frac <= Balance.FINAL_PHASE2:
+		_final_phase(2)
+	elif b.phase == 2 and frac <= Balance.FINAL_PHASE3:
+		_final_phase(3)
+	# The charge in flight.
+	if b.leap > 0.0:
+		b.leap -= delta
+		var k := clampf(1.0 - b.leap / Balance.CHARGE_TIME, 0.0, 1.0)
+		var at := b.leap_from.lerp(b.leap_to, k)
+		if FloorMap.walkable(at):
+			b.position = at
+		for w in walls:
+			if w.deployed and not w.broken and not _charge_walls.has(w) and b.position.distance_to(w.position) <= Balance.CHARGE_RADIUS + 20.0:
+				_charge_walls.append(w)  # smashes through the barricade
+				w.take_damage(minf(Balance.boss_damage(GameState.stage) * Balance.CHARGE_DMG, w.max_hp * 0.6))
+		if not _charge_hit and b.position.distance_to(hero.position) <= Balance.CHARGE_RADIUS + 18.0:
+			_charge_hit = true
+			_final_hit(Balance.CHARGE_DMG, "돌진!")
+		if b.leap <= 0.0:
+			b.leap = 0.0
+			b.cast = 0.35  # stops to catch its breath: a window to shoot
+			_shake = maxf(_shake, 8.0)
+	b.cast = maxf(b.cast - delta, 0.0)
+	for m in boss_marks.duplicate():
+		m["t"] = float(m["t"]) - delta
+		if float(m["t"]) <= 0.0:
+			boss_marks.erase(m)
+			_final_land(m)
+	if not boss_marks.is_empty() or b.leap > 0.0 or b.cast > 0.0 or down_t >= 0.0:
+		return
+	_final_gap -= delta
+	if _final_gap > 0.0 or not _can_see(b, 640.0):
+		return
+	_final_gap = Balance.FINAL_PATTERN_GAP[b.phase - 1]
+	var order: Array = [["slam"], ["slam", "barrage"], ["charge", "slam", "barrage"]][b.phase - 1]
+	var pick: String = order[_final_turn % order.size()]
+	_final_turn += 1
+	if pick == "charge" and not _final_charge():
+		pick = "slam"
+	if pick == "slam":
+		boss_marks.append({"kind": "slam", "pts": [hero.position], "r": Balance.SLAM_RADIUS, "t": Balance.SLAM_WINDUP, "total": Balance.SLAM_WINDUP})
+		b.cast = Balance.SLAM_WINDUP + 0.2
+		DamagePopup.spawn(_fx_layer, b.position + Vector2(0, -110), "내려찍기", Color("ff6b6b"), true)
+	elif pick == "barrage":
+		var pts: Array = [hero.position]
+		for i in Balance.BARRAGE_COUNT - 1:
+			for _try in 8:
+				var p := hero.position + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(90.0, 150.0)
+				if FloorMap.walkable(p):
+					pts.append(p)
+					break
+		for p in pts:
+			# Each blob lands a little after the one before.
+			var t := Balance.BARRAGE_WINDUP + 0.18 * pts.find(p)
+			boss_marks.append({"kind": "barrage", "pts": [p], "r": Balance.BARRAGE_RADIUS, "t": t, "total": t})
+		b.cast = 0.7
+		b.lean = 1.0
+		var tw := b.create_tween()
+		tw.tween_property(b, "lean", 0.0, 0.5)
+		DamagePopup.spawn(_fx_layer, b.position + Vector2(0, -110), "산성 포격", Color("9cff3a"), true)
+
+
+## Sets up the charge lane; false when no straight clear line.
+func _final_charge() -> bool:
+	var b := boss
+	var dir := (hero.position - b.position).normalized()
+	var near := b.position.distance_to(hero.position)
+	# Runs through the survivor and on past them (also from close by).
+	var to := Vector2.INF
+	for extra in [160.0, 110.0, 70.0]:
+		var p: Vector2 = b.position + dir * (near + extra)
+		if FloorMap.walkable(p) and FloorMap.line_clear(b.position, p):
+			to = p
+			break
+	if to == Vector2.INF:
+		return false
+	var len := b.position.distance_to(to)
+	var pts: Array = []
+	var step := Balance.CHARGE_RADIUS * 1.4
+	var n := int(ceil(len / step))
+	for i in range(1, n + 1):
+		pts.append(b.position.lerp(to, float(i) / n))
+	boss_marks.append({"kind": "charge", "pts": pts, "r": Balance.CHARGE_RADIUS, "t": Balance.CHARGE_WINDUP, "total": Balance.CHARGE_WINDUP, "from": b.position, "to": to})
+	b.cast = Balance.CHARGE_WINDUP + 0.05
+	DamagePopup.spawn(_fx_layer, b.position + Vector2(0, -110), "돌진", Color("ff3a40"), true)
+	return true
+
+
+func _final_land(m: Dictionary) -> void:
+	var b := boss
+	if b == null or not b.alive:
+		return
+	if _fdebug:
+		print("FINAL land %s phase %d hero_in=%s" % [m["kind"], b.phase, hero.position.distance_to(m["pts"][0]) <= float(m["r"])])
+	match String(m["kind"]):
+		"slam":
+			var at: Vector2 = m["pts"][0]
+			_shake = maxf(_shake, 12.0)
+			Sfx.play("boom")
+			b.lean = 1.0
+			var tw := b.create_tween()
+			tw.tween_property(b, "lean", 0.0, 0.35)
+			if hero.position.distance_to(at) <= float(m["r"]):
+				_final_hit(Balance.SLAM_DMG, "내려찍기!")
+			for w in walls:
+				if w.deployed and not w.broken and w.position.distance_to(at) <= float(m["r"]):
+					# Cracks it, never wipes the whole camp in one slam.
+					w.take_damage(minf(Balance.boss_damage(GameState.stage) * 0.4, w.max_hp * 0.35))
+		"barrage":
+			var at: Vector2 = m["pts"][0]
+			_shake = maxf(_shake, 5.0)
+			acid_pools.append({"at": at, "t": Balance.ACID_TIME})
+			if hero.position.distance_to(at) <= float(m["r"]):
+				_final_hit(Balance.BARRAGE_DMG, "산성!")
+		"charge":
+			b.leap = Balance.CHARGE_TIME
+			b.leap_from = b.position
+			b.leap_to = m["to"]
+			_charge_hit = false
+			_charge_walls.clear()
+
+
+func _final_hit(mult: float, label: String) -> void:
+	if _hero_hp <= 0.0 or down_t >= 0.0:
+		return
+	var dmg := Balance.boss_damage(GameState.stage) * mult * GameState.damage_taken_mult(false)
+	if _fdebug:
+		print("FINAL hit %s %.0f of %.0f" % [label, dmg, _hero_hp_max])
+	_hero_hp -= dmg
+	hero.hurt()
+	Sfx.play("hurt")
+	Settings.buzz(60)
+	_shake = maxf(_shake, 9.0)
+	DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -70), "%s %s" % [label, Balance.format_num(dmg)], Color("ff4a4a"), true)
+	if _hero_hp <= 0.0:
+		_on_hero_down()
+
+
+func _final_phase(n: int) -> void:
+	var b := boss
+	b.phase = n
+	b.cast = 1.0
+	boss_marks.clear()
+	_final_gap = 1.6
+	_shake = maxf(_shake, 14.0)
+	Sfx.play("boss")
+	Settings.buzz(120)
+	DamagePopup.spawn(_fx_layer, b.position + Vector2(0, -130), "크오오오!" if n == 2 else "광폭화!", Color("ff3a40"), true)
+	if n == 3:
+		b.speed *= Balance.FINAL_RAGE_SPEED
+		b.attack_interval *= Balance.FINAL_RAGE_ATTACK
+	for i in Balance.FINAL_SUMMON:
+		var at := b.position + Vector2.from_angle(TAU * i / Balance.FINAL_SUMMON + 0.3) * 70.0
+		if not FloorMap.walkable(at):
+			at = FloorMap._nearest_free(at)
+		var z := _spawn_zombie(false, at, "runner" if n == 2 else "crawler")
+		z.spawned = true
+		z.home_room = FloorMap.room_of(at)
+		z.alert()

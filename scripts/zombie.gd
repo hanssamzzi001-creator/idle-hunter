@@ -77,6 +77,11 @@ var leap_to := Vector2.ZERO
 var scream := 0.0
 var skill_cd := 0.0
 var boost := 0.0
+## Final boss: seconds left winding up a pattern (stands still, no swing),
+## its phase (1..3) and whether it is enraged.
+var cast := 0.0
+var phase := 1
+var is_final := false
 
 
 func setup(hp_value: float, boss: bool, shirt_index: int, kind_name := "") -> void:
@@ -92,6 +97,11 @@ func setup(hp_value: float, boss: bool, shirt_index: int, kind_name := "") -> vo
 		_size = 2.0
 		_shirt = Color("6b7a5a")
 		speed = 44.0  # 이드: bosses faster (was 26)
+	elif boss and kind_name == Balance.BOSS_FINAL["name"]:
+		is_final = true
+		_size = 2.3
+		_shirt = Color("4a0d14")
+		speed = 60.0
 	elif boss:
 		_size = 1.6
 		_shirt = Color("c0392b")
@@ -157,7 +167,7 @@ func current_speed() -> float:
 		return 0.0
 	if state == State.WANDER:
 		return 0.0 if _pause > 0.0 or lurking else wander_speed
-	if hold or crouch > 0.0 or scream > 0.0:
+	if hold or crouch > 0.0 or scream > 0.0 or cast > 0.0:
 		return 0.0
 	return speed * Balance.CHASE_MULT * speed_mult * (LUNGE_MULT if lunge > 0.0 else 1.0) \
 			* (Balance.SCREAM_BOOST if boost > 0.0 else 1.0)
@@ -182,8 +192,8 @@ func _process(delta: float) -> void:
 		hp = minf(hp + max_hp * regen * delta, max_hp)
 	skill_cd = maxf(skill_cd - delta, 0.0)
 	boost = maxf(boost - delta, 0.0)
-	if leap > 0.0:
-		return  # the battle flies it
+	if leap > 0.0 or cast > 0.0:
+		return  # the battle flies it / it is winding up a pattern
 	if _stagger > 0.0:
 		_stagger -= delta
 		return
