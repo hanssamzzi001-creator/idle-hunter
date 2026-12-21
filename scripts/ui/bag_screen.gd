@@ -207,7 +207,7 @@ func refresh() -> void:
 	UiKit.place(_info, at(376, y + 4), Vector2(320, 30))
 	_build_chips(y + 40)
 	var gy := y + 40 + CHIP_H + 10
-	UiKit.place(_scroll, at(24, gy), Vector2(676, GRID_BOTTOM - gy))
+	UiKit.place(_scroll, at(24, gy), Vector2(676, GRID_BOTTOM + UiKit.EXTRA_H - gy))
 	_build_grid()
 	_build_action(it)
 

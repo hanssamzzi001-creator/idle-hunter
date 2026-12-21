@@ -21,10 +21,11 @@ signal mine_exploded(at: Vector2)
 static var use_3d := false
 
 const AREA_TOP := 110.0
-const AREA_BOTTOM := 1280.0  # the battle runs to the bottom edge; the HUD floats over it
+## The battle runs to the bottom edge (the HUD floats over it). Taller
+## phones (20:9) get a longer field: UiKit.fit_screen() sets it at boot.
+static var AREA_BOTTOM := 1280.0
 ## One-hand play: the movement stick is fixed at the bottom right, under
 ## the right thumb. A touch within STICK_GRAB of its centre takes it.
-const STICK_CENTER := UiKit.STICK_CENTER
 const STICK_GRAB := UiKit.STICK_GRAB
 const STICK_BASE := UiKit.STICK_BASE
 ## A lurking zombie springs when the survivor comes this close.
@@ -190,7 +191,7 @@ func _ready() -> void:
 	GameState.changed.connect(_sync_defenses)
 	GameState.item_dropped.connect(_on_item_dropped)
 	GameState.weapon_unlocked.connect(func(key: String) -> void:
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "새 무기 획득: " + str(Balance.WEAPONS[key]["name"]) + ("" if GameState.weapon == key else " (가방에서 장착)"), Color("ff5a60"), true))
+		announce("새 무기 획득: " + str(Balance.WEAPONS[key]["name"]) + ("" if GameState.weapon == key else " (가방에서 장착)"), Color("ff5a60")))
 	_pack_gear()
 	# Debug: "-- stage N" starts on that stage (map size checks).
 	var dargs := OS.get_cmdline_user_args()
@@ -348,7 +349,7 @@ func _new_floor() -> void:
 		var hz := ""
 		if FloorMap.HAZARD != "":
 			hz = " · " + str(FloorMap.HAZARD_NAMES[FloorMap.HAZARD])
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), FloorMap.NAME + hz + " 수색 시작", Color("ff8a6a") if hz != "" else Color("e8e8e8"), true)
+		announce(FloorMap.NAME + hz + " 수색 시작", Color("ff8a6a") if hz != "" else Color("e8e8e8"))
 	_reserve = maxi(count - Balance.MAX_ALIVE, 0)
 	for i in mini(count, Balance.MAX_ALIVE):
 		var room: int = pool[i % pool.size()]
@@ -404,15 +405,15 @@ func _kind_tip() -> void:
 	for key in Balance.ZOMBIE_KIND_ORDER:
 		var k: Dictionary = Balance.ZOMBIE_KINDS[key]
 		if k.has("tip") and int(k["from"]) > 0 and GameState.stage == int(k["from"]):
-			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), "%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"), true)
+			announce("%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"))
 	if GameState.stage == Balance.ELITE_FROM:
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), "보라빛 변이 좀비 등장 · 강하지만 장비를 자주 떨궈요", Color("d58cff"), true)
+		announce("보라빛 변이 좀비 등장 · 강하지만 장비를 자주 떨궈요", Color("d58cff"))
 	# Zone specials: told once per run, the first floor they show up on.
 	for z in _zombies():
 		if Balance.THEME_SPECIAL.values().has(z.kind) and not _told_kinds.has(z.kind):
 			_told_kinds[z.kind] = true
 			var k: Dictionary = Balance.ZOMBIE_KINDS[z.kind]
-			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), "%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"), true)
+			announce("%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"))
 			return
 
 
@@ -420,6 +421,50 @@ var _told_kinds := {}
 
 
 ## A screen point (for announcements) in world pixels.
+## Screen messages (stage start, boss, drops, countdown): small pills in a
+## stack under the minimap, not big letters over the fight (QA 2026-12-21).
+var _banners: VBoxContainer
+
+
+func announce(text: String, color: Color) -> void:
+	if _banners == null:
+		_banners = VBoxContainer.new()
+		_banners.alignment = BoxContainer.ALIGNMENT_BEGIN
+		_banners.add_theme_constant_override("separation", 8)
+		_banners.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_banners.size = Vector2(660, 10)
+		add_child(_banners)
+	# Under the minimap (it drops lower under the boss bars).
+	_banners.position = Vector2(30, AREA_TOP + (320.0 if in_boss else 196.0))
+	while _banners.get_child_count() >= 3:
+		var old := _banners.get_child(0)
+		_banners.remove_child(old)
+		old.queue_free()
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 26 if text.length() > 18 else 30)
+	l.add_theme_color_override("font_color", color)
+	var sb := UiKit.box(Color(0.03, 0.03, 0.04, 0.72), 22, 6, 0)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	l.add_theme_stylebox_override("normal", sb)
+	l.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.custom_minimum_size = Vector2(0, 50)
+	_banners.add_child(l)
+	if l.get_minimum_size().x > 660.0:
+		# Too long for one line: wrap inside the full width, never cut.
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.size_flags_horizontal = Control.SIZE_FILL
+	l.modulate.a = 0.0
+	var t := l.create_tween()
+	t.tween_property(l, "modulate:a", 1.0, 0.12)
+	t.tween_interval(1.7)
+	t.tween_property(l, "modulate:a", 0.0, 0.35)
+	t.tween_callback(l.queue_free)
+
+
 func _scr(p: Vector2) -> Vector2:
 	return to_world(p)
 
@@ -509,10 +554,10 @@ func _process_grace(delta: float) -> void:
 	var n := ceili(start_grace)
 	if n != _grace_shown and n > 0 and n <= 3:
 		_grace_shown = n
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 560)), str(n), Color("e8e8e8"), true)
+		announce(str(n), Color("e8e8e8"))
 	elif n == 0 and _grace_shown != 0:
 		_grace_shown = 0
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 560)), "좀비가 깨어난다", Color("ff3a40"), true)
+		announce("좀비가 깨어난다", Color("ff3a40"))
 
 
 func _wake_zombies(delta: float) -> void:
@@ -571,10 +616,10 @@ func _process_floor(delta: float) -> void:
 		_start_siege()
 	elif GameState.boss_ready() and GameState.auto_boss:
 		_boss_delay = 0.8
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "보스 좀비 등장!", Color("ff6b70"), true)
+		announce("보스 좀비 등장!", Color("ff6b70"))
 	elif not GameState.boss_ready() or not GameState.auto_boss:
 		# Floor searched (or the boss is on hold): search it again.
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "다음 수색", Color("e8e8e8"), true)
+		announce("다음 수색", Color("e8e8e8"))
 		_reset_delay = 1.5
 
 
@@ -817,7 +862,7 @@ var _wall_popup_at := -10.0
 
 func _on_wall_broke(w: Wall) -> void:
 	if siege_on and not _wall_standing():
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), "진지 붕괴! 엄폐 없음", Color("ff5a60"), true)
+		announce("진지 붕괴! 엄폐 없음", Color("ff5a60"))
 	_shake = 10.0
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - _wall_popup_at < 0.5:
@@ -1143,7 +1188,7 @@ func _start_reload() -> void:
 	reload_left = Balance.reload_time(GameState.weapon, int(GameState.equip["gloves"])) * GameState.reload_mult()
 	if mag_size() > 2:
 		Sfx.play("reload")  # single-shot guns reload after every round: no caption spam
-		DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87), true)
+		DamagePopup.spawn(_fx_layer, hero.position + Vector2(0, -80), "재장전", Color(0.85, 0.85, 0.87))
 
 
 ## Empty magazine: reload by itself. A part-empty one only on the
@@ -1621,11 +1666,11 @@ func _explode(m: Mine, dmg: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
-		if mb.pressed and _stick_draw.visible and mb.position.distance_to(STICK_CENTER) < STICK_GRAB:
+		if mb.pressed and _stick_draw.visible and mb.position.distance_to(UiKit.STICK_CENTER) < STICK_GRAB:
 			# The fixed stick: a press off-centre already steers that way.
 			_touching = true
-			_stick_origin = STICK_CENTER
-			stick = ((mb.position - STICK_CENTER) / STICK_RADIUS).limit_length(1.0)
+			_stick_origin = UiKit.STICK_CENTER
+			stick = ((mb.position - UiKit.STICK_CENTER) / STICK_RADIUS).limit_length(1.0)
 			if stick.length() < 0.15:
 				stick = Vector2.ZERO
 			set_manual(true)
@@ -1677,7 +1722,7 @@ func _draw_range() -> void:
 
 
 func _draw_stick() -> void:
-	var o := STICK_CENTER
+	var o := UiKit.STICK_CENTER
 	var a := 1.0 if _touching else 0.7
 	_stick_draw.draw_circle(o, STICK_BASE, Color(0.04, 0.04, 0.05, 0.45))
 	_stick_draw.draw_arc(o, STICK_BASE, 0.0, TAU, 64, Color(1, 1, 1, 0.75 * a), 4.0, true)
@@ -1699,7 +1744,7 @@ func _on_item_dropped(it: Dictionary, kept: bool) -> void:
 	var t := "%s등급 %s 획득" % [Balance.GRADE_LETTERS[g], GameState.item_name(it)]
 	if not kept:
 		t += " (가방 가득: 고철로)"
-	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 420)), t, Balance.grade_color(g), true)
+	announce(t, Balance.grade_color(g))
 
 
 ## Steer by the stick, sliding along walls. Returns true while moving.
@@ -1793,7 +1838,7 @@ func _draw_edge_arrow() -> void:
 	if z == null or not is_instance_valid(z) or not z.alive or _hide_left > 0.0:
 		return
 	var sp := to_screen(z.position)
-	var box := Rect2(Vector2(24, AREA_TOP + 24), Vector2(720 - 48, 1130 - AREA_TOP - 24))
+	var box := Rect2(Vector2(24, AREA_TOP + 24), Vector2(720 - 48, 1130 + UiKit.EXTRA_H - AREA_TOP - 24))
 	if box.has_point(sp):
 		return
 	var c := to_screen(hero.position)
@@ -2307,7 +2352,7 @@ func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
 		_target = null
 	if was_boss:
 		_end_boss(true)
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "층 클리어!", Color("e8e8e8"), true)
+		announce("층 클리어!", Color("e8e8e8"))
 		_reset_delay = 1.6
 	elif z.spawned:
 		pass  # a brood's crawlers don't count toward the floor
@@ -2417,7 +2462,7 @@ func _build_down_layer() -> void:
 		_down_layer.layer = 50
 		add_child(_down_layer)
 		_down_dim = ColorRect.new()
-		_down_dim.size = Vector2(720, 1280)
+		_down_dim.size = Vector2(720, AREA_BOTTOM)
 		_down_dim.mouse_filter = Control.MOUSE_FILTER_STOP
 		_down_dim.gui_input.connect(func(e: InputEvent) -> void:
 			if e is InputEventMouseButton and (e as InputEventMouseButton).pressed and _down_done:
@@ -2434,7 +2479,7 @@ func _down_card_build() -> void:
 	var c := VBoxContainer.new()
 	c.alignment = BoxContainer.ALIGNMENT_CENTER
 	c.add_theme_constant_override("separation", 14)
-	c.size = Vector2(720, 1280)
+	c.size = Vector2(720, AREA_BOTTOM)
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var t := UiKit.label("쓰러졌다", 64, UiKit.ACCENT)
 	var to := maxi(1, _down_from - 1)
@@ -2549,10 +2594,10 @@ func _start_boss() -> void:
 				boss.hp = boss.max_hp * (0.5 if n == 2 else 0.2 if n == 3 else 1.0)
 				_final_gap = 0.8
 		_shake = maxf(_shake, 16.0)
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "최종 보스", Color("ff3a40"), true)
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), boss.boss_kind, Color("ffd0d0"), true)
+		announce("최종 보스", Color("ff3a40"))
+		announce(boss.boss_kind, Color("ffd0d0"))
 	else:
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 360)), "%s형 보스" % boss.boss_kind, Color("ff8a8e"), true)
+		announce("%s형 보스" % boss.boss_kind, Color("ff8a8e"))
 	boss_started.emit()
 	_emit_boss_update()
 
@@ -2618,7 +2663,7 @@ func _end_boss(cleared: bool) -> void:
 		GameState.boss_failed()
 		if boss != null and boss.alive:
 			boss.retreat()
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 300)), "보스 도전 실패", Color("ffb4b4"), true)
+		announce("보스 도전 실패", Color("ffb4b4"))
 		_reset_delay = 1.6
 	boss = null
 	_target = null
@@ -3079,11 +3124,11 @@ func _stakes_floor_note(_new_map: bool) -> void:
 		return
 	var st := GameState.stage
 	if danger:
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 520)), "감염 구역 · 보상 x%d" % int(Balance.DANGER["reward"]), Color("ff5a60"), true)
+		announce("감염 구역 · 보상 x%d" % int(Balance.DANGER["reward"]), Color("ff5a60"))
 	if Balance.is_siege_stage(st + 1):
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 570)), "다음 층 포위전 · 진지를 점검하세요", Color("ffb070"), true)
+		announce("다음 층 포위전 · 진지를 점검하세요", Color("ffb070"))
 	elif Balance.is_siege_stage(st):
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 570)), "포위전 층 · 다 잡으면 %d초 버티기" % int(Balance.SIEGE_TIME), Color("ffb070"), true)
+		announce("포위전 층 · 다 잡으면 %d초 버티기" % int(Balance.SIEGE_TIME), Color("ffb070"))
 
 
 func _siege_due() -> bool:
@@ -3102,8 +3147,8 @@ func _start_siege() -> void:
 	_behind_told = false
 	Sfx.play("boss")
 	_shake = maxf(_shake, 8.0)
-	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "포위전 시작!", Color("ff3a40"), true)
-	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "%d초 동안 진지를 지켜라" % int(Balance.SIEGE_TIME), Color("ffd0d0"), true)
+	announce("포위전 시작!", Color("ff3a40"))
+	announce("%d초 동안 진지를 지켜라" % int(Balance.SIEGE_TIME), Color("ffd0d0"))
 
 
 func siege_time_left() -> float:
@@ -3118,7 +3163,7 @@ func _process_siege(delta: float) -> void:
 		if siege_wave > 1:
 			Sfx.play("zombie_alert", 0.0)
 			_shake = maxf(_shake, 6.0)
-			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 340)), "웨이브 %d / %d" % [siege_wave, Balance.SIEGE_WAVES.size()], Color("ff5a60"), true)
+			announce("웨이브 %d / %d" % [siege_wave, Balance.SIEGE_WAVES.size()], Color("ff5a60"))
 	# The queued zombies come out a few at a time from far rooms.
 	_siege_tick -= delta
 	if _siege_queue > 0 and _siege_tick <= 0.0:
@@ -3147,7 +3192,7 @@ func _siege_spawn() -> void:
 				break
 		if at != Vector2.INF and not _behind_told:
 			_behind_told = true
-			DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 470)), "뒤에서도 온다!", Color("ff3a40"), true)
+			announce("뒤에서도 온다!", Color("ff3a40"))
 	var room := -1
 	if at == Vector2.INF:
 		var rooms: Array[int] = []
@@ -3178,8 +3223,8 @@ func _end_siege() -> void:
 	for z in _zombies():
 		z.retreat()
 	Sfx.play("clear")
-	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 330)), "포위 돌파!", Color("f2c94c"), true)
-	DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 380)), "+" + Balance.format_num(bonus * (1.0 + GameState.rebirth_bonus("gold"))) + " G", Color("f2c94c"), true)
+	announce("포위 돌파!", Color("f2c94c"))
+	announce("+" + Balance.format_num(bonus * (1.0 + GameState.rebirth_bonus("gold"))) + " G", Color("f2c94c"))
 	if GameState.auto_boss:
 		_boss_delay = 2.0
-		DamagePopup.spawn(_fx_layer, _scr(Vector2(360, 430)), "보스 좀비 등장!", Color("ff6b70"), true)
+		announce("보스 좀비 등장!", Color("ff6b70"))

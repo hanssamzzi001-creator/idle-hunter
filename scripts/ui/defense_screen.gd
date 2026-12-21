@@ -5,7 +5,7 @@ extends MenuScreen
 ## come from. Below, each kind of 진지 is built and upgraded with gold.
 
 const ICONS := {"wall": "wall", "turret": "turret", "mine": "mine", "wire": "wire"}
-const CARD := Vector2(310, 268)
+const CARD := Vector2(310, 250)
 const PREVIEW := Vector2(282, 150)
 const PIECE := 40.0
 
@@ -25,21 +25,21 @@ func _init() -> void:
 	add_child(sub)
 	var n := 0
 	for key in Balance.FORMATION_ORDER:
-		_add_card(key, at(40 + (n % 2) * 330, 214 + (n / 2) * 282))
+		_add_card(key, at(40 + (n % 2) * 330, 214 + (n / 2) * 262))
 		n += 1
 	var up := UiKit.label("진지 강화", 26)
-	up.position = at(40, 780)
+	up.position = at(40, 734)
 	add_child(up)
 	var up_sub := UiKit.label("레벨이 오르면 진형 속 같은 진지가 모두 강해져요", 18, UiKit.DIM)
-	up_sub.position = at(170, 788)
+	up_sub.position = at(170, 742)
 	add_child(up_sub)
 	n = 0
 	for key in Balance.DEFENSES:
-		_add_row(key, at(40, 822 + n * 78))
+		_add_row(key, at(40, 776 + n * 92))
 		n += 1
 	_summary = UiKit.label("", 20, UiKit.DIM)
 	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UiKit.place(_summary, at(40, 1158), Vector2(500, 84))
+	UiKit.place(_summary, at(40, 1150), Vector2(500, 84))
 	add_child(_summary)
 
 
@@ -82,16 +82,16 @@ func _add_card(key: String, pos: Vector2) -> void:
 	lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(lock)
 	var name := UiKit.label(str(Balance.FORMATIONS[key]["name"]), 26)
-	name.position = Vector2(22, 176)
+	name.position = Vector2(22, 168)
 	b.add_child(name)
 	var tip := UiKit.label("", 18, UiKit.DIM)
-	tip.position = Vector2(22, 216)
+	tip.position = Vector2(22, 206)
 	b.add_child(tip)
 	var tag := UiKit.label("사용 중", 17)
 	tag.add_theme_stylebox_override("normal", UiKit.box(UiKit.ACCENT, 15, 0))
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	UiKit.place(tag, Vector2(CARD.x - 100, 180), Vector2(84, 30))
+	UiKit.place(tag, Vector2(CARD.x - 100, 172), Vector2(84, 30))
 	b.add_child(tag)
 	_cards[key] = {"button": b, "pieces": pieces, "name": name, "tip": tip, "tag": tag, "lock": lock}
 
@@ -100,22 +100,25 @@ func _add_row(key: String, pos: Vector2) -> void:
 	var row := Panel.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_stylebox_override("panel", UiKit.box(UiKit.TILE, 16, 0, 2, UiKit.LINE))
-	UiKit.place(row, pos, Vector2(640, 70))
+	UiKit.place(row, pos, Vector2(640, 86))
 	add_child(row)
 	var ic := TextureRect.new()
 	ic.texture = UiKit.icon(ICONS[key], 46)
-	ic.position = Vector2(14, 12)
+	ic.position = Vector2(14, 20)
 	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(ic)
 	var name := UiKit.label("", 23)
 	name.position = Vector2(74, 6)
 	row.add_child(name)
-	var effect := UiKit.label("", 15, UiKit.DIM)
-	effect.clip_text = true
-	UiKit.place(effect, Vector2(74, 40), Vector2(380, 22))
+	# Two lines at a readable size (QA: one 15 px line was cut off).
+	var effect := UiKit.label("", 16, UiKit.DIM)
+	effect.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	effect.max_lines_visible = 2
+	effect.add_theme_constant_override("line_spacing", -2)
+	UiKit.place(effect, Vector2(74, 36), Vector2(384, 46))
 	row.add_child(effect)
 	var buy := Button.new()
-	UiKit.place(buy, pos + Vector2(466, 9), Vector2(162, 52))
+	UiKit.place(buy, pos + Vector2(466, 17), Vector2(162, 52))
 	UiKit.style_button(buy, UiKit.ACCENT, 14)
 	buy.add_theme_font_size_override("font_size", 20)
 	buy.pressed.connect(func() -> void: GameState.upgrade_defense(key))

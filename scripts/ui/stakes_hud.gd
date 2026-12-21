@@ -42,7 +42,7 @@ func _ready() -> void:
 	add_child(_edge)
 
 	_line = Panel.new()
-	_line.add_theme_stylebox_override("panel", UiKit.box(Color(0, 0, 0, 0.55), 20, 0, 2, Color("8a6a2a")))
+	_line.add_theme_stylebox_override("panel", UiKit.box(Color(0.02, 0.02, 0.03, 0.8), 20, 0, 2, Color("8a6a2a")))
 	UiKit.place(_line, LINE_POS, LINE_SIZE)
 	_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_line)
@@ -101,6 +101,7 @@ func _refresh_line() -> void:
 		var ratio := hp / mx if mx > 0.0 else 0.0
 		_line_text.text = "포위전  웨이브 %d/%d  ·  %d초  ·  진지 %d%%" % [battle.siege_wave, Balance.SIEGE_WAVES.size(), ceili(battle.siege_time_left()), roundi(ratio * 100.0)]
 		_line_text.add_theme_color_override("font_color", Color("ffb4b4"))
+		UiKit.fit_font(_line_text, 19)
 		_line_bar.value = ratio
 		(_line_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color = UiKit.ACCENT
 		box.border_color = UiKit.ACCENT
@@ -112,6 +113,7 @@ func _refresh_line() -> void:
 	else:
 		_line_text.text = "배낭 " + Battle.pack_text(gs.pack) + "  ·  " + where
 	_line_text.add_theme_color_override("font_color", Color("f2e2b0"))
+	UiKit.fit_font(_line_text, 19)
 	# Fills up toward the safe house.
 	_line_bar.value = 1.0 - float(left) / float(Balance.PACK_SECURE_EVERY) if left > 0 else 1.0
 	(_line_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color = Color("f2c94c")

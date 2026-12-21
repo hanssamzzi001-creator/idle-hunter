@@ -235,7 +235,7 @@ func _scroll(top: float) -> VBoxContainer:
 	var sc := TouchScroll.new()
 	sc.set_meta("tab", _tab)  # a tab switch must not hand this spot to the next tab
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	UiKit.place(sc, at(24, top), Vector2(676, CONTENT_BOTTOM - top))
+	UiKit.place(sc, at(24, top), Vector2(676, CONTENT_BOTTOM + UiKit.EXTRA_H - top))
 	_page.add_child(sc)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 12)

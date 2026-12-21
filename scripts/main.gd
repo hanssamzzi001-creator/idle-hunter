@@ -41,6 +41,8 @@ var _retention: RetentionHud
 var _portrait: Button
 var _profile_badge: Panel
 var _mini_map: MiniMap
+var _stakes: StakesHud
+var _fade_t := 0.0
 const MINI_MAP_SIZE := Vector2(150, 170)
 var _perf: Control
 
@@ -54,6 +56,8 @@ func _ready() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 
+	# Taller phones: the field and the thumb zone reach the real bottom edge.
+	UiKit.fit_screen(get_viewport().get_visible_rect().size.y)
 	# Headless runs (tests, balance sims) keep the light 2D path.
 	Battle.use_3d = DisplayServer.get_name() != "headless"
 	battle = Battle.new()
@@ -442,7 +446,7 @@ func _build_hud() -> void:
 	grad.fill_to = Vector2(0, 1)
 	shade.texture = grad
 	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	UiKit.place(shade, Vector2(0, 940), Vector2(720, 340))
+	UiKit.place(shade, Vector2(0, 940 + UiKit.EXTRA_H), Vector2(720, 340))
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 
@@ -450,20 +454,24 @@ func _build_hud() -> void:
 	# (drawn by the battle); the four skills fan out above-left of it,
 	# inside the right thumb's reach; the menus, used between fights, sit
 	# small at the bottom left; the reload button (rounds left) tops the fan.
-	var y := 1222.0
-	_char_button = _hud_button("person", "캐릭터", Vector2(56, y), 78)
-	_bag_button = _hud_button("bag", "가방", Vector2(148, y), 78)
-	_defense_button = _hud_button("shield", "진지", Vector2(240, y), 78)
+	var y := 1222.0 + UiKit.EXTRA_H
+	# 88 px: about 48 dp on phones, the smallest comfortable touch target.
+	_char_button = _hud_button("person", "캐릭터", Vector2(58, y - 4), 88)
+	_bag_button = _hud_button("bag", "가방", Vector2(156, y - 4), 88)
+	_defense_button = _hud_button("shield", "진지", Vector2(254, y - 4), 88)
 	_points_badge = UiKit.badge(_char_button)
 	_mode_button = Button.new()
-	UiKit.place(_mode_button, Vector2(648 - 40, 938 - 40), Vector2(80, 80))
+	UiKit.place(_mode_button, Vector2(648 - 44, 938 - 44 + UiKit.EXTRA_H), Vector2(88, 88))
 	_mode_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mode_button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 	_mode_button.add_theme_font_size_override("font_size", 15)
 	_mode_button.pressed.connect(battle.reload_now)
 	add_child(_mode_button)
 
-	var order := ["focus", "grenade", "aid", "decoy", "hide"]
+	# In the order they open (stage 1-1, 1-2, ...), so the locked ones read
+	# top to bottom instead of jumping around (QA 2026-12-21).
+	var order := ["grenade", "aid", "hide", "decoy", "focus"]
+	order.sort_custom(func(a: String, b: String) -> bool: return int(Balance.AGENT_SKILLS[a]["unlock"]) < int(Balance.AGENT_SKILLS[b]["unlock"]))
 	var fan := UiKit.skill_fan(order.size())
 	for i in order.size():
 		var sb := SkillButton.new(order[i], battle, UiKit.SKILL_D)
@@ -482,15 +490,18 @@ func _build_hud() -> void:
 	_daily_screen = DailyScreen.new()
 	_settings_screen = SettingsScreen.new()
 	_settings_screen.set_view(battle.view)
-	for sc in _screens():
-		add_child(sc)
-		sc.close_requested.connect(_open_screen.bind(null))
 	# First-user layer: guide quest line, 출석/미션/설정, locks, finger, cards.
 	_retention = RetentionHud.new(self)
 	add_child(_retention)
 	_retention.open_feature.connect(_open_feature)
 	# What is at stake: backpack line, 포위전 line, crossroads card.
-	add_child(StakesHud.new(self, battle))
+	_stakes = StakesHud.new(self, battle)
+	add_child(_stakes)
+	# Menus go on top of every battle layer: a toast, the crossroads card or
+	# a battle line never shows over an open menu (QA 2026-12-21).
+	for sc in _screens():
+		add_child(sc)
+		sc.close_requested.connect(_open_screen.bind(null))
 	_retention.open_settings.connect(_open_screen.bind(_settings_screen))
 	_settings_screen.replay_cards.connect(func() -> void:
 		_open_screen(null)
@@ -591,13 +602,14 @@ func _process(_delta: float) -> void:
 		for sc in _screens():
 			if sc.visible:
 				sc.refresh()
+	_fade_over_zombies(_delta)
 	# Reload button: rounds left, "장전" while reloading (red).
 	var busy := battle.reload_left > 0.0
 	var t := "장전" if busy else "%d/%d" % [battle.ammo, battle.mag_size()]
 	if t != _mode_text:
 		_mode_text = t
 		_mode_button.text = t
-		_mode_button.icon = UiKit.icon("mag", 24, Color.WHITE, 2.4)
+		_mode_button.icon = UiKit.icon("mag", 26, Color.WHITE, 2.4)
 		var col := UiKit.ACCENT if busy else Color(0.04, 0.04, 0.05, 0.6)
 		UiKit.style_button(_mode_button, col, 40, 3, UiKit.ACCENT if busy else UiKit.WHITE)
 		for st in ["normal", "hover", "pressed", "focus"]:
@@ -607,7 +619,7 @@ func _process(_delta: float) -> void:
 				sb.content_margin_bottom = 2
 				sb.content_margin_left = 2
 				sb.content_margin_right = 2
-		_mode_button.size = Vector2(80, 80)
+		_mode_button.size = Vector2(88, 88)
 
 
 func _refresh() -> void:
@@ -767,3 +779,32 @@ func _show_offline_popup(seconds: int, xp_gain: float, gold_gain: float) -> void
 
 	await get_tree().process_frame
 	card.position = (dim.size - card.size) / 2.0
+
+
+## The minimap and the lines at the top fade while a zombie is under them,
+## so nothing coming from the top is hidden (QA 2026-12-21).
+func _fade_over_zombies(delta: float) -> void:
+	var over: Array[Control] = [_mini_map, _kill_label]
+	if _retention and _retention._bar:
+		over.append(_retention._bar)
+	if _stakes and _stakes._line:
+		over.append(_stakes._line)
+	_fade_t -= delta
+	if _fade_t <= 0.0:
+		_fade_t = 0.1
+		var pts: Array[Vector2] = []
+		for z in battle._zombies():
+			pts.append(battle.to_screen(z.position))
+		for c in over:
+			if c == null:
+				continue
+			var r := c.get_global_rect().grow(26.0)
+			var hit := false
+			for p in pts:
+				if r.has_point(p):
+					hit = true
+					break
+			c.set_meta("fade_to", 0.28 if hit else 1.0)
+	for c in over:
+		if c and c.has_meta("fade_to"):
+			c.modulate.a = move_toward(c.modulate.a, float(c.get_meta("fade_to")), delta * 4.0)

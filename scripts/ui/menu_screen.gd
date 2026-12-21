@@ -13,7 +13,7 @@ var close_button: Button
 
 func _init() -> void:
 	position = Vector2(0, TOP)
-	size = Vector2(720, 1280 - TOP)
+	size = Vector2(720, 1280 + UiKit.EXTRA_H - TOP)
 	clip_contents = true
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -24,14 +24,14 @@ func _init() -> void:
 	add_child(bg)
 
 	action = Button.new()
-	UiKit.place(action, Vector2(40, 1040), Vector2(500, 100))
+	UiKit.place(action, Vector2(40, 1040 + UiKit.EXTRA_H), Vector2(500, 100))
 	UiKit.style_button(action, UiKit.ACCENT, 50)
 	action.add_theme_font_size_override("font_size", 30)
 	add_child(action)
 	close_button = Button.new()
 	close_button.icon = UiKit.icon("x", 54)
 	close_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiKit.place(close_button, Vector2(570, 1030), Vector2(120, 120))
+	UiKit.place(close_button, Vector2(570, 1030 + UiKit.EXTRA_H), Vector2(120, 120))
 	UiKit.style_button(close_button, Color("26262c"), 60)
 	close_button.pressed.connect(func() -> void: close_requested.emit())
 	add_child(close_button)
