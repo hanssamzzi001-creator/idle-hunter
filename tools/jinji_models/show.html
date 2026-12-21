@@ -1,0 +1,197 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>body{margin:0;background:#000}</style>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js","three/addons/":"../node_modules/three/examples/jsm/"}}</script>
+</head><body><div id="wrap"></div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { pbr, bake, mesh, preloadAll, rng } from './lib.js';
+import * as A from './a.js';
+import * as B from './b.js';
+const q = new URLSearchParams(location.search);
+const st = +(q.get('st') ?? 5), view = q.get('v') ?? 'show';
+const FX = q.get('fx') === '1';
+const Wd = +(q.get('w') ?? 800), Hd = +(q.get('h') ?? 800);
+await preloadAll();
+const STAGES = [null,
+  { wall: () => A.wall(1), wire: () => A.wire(1), tur: () => A.turret(1), mine: () => A.mine(1), mil: true, top: 0.45 },
+  { wall: () => A.wall(3), wire: () => A.wire(2), tur: () => A.turret(2), mine: () => A.mine(1), mil: true, top: 1.0 },
+  { wall: () => A.wall(5), wire: () => A.wire(3), tur: () => A.turret(3), mine: () => A.mine(2), mil: true, top: 1.75 },
+  { wall: () => B.wall(4), wire: () => B.wire(2), tur: () => B.turret(2), mine: () => B.mine(1), top: 0.4 },
+  { wall: () => B.wall(5), wire: () => B.wire(3), tur: () => B.turret(3), mine: () => B.mine(2), top: 1.05 },
+];
+const S = STAGES[st];
+const R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+R.setPixelRatio(1); R.setSize(Wd, Hd);
+R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.15;
+R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
+document.getElementById('wrap').appendChild(R.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8a8478);
+scene.environment = new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.5;
+scene.add(FX ? new THREE.HemisphereLight(0x8a8fc0, 0x5a4636, 0.75) : new THREE.HemisphereLight(0xcfdcec, 0x6a5a44, 0.9));
+
+const sun = new THREE.DirectionalLight(FX ? 0xffb070 : 0xffdcb0, FX ? 3.6 : 3.4); sun.position.set(...(FX ? [-6, 5.5, -7] : [-7, 9, 4])); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, far: 40 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.02;
+scene.add(sun);
+// Ground: big plane + darker dirt patches.
+const gm = pbr('groundA', { color: 0xc4bba8 });
+for (const k of ['map', 'normalMap', 'roughnessMap']) { gm[k] = gm[k].clone(); gm[k].repeat.set(30, 30); gm[k].needsUpdate = true; }
+const gnd = mesh(new THREE.PlaneGeometry(120, 120), gm, scene, [0, 0, 0], [-Math.PI / 2, 0, 0]); gnd.castShadow = false;
+const add = (fn, x, z, ry = 0) => { const o = bake(fn()); o.position.set(x, 0, z); o.rotation.y = ry; scene.add(o); return o; };
+const C = 1.85;
+for (const x of [-C, 0, C]) add(S.wall, x, -1.7);
+add(S.wall, -3.2, 0.2, Math.PI / 2); add(S.wall, 3.2, 0.2, -Math.PI / 2);
+for (const x of [-C, 0, C]) add(S.wire, x, -3.6);
+for (const [x, z] of [[-2.6, -4.9], [0.4, -5.2], [2.3, -4.7], [-1.0, -5.8]]) add(S.mine, x, z, 0.4);
+// Props (Poly Haven CC0): ammo boxes, jerrycans, crates by the turrets.
+const loader = new GLTFLoader();
+async function prop(name, x, z, ry, s = 1) {
+  const gl = await loader.loadAsync(`../m/${name}/${name}.gltf`);
+  const o = gl.scene; o.traverse(m => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; } });
+  o.position.set(x, 0, z); o.rotation.y = ry; o.scale.setScalar(s); scene.add(o); return o;
+}
+if (S.mil) {
+  await prop('ammo_box', 0.9, 1.0, 0.4); await prop('ammo_box', 1.05, 1.3, 1.2);
+  await prop('metal_jerrycan_green', -0.9, 1.1, 0.3); await prop('wooden_military_crate', -2.3, 1.6, 0.2);
+  if (st >= 2) { await prop('old_military_crate', 2.3, 1.5, -0.3); await prop('barrel_03', -2.4, 0.6, 0); }
+} else {
+  await prop('ammo_box', 0.9, 1.0, 0.4); await prop('metal_jerrycan_green', -0.9, 1.1, 0.3);
+}
+async function char(file, clip, t, h) {
+  const gl = await loader.loadAsync('../m/' + file);
+  const o = gl.scene; const mix = new THREE.AnimationMixer(o);
+  const c = gl.animations.find(a => a.name === clip) ?? gl.animations[0];
+  if (c) { mix.clipAction(c).play(); mix.setTime(t); }
+  o.traverse(m => { if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
+  o.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(o); const k = h / (b.max.y - b.min.y); o.scale.setScalar(k);
+  const w = new THREE.Group(); w.add(o); o.position.y = -b.min.y * k; return w;
+  return o;
+}
+const hero = await char('hero.glb', q.get('clip') ?? 'crouch', +(q.get('ht') ?? 0.4), 1.75); hero.rotation.y = Math.PI; scene.add(hero);
+if (false) {
+  hero.updateMatrixWorld(true);
+  const bone = n => { let b; hero.traverse(o => { if (o.name === n) b = o; }); return b.getWorldPosition(new THREE.Vector3()); };
+  const rh = bone('mixamorig_RightHand'), lh = bone('mixamorig_LeftHand');
+  const gl = await loader.loadAsync('../m/i_M4A1.glb'); const gun = gl.scene;
+  gun.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  const bb = new THREE.Box3().setFromObject(gun), sz = bb.getSize(new THREE.Vector3());
+  const k = 0.85 / Math.max(sz.x, sz.y, sz.z); gun.scale.setScalar(k);
+  // longest axis is y in source: turn it to -z (barrel forward guess)
+  const piv = new THREE.Group(); piv.add(gun); gun.rotation.x = +(q.get('gx') ?? -Math.PI / 2); gun.rotation.z = +(q.get('gz') ?? 0);
+  const fwd = lh.clone().sub(rh).normalize();
+  piv.position.copy(rh).add(fwd.clone().multiplyScalar(0.12)); piv.lookAt(piv.position.clone().sub(fwd)); scene.add(piv);
+  window.GUNTIP = piv.position.clone().add(fwd.clone().multiplyScalar(0.55));
+}
+const ZS = FX ? [[-1.5, -5.6, 0.2, 'run'], [0.6, -6.4, 0.5, 'run'], [2.2, -5.2, 0.3, 'attack'], [-0.3, -7.6, 0.4, 'walk'], [1.6, -8.0, 0.9, 'run'], [-2.8, -7.0, 0.5, 'scream'], [0.2, -4.4, 1.6, 'death'], [-2.0, -4.2, 0.6, 'crawl'], [3.0, -7.6, 0.2, 'walk']]
+  : [[-1.5, -6.8, 0.2, 'walk'], [0.6, -7.2, 0.7, 'walk'], [2.2, -6.5, 1.1, 'walk'], [-0.3, -8.0, 0.4, 'walk'], [1.6, -8.2, 0.9, 'walk'], [-2.8, -7.6, 0.5, 'walk']];
+const zpos = [];
+for (const [x, z, t, c] of ZS) {
+  const zb = await char('zombie.glb', c, t, c === 'death' || c === 'crawl' ? 0.6 : 1.75); zb.position.set(x, 0, z); zb.rotation.y = 0.1 * x; scene.add(zb);
+  if (c !== 'death') zpos.push(new THREE.Vector3(x, 1.1, z));
+}
+// Turrets: aim the head at its target, then find the real muzzle (frontmost barrel vertices).
+const TIPS = [];
+[-1.7, 1.7].forEach((x, i) => {
+  const raw = S.tur(); raw.position.set(x, 0, 0.45); scene.add(raw); raw.updateMatrixWorld(true);
+  const head = raw.getObjectByName('head');
+  const muzzle = () => {
+    raw.updateMatrixWorld(true);
+    const inv = head.matrixWorld.clone().invert(), v = new THREE.Vector3(), pts = [];
+    head.traverse(o => { if (!o.isMesh) return; const p = o.geometry.attributes.position; const m = inv.clone().multiply(o.matrixWorld);
+      for (let k = 0; k < p.count; k++) { v.fromBufferAttribute(p, k).applyMatrix4(m); pts.push(v.clone()); } });
+    let minZ = Infinity; for (const p of pts) minZ = Math.min(minZ, p.z);
+    const near = pts.filter(p => p.z < minZ + 0.03);
+    const c = near.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / near.length);
+    c.z -= 0.04; return head.localToWorld(c);
+  };
+  // Barrel must clear the wall in front: raise the turret onto a pedestal if needed.
+  const lift = Math.max(0, S.top + 0.15 - muzzle().y);
+  if (lift > 0) {
+    raw.position.y = lift;
+    const ped = new THREE.Group(); ped.position.set(x, 0, 0.45);
+    if (S.mil) { A.mats(); A.hesco(ped, rng(7 + i), 0, 0, 1.0, lift); }
+    else { const pm = new THREE.MeshStandardMaterial({ color: 0x24282c, roughness: 0.5, metalness: 0.6 }); mesh(new THREE.CylinderGeometry(0.45, 0.55, lift, 8), pm, ped, [0, lift / 2, 0]); }
+    scene.add(bake(ped));
+  }
+  const tgt = FX ? (zpos[i * 2 + 1] ?? zpos[0]) : null;
+  if (tgt) {
+    raw.updateMatrixWorld(true);
+    const hp = head.getWorldPosition(new THREE.Vector3());
+    head.rotation.order = 'YXZ';
+    head.rotation.y = Math.atan2(-(tgt.x - hp.x), -(tgt.z - hp.z));
+    tgt.y = 1.15;
+    for (let it = 0; it < 3; it++) {
+      const t0 = muzzle();
+      head.rotation.y = Math.atan2(-(tgt.x - hp.x), -(tgt.z - hp.z));
+      head.rotation.x = Math.atan2(tgt.y - t0.y, Math.hypot(tgt.x - t0.x, tgt.z - t0.z));
+    }
+  }
+  const tip = muzzle();
+  if (tgt) { const fw = new THREE.Vector3(0, 0, -1).transformDirection(head.matrixWorld); const d = tgt.clone().sub(tip).normalize();
+    (window.ANG ??= []).push(+(THREE.MathUtils.radToDeg(fw.angleTo(d))).toFixed(2)); }
+  const baked = bake(raw); scene.remove(raw); scene.add(baked);
+  TIPS.push(tip); (window.TGTS ??= []).push(tgt && tgt.clone());
+});
+window.TIPS = TIPS.map(t => t && t.toArray().map(n => +n.toFixed(2)));
+const fxs = new THREE.Scene();
+if (FX) {
+  const add2 = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc060).multiplyScalar(3), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
+  const mkTex = (c1, c2) => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, c1); g.addColorStop(1, c2); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); };
+  const T_OR = mkTex('rgba(255,180,70,0.85)', 'rgba(255,110,0,0)'), T_CY = mkTex('rgba(90,220,255,0.85)', 'rgba(0,140,255,0)');
+  const flash = (p, s, col = 0xffd080) => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: col === 0x60e0ff ? T_CY : T_OR, color: new THREE.Color(0xffffff).multiplyScalar(1.4), blending: THREE.AdditiveBlending, depthWrite: false }));
+    sp.position.copy(p); sp.scale.setScalar(s); fxs.add(sp);
+    const l = new THREE.PointLight(col, 2.5, 3); l.position.copy(p); scene.add(l);
+  };
+  const tracer = (a, b, col, w = 0.025) => {
+    const d = b.clone().sub(a); const len = d.length();
+    for (let i = 0; i < 3; i++) {
+      const s0 = i * 0.3, seg = 0.2 * len;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, w, seg), new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(3), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+      m.position.copy(a).add(d.clone().multiplyScalar(s0 + 0.1)); m.lookAt(b); fxs.add(m);
+    }
+  };
+  const sf = !S.mil;
+  TIPS.forEach((a, i) => {
+    const b = zpos[i * 2 + 1] ?? zpos[0];
+    flash(a, sf ? 0.5 : 0.42, sf ? 0x60e0ff : 0xffc060); tracer(a, b, sf ? 0x60e8ff : 0xffb040, sf ? 0.045 : 0.022);
+    if (sf) { const k = (-1.8 - a.z) / (b.z - a.z); flash(a.clone().lerp(b, k), 0.55, 0x60e0ff); }
+  });
+  if (window.GUNTIP) { flash(window.GUNTIP, 0.45); tracer(window.GUNTIP, zpos[0], 0xffb040, 0.018); }
+  const lamp = new THREE.PointLight(0xffe0b0, 6, 7); lamp.position.set(0, 2.6, 1.2); scene.add(lamp);
+}
+fxs.traverse(o => { if (o.material) { o.material.depthTest = false; o.renderOrder = 10; } });
+let cam;
+if (view === 'game') {
+  const span = 9.5;
+  cam = new THREE.OrthographicCamera(-span / 2, span / 2, span / 2 * Hd / Wd, -span / 2 * Hd / Wd, 0.1, 100);
+  const look = new THREE.Vector3(0, 0, -2.4); cam.position.copy(look).add(new THREE.Vector3(0, 14.2, 4.3)); cam.lookAt(look);
+} else {
+  cam = new THREE.PerspectiveCamera(+(q.get('fov') ?? 28), Wd / Hd, 0.1, 100);
+  const p = (q.get('cam') ?? '3.2,7.2,8.8').split(',').map(Number), l = (q.get('look') ?? '0,0.2,-2.0').split(',').map(Number);
+  cam.position.set(...p); cam.lookAt(...l);
+  if (q.get('chk') != null) {   // verification view: behind and above one turret's muzzle, looking down the line of fire
+    const k = +q.get('chk'), tip = TIPS[k], tg = window.TGTS[k], dir = tg.clone().sub(tip).normalize();
+    const side = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
+    cam.position.copy(tip).addScaledVector(dir, -1.6).addScaledVector(side, 0.9 * (k ? -1 : 1)).add(new THREE.Vector3(0, 1.0, 0));
+    cam.lookAt(tip.clone().addScaledVector(dir, 0.8));
+  }
+  const fc = FX ? 0x9a7a66 : 0x9a9286; scene.fog = new THREE.Fog(fc, 14, 40); scene.background = new THREE.Color(fc);
+}
+const comp = new EffectComposer(R);
+comp.addPass(new RenderPass(scene, cam));
+const ao = new GTAOPass(scene, cam, Wd, Hd); ao.updateGtaoMaterial({ radius: 0.35, scale: 1.2 }); comp.addPass(ao);
+{ const fp = new RenderPass(fxs, cam); fp.clear = false; fp.clearDepth = true; comp.addPass(fp); }
+comp.addPass(new UnrealBloomPass(new THREE.Vector2(Wd, Hd), 0.5, 0.4, 1.05));
+comp.addPass(new OutputPass());
+comp.render();
+window.DONE = true;
+</script></body></html>

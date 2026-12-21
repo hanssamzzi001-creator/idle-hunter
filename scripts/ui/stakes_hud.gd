@@ -16,6 +16,7 @@ var main: Node
 var battle: Battle
 var _line: Panel
 var _line_text: Label
+var _bag_icon: TextureRect
 var _line_bar: ProgressBar
 var _edge: TextureRect
 var _card: Control
@@ -44,8 +45,12 @@ func _ready() -> void:
 	_line = Panel.new()
 	_line.add_theme_stylebox_override("panel", UiKit.box(Color(0.02, 0.02, 0.03, 0.8), 20, 0, 2, Color("8a6a2a")))
 	UiKit.place(_line, LINE_POS, LINE_SIZE)
-	_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_line)
+	# Short line; the rule behind it on a long press.
+	UiKit.add_tip(_line, func() -> String:
+		if battle.siege_on:
+			return "포위전: 웨이브를 다 버티면 보상. 진지가 무너지면 엄폐 없음"
+		return "배낭: 모은 골드·고철. 안전가옥(%d층마다)에 닿으면 확보, 쓰러지면 절반 잃음" % Balance.PACK_SECURE_EVERY)
 	_line_bar = ProgressBar.new()
 	_line_bar.show_percentage = false
 	_line_bar.max_value = 1.0
@@ -58,7 +63,12 @@ func _ready() -> void:
 	_line.add_child(_line_bar)
 	_line_text = UiKit.label("", 19)
 	_line_text.clip_text = true
-	UiKit.place(_line_text, Vector2(14, 2), Vector2(LINE_SIZE.x - 28, 30))
+	var bag_ic := UiKit.art_rect(UiKit.icon("bag", 22, Color("f2e2b0"), 2.0), 22)
+	bag_ic.position = Vector2(12, 6)
+	bag_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_line.add_child(bag_ic)
+	_bag_icon = bag_ic
+	UiKit.place(_line_text, Vector2(42, 2), Vector2(LINE_SIZE.x - 56, 30))
 	_line_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_line_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_line.add_child(_line_text)
@@ -99,7 +109,9 @@ func _refresh_line() -> void:
 				hp += maxf(w.hp, 0.0)
 				mx += w.max_hp
 		var ratio := hp / mx if mx > 0.0 else 0.0
-		_line_text.text = "포위전  웨이브 %d/%d  ·  %d초  ·  진지 %d%%" % [battle.siege_wave, Balance.SIEGE_WAVES.size(), ceili(battle.siege_time_left()), roundi(ratio * 100.0)]
+		_bag_icon.visible = false
+		_line_text.position.x = 14
+		_line_text.text = "포위전 %d/%d · %d초 · 진지 %d%%" % [battle.siege_wave, Balance.SIEGE_WAVES.size(), ceili(battle.siege_time_left()), roundi(ratio * 100.0)]
 		_line_text.add_theme_color_override("font_color", Color("ffb4b4"))
 		UiKit.fit_font(_line_text, 19)
 		_line_bar.value = ratio
@@ -107,11 +119,10 @@ func _refresh_line() -> void:
 		box.border_color = UiKit.ACCENT
 		return
 	var left := Balance.to_safe_house(gs.stage)
-	var where := "보스 잡으면 확보" if left == 0 else "안전가옥 %d층 앞" % left
-	if gs.pack_empty():
-		_line_text.text = "배낭 비어 있음  ·  " + where
-	else:
-		_line_text.text = "배낭 " + Battle.pack_text(gs.pack) + "  ·  " + where
+	_bag_icon.visible = true
+	_line_text.position.x = 42
+	var where := "보스 뒤 확보" if left == 0 else "확보 %d층" % left
+	_line_text.text = ("비어 있음" if gs.pack_empty() else Battle.pack_text(gs.pack)) + "  ·  " + where
 	_line_text.add_theme_color_override("font_color", Color("f2e2b0"))
 	UiKit.fit_font(_line_text, 19)
 	# Fills up toward the safe house.

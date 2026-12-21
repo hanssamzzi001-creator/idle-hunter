@@ -1,0 +1,75 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js","three/addons/":"../node_modules/three/examples/jsm/"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { bake, preloadAll, rng, mesh } from './lib.js';
+import * as A from './a.js';
+import * as B from './b.js';
+await preloadAll();
+// Glow (MeshBasic, colour > 1) -> emissive standard material so glTF keeps it bright.
+const glowCache = new Map();
+function fixMats(root) {
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const m = o.material;
+    if (m.isMeshStandardMaterial && m.roughnessMap) { m.roughnessMap = null; m.roughness = Math.max(m.roughness, 0.75); }
+    for (const k of ['map', 'normalMap']) if (m[k] && m[k].image && m[k].image.src && /\.jpg/.test(m[k].image.src)) m[k].userData.mimeType = 'image/jpeg';
+    if (m.isMeshBasicMaterial) {
+      if (!glowCache.has(m)) {
+        const c = m.color.clone(); const k = Math.max(c.r, c.g, c.b, 1);
+        const n = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: c.clone().multiplyScalar(1 / k), emissiveIntensity: k * 1.5, map: null, emissiveMap: m.map ?? null,
+          transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite, side: m.side, roughness: 1 });
+        if (m.map) { n.color.set(0x000000); }
+        n.name = 'glow';
+        glowCache.set(m, n);
+      }
+      o.material = glowCache.get(m);
+    }
+  });
+  return root;
+}
+const ex = new GLTFExporter();
+const out = {}, meta = {};
+async function save(name, obj) {
+  const g = new THREE.Group(); g.add(obj);
+  fixMats(g);
+  const buf = await ex.parseAsync(g, { binary: true, maxTextureSize: 512 });
+  out[name] = btoa(String.fromCharCode(...new Uint8Array(buf)).replace(/[\s\S]{1}/g, s => s)) ;
+}
+// Big buffers: chunked base64.
+function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+async function saveObj(name, obj) {
+  const g = new THREE.Group(); g.add(obj); fixMats(g);
+  const buf = await ex.parseAsync(g, { binary: true, maxTextureSize: 256 });
+  out[name] = b64(buf); meta[name + '_tris'] = obj.userData.tris;
+}
+const WALL = [() => A.wall(1), () => A.wall(3), () => A.wall(5), () => B.wall(4), () => B.wall(5)];
+const WIRE = [() => A.wire(1), () => A.wire(2), () => A.wire(3), () => B.wire(2), () => B.wire(3)];
+const TUR = [() => A.turret(1), () => A.turret(2), () => A.turret(3), () => B.turret(2), () => B.turret(3)];
+const MINE = [() => A.mine(1), () => A.mine(2), () => B.mine(1), () => B.mine(2)];
+const TOP = [0.45, 1.0, 1.75, 0.4, 1.05];
+for (let i = 0; i < 5; i++) { await saveObj(`wall_t${i + 1}`, bake(WALL[i]())); }
+for (let i = 0; i < 5; i++) { await saveObj(`wire_t${i + 1}`, bake(WIRE[i]())); }
+for (let i = 0; i < 4; i++) { await saveObj(`mine_t${i + 1}`, bake(MINE[i]())); }
+meta.wall_top = TOP; meta.head_pos = []; meta.tip = [];
+for (let i = 0; i < 5; i++) {
+  const raw = TUR[i](); raw.updateMatrixWorld(true);
+  const head = raw.getObjectByName('head');
+  const hp = head.position.clone();
+  raw.remove(head); head.position.set(0, 0, 0); head.updateMatrixWorld(true);
+  // muzzle: centre of the frontmost (-z) vertices, in head space
+  const v = new THREE.Vector3(), pts = [];
+  head.traverse(o => { if (!o.isMesh) return; const p = o.geometry.attributes.position; for (let k = 0; k < p.count; k++) pts.push(v.fromBufferAttribute(p, k).applyMatrix4(o.matrixWorld).clone()); });
+  let minZ = Infinity; for (const p of pts) minZ = Math.min(minZ, p.z);
+  const near = pts.filter(p => p.z < minZ + 0.03);
+  const tip = near.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / near.length); tip.z -= 0.04;
+  meta.head_pos.push(hp.toArray().map(n => +n.toFixed(3))); meta.tip.push(tip.toArray().map(n => +n.toFixed(3)));
+  await saveObj(`turret_t${i + 1}_base`, bake(raw));
+  await saveObj(`turret_t${i + 1}_head`, bake(head));
+}
+// Pedestals, 1 m tall (scaled in y by the needed lift).
+{ A.mats(); const g = new THREE.Group(); A.hesco(g, rng(7), 0, 0, 1.0, 1.0); await saveObj('ped_mil', bake(g)); }
+{ const g = new THREE.Group(); mesh(new THREE.CylinderGeometry(0.45, 0.55, 1, 8), new THREE.MeshStandardMaterial({ color: 0x24282c, roughness: 0.5, metalness: 0.6 }), g, [0, 0.5, 0]); await saveObj('ped_sf', bake(g)); }
+window.OUT = out; window.META = meta; window.DONE = true;
+</script></body></html>

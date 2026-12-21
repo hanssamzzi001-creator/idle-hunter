@@ -22,6 +22,12 @@ func _init(skill_key: String, b: Battle, d: float) -> void:
 		add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	pressed.connect(_on_pressed)
 	set_meta("no_click", true)
+	UiKit.add_tip(self, func() -> String:
+		var info: Dictionary = Balance.AGENT_SKILLS[key]
+		var head := "%s · %d초마다" % [info["name"], int(info["cd"])]
+		if not b.skill_unlocked(key):
+			head += " · %s 해금" % Balance.stage_label(int(info["unlock"]))
+		return head + "\n" + str(info["desc"]))
 
 
 func _ready() -> void:
@@ -58,7 +64,9 @@ func _draw() -> void:
 	draw_arc(c, r - 2.0, 0.0, TAU, 56, ring, 4.0 if active else 3.0, true)
 	var ic := UiKit.icon("lock" if not built else key, int(diameter * 0.42), UiKit.WHITE if built else Color(1, 1, 1, 0.45), 2.2)
 	var dim := 0.25 if built and cd > 0.0 else 1.0
-	draw_texture(ic, c - ic.get_size() / 2.0 - Vector2(0, diameter * 0.08), Color(1, 1, 1, dim))
+	# Unlocked: icon only (its name is on a long press). Locked: the stage.
+	var lift := 0.0 if built else diameter * 0.08
+	draw_texture(ic, c - ic.get_size() / 2.0 - Vector2(0, lift), Color(1, 1, 1, dim))
 	if built and cd > 0.0:
 		# Cooldown: a dark pie that unwinds clockwise from the top.
 		var pts := PackedVector2Array([c])
@@ -69,9 +77,9 @@ func _draw() -> void:
 		if pts.size() >= 3:
 			draw_colored_polygon(pts, Color(0, 0, 0, 0.72))
 		var secs := ceili(float(battle.skill_cd[key]))
-		_text(str(secs), c + Vector2(0, -6), 32, UiKit.WHITE)
-	var caption := str(info["name"]) if built else Balance.stage_label(int(info["unlock"]))
-	_text(caption, c + Vector2(0, r * 0.62), 15, UiKit.WHITE if built else Color(1, 1, 1, 0.5))
+		_text(str(secs), c + Vector2(0, 0), 34, UiKit.WHITE)
+	if not built:
+		_text(Balance.stage_label(int(info["unlock"])), c + Vector2(0, r * 0.62), 15, Color(1, 1, 1, 0.5))
 
 
 func _text(s: String, center: Vector2, px: int, col: Color) -> void:

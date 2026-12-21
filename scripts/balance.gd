@@ -979,3 +979,13 @@ static func is_safe_house(stage: int) -> bool:
 ## Stages until the next safe house (0 = this stage's boss secures it).
 static func to_safe_house(stage: int) -> int:
 	return (PACK_SECURE_EVERY - stage % PACK_SECURE_EVERY) % PACK_SECURE_EVERY
+
+
+## How far in front of a cover piece a zombie starts going for it.
+const COVER_BLOCK_DEPTH := 110.0
+
+
+## Wall.blocks in the piece's own frame (front = -y): in front, within its
+## width, and close (far zombies path to the survivor; see Wall.blocks).
+static func cover_blocks(local: Vector2, half_width: float) -> bool:
+	return absf(local.x) <= half_width + 4.0 and local.y < 0.0 and local.y > -COVER_BLOCK_DEPTH

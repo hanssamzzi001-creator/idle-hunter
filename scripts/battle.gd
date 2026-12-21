@@ -191,7 +191,7 @@ func _ready() -> void:
 	GameState.changed.connect(_sync_defenses)
 	GameState.item_dropped.connect(_on_item_dropped)
 	GameState.weapon_unlocked.connect(func(key: String) -> void:
-		announce("새 무기 획득: " + str(Balance.WEAPONS[key]["name"]) + ("" if GameState.weapon == key else " (가방에서 장착)"), Color("ff5a60")))
+		announce("새 무기 · " + str(Balance.WEAPONS[key]["name"]), Color("ff5a60")))
 	_pack_gear()
 	# Debug: "-- stage N" starts on that stage (map size checks).
 	var dargs := OS.get_cmdline_user_args()
@@ -281,6 +281,7 @@ func _draw() -> void:
 ## A fresh floor: dark rooms, zombies placed in them, survivor at the door.
 func _new_floor() -> void:
 	_burns.clear()
+	_stall_t = 0.0
 	if GameState.stage != _danger_stage:
 		danger = false
 	siege_on = false
@@ -349,7 +350,7 @@ func _new_floor() -> void:
 		var hz := ""
 		if FloorMap.HAZARD != "":
 			hz = " · " + str(FloorMap.HAZARD_NAMES[FloorMap.HAZARD])
-		announce(FloorMap.NAME + hz + " 수색 시작", Color("ff8a6a") if hz != "" else Color("e8e8e8"))
+		announce(FloorMap.NAME + hz, Color("ff8a6a") if hz != "" else Color("e8e8e8"))
 	_reserve = maxi(count - Balance.MAX_ALIVE, 0)
 	for i in mini(count, Balance.MAX_ALIVE):
 		var room: int = pool[i % pool.size()]
@@ -405,15 +406,15 @@ func _kind_tip() -> void:
 	for key in Balance.ZOMBIE_KIND_ORDER:
 		var k: Dictionary = Balance.ZOMBIE_KINDS[key]
 		if k.has("tip") and int(k["from"]) > 0 and GameState.stage == int(k["from"]):
-			announce("%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"))
+			announce("%s 등장" % k["name"], Color("ff8a8e"))
 	if GameState.stage == Balance.ELITE_FROM:
-		announce("보라빛 변이 좀비 등장 · 강하지만 장비를 자주 떨궈요", Color("d58cff"))
+		announce("변이 좀비 등장", Color("d58cff"))
 	# Zone specials: told once per run, the first floor they show up on.
 	for z in _zombies():
 		if Balance.THEME_SPECIAL.values().has(z.kind) and not _told_kinds.has(z.kind):
 			_told_kinds[z.kind] = true
 			var k: Dictionary = Balance.ZOMBIE_KINDS[z.kind]
-			announce("%s 등장 · %s" % [k["name"], k["tip"]], Color("ff8a8e"))
+			announce("%s 등장" % k["name"], Color("ff8a8e"))
 			return
 
 
@@ -436,7 +437,8 @@ func announce(text: String, color: Color) -> void:
 		add_child(_banners)
 	# Under the minimap (it drops lower under the boss bars).
 	_banners.position = Vector2(30, AREA_TOP + (320.0 if in_boss else 196.0))
-	while _banners.get_child_count() >= 3:
+	# One message at a time (이드: less text on screen).
+	while _banners.get_child_count() >= 1:
 		var old := _banners.get_child(0)
 		_banners.remove_child(old)
 		old.queue_free()
@@ -584,6 +586,7 @@ func _wake_zombies(delta: float) -> void:
 
 func _process_floor(delta: float) -> void:
 	_wake_zombies(delta)
+	_watch_stall(delta)
 	if cross_open:
 		_process_cross(delta)
 		return
@@ -621,6 +624,35 @@ func _process_floor(delta: float) -> void:
 		# Floor searched (or the boss is on hold): search it again.
 		announce("다음 수색", Color("e8e8e8"))
 		_reset_delay = 1.5
+
+
+## Last safety net for idle play (이드's bot, 2026-12-21: a floor sat for
+## 14 h with no kill, no xp, no gold). Idle, with zombies on the floor and
+## nothing killed for STALL_TIME seconds: the floor is searched again from
+## scratch, and when the boss was put on hold after a fall while the
+## kill count is already full, the boss challenge turns back on.
+const STALL_TIME := 60.0
+var _stall_t := 0.0
+## Floors rebuilt by _watch_stall (tests / bot).
+var stall_resets := 0
+
+
+func _watch_stall(delta: float) -> void:
+	if manual or in_boss or siege_on or cross_open or down_t >= 0.0 or _hide_left > 0.0 \
+			or start_grace > 0.0 or _boss_delay > 0.0 or _zombies().is_empty():
+		_stall_t = 0.0
+		return
+	_stall_t += delta
+	if _stall_t < STALL_TIME:
+		return
+	_stall_t = 0.0
+	stall_resets += 1
+	if GameState.boss_ready() and not GameState.auto_boss:
+		GameState.request_boss()
+	announce("다시 수색", Color("e8e8e8"))
+	_reserve = 0
+	_reset_delay = 0.0
+	_new_floor()
 
 
 # --- Zombies ---------------------------------------------------------------
@@ -778,6 +810,44 @@ func _process_zombies(delta: float) -> void:
 			z.reach = 0.0
 			if z.position.distance_to(way[0]) < 6.0:
 				z.goal = way[1]
+		_check_stuck(z, delta)
+
+
+## Safety net for any zombie that keeps walking but gets nowhere (a path
+## that flips between two doors, a corner it can't get round): far from
+## the survivor and within STUCK_RADIUS of the same spot for STUCK_TIME, it
+## leaves and the horde sends another one from a far room instead. The
+## boss is never swapped. In idle mode the survivor never moves, so a stuck
+## zombie would otherwise hold the floor forever.
+const STUCK_TIME := 6.0
+const STUCK_RADIUS := 40.0
+const STUCK_NEAR := 250.0
+
+
+func _check_stuck(z: Zombie, delta: float) -> void:
+	if z.is_boss or z.state != Zombie.State.CHASE or z.hold or z.current_speed() <= 0.0 \
+			or z.position.distance_to(hero.position) < STUCK_NEAR:
+		z.stuck_anchor = Vector2.INF
+		z.stuck_t = 0.0
+		return
+	if z.stuck_anchor == Vector2.INF or z.position.distance_to(z.stuck_anchor) > STUCK_RADIUS:
+		z.stuck_anchor = z.position
+		z.stuck_t = 0.0
+		return
+	z.stuck_t += delta
+	if z.stuck_t < STUCK_TIME:
+		return
+	stuck_swaps += 1
+	z.retreat()
+	if siege_on:
+		_siege_queue += 1
+	elif not in_boss:
+		_reserve += 1
+		_reinforce()
+
+
+## Zombies swapped out by _check_stuck (tests / bot).
+var stuck_swaps := 0
 
 
 ## A crowd keeps its shape: zombies closer than their bodies allow ease
@@ -862,7 +932,7 @@ var _wall_popup_at := -10.0
 
 func _on_wall_broke(w: Wall) -> void:
 	if siege_on and not _wall_standing():
-		announce("진지 붕괴! 엄폐 없음", Color("ff5a60"))
+		announce("진지 붕괴!", Color("ff5a60"))
 	_shake = 10.0
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - _wall_popup_at < 0.5:
@@ -1741,9 +1811,9 @@ func _draw_stick() -> void:
 ## A gun or armor piece dropped: name it in its grade colour.
 func _on_item_dropped(it: Dictionary, kept: bool) -> void:
 	var g := int(it["grade"])
-	var t := "%s등급 %s 획득" % [Balance.GRADE_LETTERS[g], GameState.item_name(it)]
+	var t := "%s %s" % [Balance.GRADE_LETTERS[g], GameState.item_name(it)]
 	if not kept:
-		t += " (가방 가득: 고철로)"
+		t += " → 고철"
 	announce(t, Balance.grade_color(g))
 
 
@@ -2283,7 +2353,7 @@ func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool, through_
 		return
 	var at := _aim_point(z) + Vector2(0, -40)
 	if crit:
-		DamagePopup.spawn(_fx_layer, at, "헤드샷 " + Balance.format_num(dmg), Color("ffd84d"), true)
+		DamagePopup.spawn(_fx_layer, at, Balance.format_num(dmg) + "!", Color("ffd84d"), true)
 		_shake = 12.0
 		_hit_stop(0.07)
 	else:
@@ -2315,6 +2385,7 @@ func _spark(at: Vector2) -> void:
 
 
 func _on_zombie_dead(z: Zombie, was_boss: bool) -> void:
+	_stall_t = 0.0
 	var stage := GameState.stage
 	if z.kind == "bloater":
 		_burst(z)
@@ -2594,8 +2665,7 @@ func _start_boss() -> void:
 				boss.hp = boss.max_hp * (0.5 if n == 2 else 0.2 if n == 3 else 1.0)
 				_final_gap = 0.8
 		_shake = maxf(_shake, 16.0)
-		announce("최종 보스", Color("ff3a40"))
-		announce(boss.boss_kind, Color("ffd0d0"))
+		announce("최종 보스 · " + str(boss.boss_kind), Color("ff3a40"))
 	else:
 		announce("%s형 보스" % boss.boss_kind, Color("ff8a8e"))
 	boss_started.emit()
@@ -3124,11 +3194,11 @@ func _stakes_floor_note(_new_map: bool) -> void:
 		return
 	var st := GameState.stage
 	if danger:
-		announce("감염 구역 · 보상 x%d" % int(Balance.DANGER["reward"]), Color("ff5a60"))
+		announce("감염 구역 x%d" % int(Balance.DANGER["reward"]), Color("ff5a60"))
 	if Balance.is_siege_stage(st + 1):
-		announce("다음 층 포위전 · 진지를 점검하세요", Color("ffb070"))
+		announce("다음 층 포위전", Color("ffb070"))
 	elif Balance.is_siege_stage(st):
-		announce("포위전 층 · 다 잡으면 %d초 버티기" % int(Balance.SIEGE_TIME), Color("ffb070"))
+		announce("포위전 층", Color("ffb070"))
 
 
 func _siege_due() -> bool:
@@ -3147,8 +3217,7 @@ func _start_siege() -> void:
 	_behind_told = false
 	Sfx.play("boss")
 	_shake = maxf(_shake, 8.0)
-	announce("포위전 시작!", Color("ff3a40"))
-	announce("%d초 동안 진지를 지켜라" % int(Balance.SIEGE_TIME), Color("ffd0d0"))
+	announce("포위전 %d초 버티기!" % int(Balance.SIEGE_TIME), Color("ff3a40"))
 
 
 func siege_time_left() -> float:
@@ -3223,8 +3292,7 @@ func _end_siege() -> void:
 	for z in _zombies():
 		z.retreat()
 	Sfx.play("clear")
-	announce("포위 돌파!", Color("f2c94c"))
-	announce("+" + Balance.format_num(bonus * (1.0 + GameState.rebirth_bonus("gold"))) + " G", Color("f2c94c"))
+	announce("포위 돌파! +" + Balance.format_num(bonus * (1.0 + GameState.rebirth_bonus("gold"))) + " G", Color("f2c94c"))
 	if GameState.auto_boss:
 		_boss_delay = 2.0
 		announce("보스 좀비 등장!", Color("ff6b70"))

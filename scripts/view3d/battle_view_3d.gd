@@ -14,8 +14,6 @@ const HERO_HEIGHT := 1.25  # 68% of a 1.85 m person (이드: 50% read small; rai
 const ZOMBIE_HEIGHT := 1.06
 ## Props shrink by the same amount in height and depth; walls still span the road.
 const PROP_SCALE := 0.5
-## Height and depth of a 진지 wall or wire piece, against a full wall.
-const PIECE_SCALE := 0.8
 ## Root motion of the zombie clips in model units per second, measured
 ## from the source FBX, so feet don't slide when the speed changes.
 const CLIP_SPEED := {"walk": 1.4708 / 4.0333, "run": 2.6696 / 0.8}
@@ -1233,6 +1231,32 @@ func _build_defenses() -> void:
 ## 3D look of one 진지 piece (keyed by the 2D piece's instance id).
 var _pieces := {}
 
+## 진지 looks (C 성장형, 2026-12-21): 5 tiers per kind, military at first, SF from
+## tier 4. Models are in meters, built so a 1.8 m piece fills one camp cell, enemy
+## side toward -Z. Tier by the kind's level (same steps for walls, wire and turrets).
+const TIER_STEPS := [5, 10, 20, 40]
+## Height of each wall tier's top (m): turret barrels must clear it.
+const WALL_TOP := [0.45, 1.0, 1.75, 0.4, 1.05]
+## Turret head pivot (in the base) and muzzle (in the head), meters, per tier.
+const TURRET_HEAD := [Vector3(0, 0.5, -0.25), Vector3(0, 0.55, -0.05), Vector3(0, 0.55, 0), Vector3(0, 0.34, 0), Vector3(0, 0.46, 0)]
+const TURRET_TIP := [Vector3(0, 0.017, -1.03), Vector3(0, 0.097, -1.23), Vector3(0, 0.318, -1.09), Vector3(0, 0.256, -0.98), Vector3(0, 0.34, -1.625)]
+
+
+static func defense_tier(level: int) -> int:
+	var t := 1
+	for s in TIER_STEPS:
+		if level >= s:
+			t += 1
+	return t
+
+
+## The survivor is drawn about twice life size against a camp cell, so pieces are
+## made taller and deeper than one cell's true scale (width still fills the cell).
+const PIECE_BULK := 1.5
+## World units per model meter: a 1.8 m piece spans one camp cell.
+func _m2w() -> float:
+	return Balance.CAMP_CELL * _px_m() / 1.8
+
 
 func _rubble_for(root: Node3D, half_width: float) -> Node3D:
 	var rubble := Node3D.new()
@@ -1251,8 +1275,8 @@ func _rubble_for(root: Node3D, half_width: float) -> Node3D:
 
 func _sync_defenses(delta: float) -> void:
 	var seen := {}
-	var wl := int(GameState.defenses["wall"])
-	var wall_tier := 1 if wl < 5 else 2 if wl < 10 else 3 if wl < 20 else 4 if wl < 40 else 5
+	var k := _m2w()
+	var wall_tier := defense_tier(int(GameState.defenses["wall"]))
 	for w in battle.walls:
 		if not is_instance_valid(w) or w.is_queued_for_deletion():
 			continue
@@ -1269,13 +1293,9 @@ func _sync_defenses(delta: float) -> void:
 			p["tier"] = wall_tier
 			if p["model"]:
 				(p["model"] as Node3D).queue_free()
-			var m := _load_model("cover_lv%d.glb" % wall_tier)
+			var m := _load_model("wall_t%d.glb" % wall_tier)
 			(p["root"] as Node3D).add_child(m)
-			# Width from the board cell; height and depth as a full wall's.
-			var full := Wall.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
-			var ws := w.half_width * 2.0 * _px_m() / _model_width(m)
-			# Chunkier than a full wall so a piece reads from the top-down camera.
-			m.scale = Vector3(ws * 1.08, full * PIECE_SCALE, full * PIECE_SCALE * 1.6)
+			m.scale = Vector3(k * w.half_width * 2.0 / Balance.CAMP_CELL, k * PIECE_BULK, k * PIECE_BULK)
 			p["model"] = m
 		_place(p["root"], w, w.deployed, delta)
 		(p["model"] as Node3D).visible = not w.broken
@@ -1283,7 +1303,7 @@ func _sync_defenses(delta: float) -> void:
 		(p["model"] as Node3D).position.x = randf_range(-1.0, 1.0) * w._shake * 0.06
 
 	var wire_lv := int(GameState.defenses["wire"])
-	var wt := 0 if wire_lv <= 0 else 1 if wire_lv < 10 else 2 if wire_lv < 30 else 3
+	var wt := 0 if wire_lv <= 0 else defense_tier(wire_lv)
 	for w in battle.wires:
 		if not is_instance_valid(w) or w.is_queued_for_deletion():
 			continue
@@ -1302,16 +1322,14 @@ func _sync_defenses(delta: float) -> void:
 			for c in root.get_children():
 				c.queue_free()
 			if wt > 0:
-				var m := _load_model("wire_lv%d.glb" % wt)
+				var m := _load_model("wire_t%d.glb" % wt)
 				root.add_child(m)
-				var full := BarbedWire.HALF_WIDTH * 2.0 * _px_m() / _model_width(m)
-				var s := w.half_width * 2.0 * _px_m() / _model_width(m)
-				m.scale = Vector3(s * 1.05, full * PIECE_SCALE, full * PIECE_SCALE * 1.4)
+				m.scale = Vector3(k * w.half_width * 2.0 / Balance.CAMP_CELL, k * PIECE_BULK, k * PIECE_BULK)
 		_place(root, w, w.deployed and w.level > 0, delta)
 		root.rotation.z = sin(_time * 30.0) * w._wobble * 0.03
 
 	var tl := int(GameState.defenses["turret"])
-	var tt := 0 if tl <= 0 else 1 if tl < 10 else 2 if tl < 30 else 3
+	var tt := 0 if tl <= 0 else defense_tier(tl)
 	for tu in battle.turrets:
 		if not is_instance_valid(tu) or tu.is_queued_for_deletion():
 			continue
@@ -1326,40 +1344,52 @@ func _sync_defenses(delta: float) -> void:
 			light.light_color = Color("ffc070")
 			light.omni_range = 4.0
 			light.light_energy = 0.0
-			light.position = Vector3(0, 0.8, -1.0)
 			root.add_child(light)
-			p = {"root": root, "tier": -1, "head": null, "light": light}
+			p = {"root": root, "tier": -1, "wall": -1, "head": null, "gun": null, "tip": null, "light": light}
 			_pieces[id] = p
 		var root: Node3D = p["root"]
 		var light: OmniLight3D = p["light"]
-		if int(p["tier"]) != tt:
+		if int(p["tier"]) != tt or int(p["wall"]) != wall_tier:
 			p["tier"] = tt
+			p["wall"] = wall_tier
 			for c in root.get_children():
 				if c != light:
 					c.queue_free()
 			p["head"] = null
 			if tt > 0:
 				var holder := Node3D.new()
-				holder.scale = Vector3.ONE * 0.011 * 0.65
+				holder.scale = Vector3.ONE * k * PIECE_BULK
 				root.add_child(holder)
-				holder.add_child(_load_model("turret_base.glb"))
-				var head_root := Node3D.new()
-				holder.add_child(head_root)
-				var head := _load_model("turret_head_lv%d.glb" % tt)
-				# The exported head carries a stray 90-degree tilt on its root that
-				# points the barrel at the sky; its height (58) is already built in.
-				if head.get_child_count() > 0 and head.get_child(0) is Node3D:
-					(head.get_child(0) as Node3D).rotation = Vector3.ZERO
-				head_root.add_child(head)
-				p["head"] = head_root
+				# The barrel must clear the wall in front: stand the turret on a
+				# pedestal (HESCO for the military tiers, a steel drum for SF).
+				var muzzle_y: float = TURRET_HEAD[tt - 1].y + TURRET_TIP[tt - 1].y
+				var lift := maxf(0.0, float(WALL_TOP[wall_tier - 1]) + 0.15 - muzzle_y)
+				if lift > 0.02:
+					var ped := _load_model("ped_mil.glb" if tt <= 3 else "ped_sf.glb")
+					ped.scale = Vector3(1, lift, 1)
+					holder.add_child(ped)
+				var body := Node3D.new()
+				body.position.y = lift
+				holder.add_child(body)
+				body.add_child(_load_model("turret_t%d_base.glb" % tt))
+				var head := Node3D.new()
+				head.position = TURRET_HEAD[tt - 1]
+				body.add_child(head)
+				var gun := _load_model("turret_t%d_head.glb" % tt)
+				head.add_child(gun)
+				var tip := Node3D.new()
+				tip.position = TURRET_TIP[tt - 1]
+				gun.add_child(tip)
+				p["head"] = head
+				p["gun"] = gun
+				p["tip"] = tip
 		_place(root, tu, tu.deployed and tu.level > 0, delta)
 		root.rotation.y = 0.0
 		var head_node: Node3D = p["head"]
 		if head_node:
-			var target := ground(tu.position + Vector2(0, -14) + Vector2.from_angle(tu.aim_angle) * 80.0)
-			head_node.rotation.y = _heading(root.position, target) + PI
-			head_node.get_child(0).position.z = tu.recoil * 12.0
-			light.position = Vector3(0, 0.5, 0) + Vector3(0, 0, -0.8).rotated(Vector3.UP, head_node.rotation.y)
+			_aim_turret_head(p, tu)
+			(p["gun"] as Node3D).position.z = tu.recoil * 0.12
+			light.global_position = (p["tip"] as Node3D).global_position
 		light.light_energy = tu.flash * 3.0
 		light.light_cull_mask = _room_mask(root.global_position)
 
@@ -1404,15 +1434,12 @@ func _sync_defenses(delta: float) -> void:
 		var id := m.get_instance_id()
 		seen_mines[id] = true
 		if not _mines.has(id):
-			var node := _load_model("mine_lv%d.glb" % (1 if lv < 20 else 3))
+			var node := _load_model("mine_t%d.glb" % (1 if lv < 10 else 2 if lv < 20 else 3 if lv < 40 else 4))
 			world.add_child(node)
 			_mines[id] = node
 		var n: Node3D = _mines[id]
 		n.position = ground(m.position)
-		n.scale = Vector3.ONE * 0.008 * m.scale.x
-		var led := n.find_child("led", true, false) as Node3D
-		if led:
-			led.visible = false  # 이드: no red dots on the floor
+		n.scale = Vector3.ONE * _m2w() * PIECE_BULK * 1.2 * m.scale.x
 	for id in _mines.keys():
 		if not seen_mines.has(id):
 			(_mines[id] as Node3D).queue_free()
@@ -1808,11 +1835,36 @@ func aim_point(z: Zombie) -> Vector2:
 
 
 ## Screen point of the turret's barrel end.
+## Point the barrel (-Z) so that, on screen, it lies on the line from the muzzle
+## to the aim point (shots are drawn tip -> aim in screen space): the aim's
+## screen ray meets the muzzle's height at the spot the head faces.
+func _aim_turret_head(p: Dictionary, tu: Turret) -> void:
+	var head_node: Node3D = p["head"]
+	var aim2d: Vector2 = tu.aim_at if tu.aim_at != Vector2.INF else tu.position + Vector2(0, -14) + Vector2.from_angle(tu.aim_angle) * 200.0
+	var sp := battle.to_screen(aim2d)
+	var ro := camera.project_ray_origin(sp)
+	var rd := camera.project_ray_normal(sp)
+	if absf(rd.y) < 0.001:
+		return
+	var at := ro + rd * (((p["tip"] as Node3D).global_position.y - ro.y) / rd.y)
+	var d := at - head_node.global_position
+	if Vector2(d.x, d.z).length() > 0.05:
+		head_node.rotation.y = atan2(-d.x, -d.z)
+
+
 func turret_muzzle(tu: Turret) -> Vector2:
 	var p: Dictionary = _pieces.get(tu.get_instance_id(), {})
 	if not p.is_empty() and p["head"] != null:
-		var light: OmniLight3D = p["light"]
-		return battle.to_world(camera.unproject_position((p["root"] as Node3D).global_position + light.position))
+		_aim_turret_head(p, tu)  # this frame's target, before the shot leaves
+		var tip3 := (p["tip"] as Node3D).global_position
+		# Debug "-- aimcheck": prints, per shot, the on-screen angle between barrel and shot.
+		if "aimcheck" in OS.get_cmdline_user_args() and tu.aim_at != Vector2.INF:
+			var back := tip3 + (p["tip"] as Node3D).global_basis.z.normalized() * 0.5
+			var a := camera.unproject_position(back)
+			var b := camera.unproject_position(tip3)
+			var c := battle.to_screen(tu.aim_at)
+			print("AIMCHECK deg=%.2f" % rad_to_deg(absf((b - a).angle_to(c - b))))
+		return battle.to_world(camera.unproject_position(tip3))
 	return tu.position
 
 

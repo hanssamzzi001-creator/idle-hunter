@@ -32,6 +32,10 @@ var at_cover := false
 ## Crouched in a corner, still and unseen, until the survivor comes close
 ## (or makes noise); then it screams and lunges.
 var lurking := false
+## Stuck check (Battle._check_stuck): where it last made headway and how
+## long it has been trying to leave that spot.
+var stuck_anchor := Vector2.INF
+var stuck_t := 0.0
 ## Seconds left of the scream before the lunge, and of the lunge itself.
 var windup := 0.0
 var lunge := 0.0
