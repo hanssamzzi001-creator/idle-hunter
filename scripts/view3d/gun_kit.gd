@@ -212,12 +212,12 @@ static func _rifle(grade: int) -> Node3D:
 			tube(root, 0.016, 0.018, 0.09, steel, -0.2, 0.01, 0.04)
 			_add(root, _disc(0.016), _mat(Color("fff6d0"), 0.1), Vector3(0.04, 0.01, -0.291))
 		5:
-			# Elite M4: low-power scope, suppressor, angled grip, laser box.
+			# Elite M4: low-power scope, suppressor, short grip, laser box.
 			_base(root, "m4a1", 5)
 			_scope(root, steel, glass, 0.06, 0.24, 0.017, 0.024)
 			tube(root, 0.021, 0.021, 0.18, steel, -0.52, 0.022, 0.0, 12)
 			muzzle = -0.7
-			slab(root, PackedVector2Array([Vector2(-0.16, -0.035), Vector2(-0.24, -0.035), Vector2(-0.21, -0.07)]), 0.028, poly)
+			_vgrip(root, poly, -0.2, -0.01, 0.07)
 			box(root, Vector3(0.024, 0.02, 0.06), poly, Vector3(0.026, 0.03, -0.26))  # side laser
 		6:
 			# Marksman: long fluted barrel with a big brake, drum magazine,
@@ -288,6 +288,7 @@ static func _rifle(grade: int) -> Node3D:
 			_scope(root, black, glass, 0.085, 0.2, 0.02, 0.026)
 			muzzle = -0.73
 	root.set_meta("muzzle", muzzle)
+	root.set_meta("bore", -0.01 if grade <= 2 else 0.022)
 	return root
 
 
@@ -533,8 +534,8 @@ static func _shotgun(grade: int) -> Node3D:
 		3:
 			# Ghost-ring sights, sling.
 			_base(root, "pump", 3)
-			box(root, Vector3(0.024, 0.03, 0.02), steel, Vector3(0, 0.08, 0.22))
-			box(root, Vector3(0.01, 0.025, 0.012), steel, Vector3(0, 0.072, -0.39))
+			box(root, Vector3(0.024, 0.03, 0.02), steel, Vector3(0, 0.06, 0.22))
+			box(root, Vector3(0.01, 0.02, 0.012), steel, Vector3(0, 0.03, -0.39))
 		4:
 			# Tactical: light, dot, shell carrier.
 			_base(root, "pump", 4)
@@ -596,6 +597,8 @@ static func _pgrip(root: Node3D, m: Material, z: float, y := -0.02, h := 0.1, w 
 
 
 static func _bipod(root: Node3D, m: Material, z: float, y: float, open := true, h := 0.2) -> void:
+	if not open:
+		return  # folded flat under the barrel they read as loose bars
 	for side in [-1.0, 1.0]:
 		var leg := box(root, Vector3(0.012, h, 0.012), m, Vector3(0.02 * side, y - h * 0.45, z))
 		leg.rotation = Vector3(0.25, 0, 0.22 * side) if open else Vector3(-1.45, 0, 0)
@@ -754,6 +757,7 @@ static func _lmg(grade: int) -> Node3D:
 			box(root, Vector3(0.072, 0.012, 0.16), gold, Vector3(0, -0.05, -0.1))
 			_scope(root, black, glass, 0.13, 0.18, 0.02, 0.026, 0.02, 0.09)
 			muzzle = -0.65
+	root.set_meta("bore", 0.006 if grade <= 1 else 0.022)
 	root.set_meta("muzzle", muzzle)
 	return root
 
@@ -793,13 +797,26 @@ static func _sniper(grade: int) -> Node3D:
 					_strap(root, steel, z, 0.01, 0.022)
 			muzzle = -0.8
 		2, 3:
-			# Bolt rifle (CC0 model): black polymer; the service one adds a
-			# bipod and a sling.
-			var b := _base(root, "sniper", grade)
-			b.position.z -= 0.31
-			muzzle = -0.82
-			if grade == 3:
-				_bipod(root, steel, -0.4, -0.04, false, 0.2)
+			# Bolt rifle with a synthetic stock (M24 / M40 style): black
+			# with a plain scope, then olive with a cheek riser, heavy
+			# barrel, brake and a bigger scope. (The CC0 model sat its
+			# stock low under the bore, so it read as held at the waist.)
+			slab(root, PackedVector2Array([Vector2(0.3, 0.04), Vector2(0.12, 0.025), Vector2(0.06, 0.008),
+				Vector2(-0.34, 0.005), Vector2(-0.34, -0.03), Vector2(-0.04, -0.04), Vector2(0.03, -0.11),
+				Vector2(0.08, -0.11), Vector2(0.1, -0.045), Vector2(0.2, -0.075), Vector2(0.3, -0.11)]), 0.045, body)
+			box(root, Vector3(0.032, 0.035, 0.2), steel, Vector3(0, 0.025, -0.06))
+			box(root, Vector3(0.05, 0.008, 0.008), steel, Vector3(0.03, 0.03, 0.01), Vector3(0, 0, -0.5))
+			box(root, Vector3(0.03, 0.03, 0.06), poly, Vector3(0, -0.05, -0.08))
+			if grade == 2:
+				tube(root, 0.012, 0.01, 0.66, steel, -0.12, 0.022)
+				_scope(root, steel, glass, 0.075, 0.28, 0.017, 0.024, 0.04, 0.04)
+				muzzle = -0.78
+			else:
+				box(root, Vector3(0.04, 0.03, 0.14), poly, Vector3(0, 0.05, 0.2))
+				tube(root, 0.016, 0.014, 0.62, steel, -0.12, 0.022)
+				_brake(root, steel, -0.74, 0.022, 0.018, 0.06)
+				_scope(root, steel, glass, 0.08, 0.34, 0.019, 0.029, 0.08, 0.04)
+				muzzle = -0.8
 		4:
 			# Chassis rifle: skeleton stock with cheek riser, flat aluminium
 			# chassis, free-float tube, big scope, bipod.
@@ -832,11 +849,10 @@ static func _sniper(grade: int) -> Node3D:
 			_pgrip(root, poly, 0.04, -0.012)
 			box(root, Vector3(0.045, 0.08, 0.07), poly, Vector3(0, -0.05, -0.08))
 			box(root, Vector3(0.012, 0.03, 0.05), steel, Vector3(0, -0.09, 0.24))
-			tube(root, 0.02, 0.018, 0.38, steel, -0.38, 0.03)
-			_brake(root, steel, -0.74, 0.03, 0.032, 0.1)
-			_scope(root, steel, glass, 0.14, 0.34, 0.024, 0.034, 0.06, 0.075)
-			box(root, Vector3(0.014, 0.05, 0.12), steel, Vector3(0, 0.1, -0.3))
-			muzzle = -0.86
+			tube(root, 0.02, 0.018, 0.4, steel, -0.32, 0.03)
+			_brake(root, steel, -0.72, 0.03, 0.032, 0.1)
+			_scope(root, steel, glass, 0.12, 0.34, 0.024, 0.034, 0.06, 0.0625)
+			muzzle = -0.82
 		7:
 			# Bullpup marksman: long walnut-and-damascus hull, the action
 			# behind the grip, a high scope on a full top rail.
@@ -867,6 +883,7 @@ static func _sniper(grade: int) -> Node3D:
 			_coils(root, gold, 0.018, [-0.44, -0.54, -0.64, -0.74], 0.048)
 			_scope(root, black, glass, 0.12, 0.3, 0.02, 0.03, 0.08, 0.085)
 			muzzle = -0.86
+	root.set_meta("bore", 0.02)
 	root.set_meta("muzzle", muzzle)
 	return root
 
@@ -998,6 +1015,7 @@ static func _flame(grade: int) -> Node3D:
 			_coils(root, gold, 0.03, [-0.26, -0.34, -0.42, -0.5], 0.045)
 			tube(root, 0.03, 0.055, 0.08, gold, -0.54, 0.03, 0.0, 14)
 			muzzle = -0.64
+	root.set_meta("bore", 0.025)
 	root.set_meta("muzzle", muzzle)
 	return root
 
@@ -1096,4 +1114,5 @@ static func _gl(grade: int) -> Node3D:
 			muzzle = -0.37
 	root.set_meta("muzzle", muzzle)
 	root.set_meta("grip_z", 0.01)
+	root.set_meta("bore", 0.03)
 	return root

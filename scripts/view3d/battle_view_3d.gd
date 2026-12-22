@@ -1788,6 +1788,9 @@ const REAL_GUNS := {
 ## for this type). The reference model sets the scale, so a longer design
 ## (a marksman barrel, a suppressor) reaches further forward while the
 ## stock stays at the shoulder.
+var _real_bore := 0.03
+
+
 func _real_gun() -> float:
 	var r: Array = REAL_GUNS.get(GameState.weapon, [])
 	if r.is_empty():
@@ -1826,6 +1829,10 @@ func _real_gun() -> float:
 		var g: Array = GRIPS[GameState.weapon]
 		node.position.z = (g[0] as Vector3).z - float(node.get_meta("grip_z")) * sc * fat.z
 	_gun.add_child(node)
+	# Bore height in _gun space (the laser and flash start there).
+	_real_bore = 0.03
+	if node.has_meta("bore"):
+		_real_bore = node.position.y + float(node.get_meta("bore")) * sc * fat.y
 	return node.position.z + muzzle * sc * fat.z
 
 
@@ -1928,7 +1935,7 @@ func _build_gun_mesh() -> void:
 		_box(Vector3(0.06, 0.06, len), Vector3(0, 0.03, tip - len / 2.0), dark, _gun)
 		tip -= len
 	_gun_tip = Node3D.new()
-	_gun_tip.position = Vector3(0, 0.03, tip)
+	_gun_tip.position = Vector3(0, _real_bore if real else 0.03, tip)
 	_gun.add_child(_gun_tip)
 	var grips: Array = GRIPS.get(GameState.weapon, GRIPS["rifle"])
 	_right_grip = Node3D.new()
