@@ -9,6 +9,11 @@ extends SkeletonModifier3D
 var right_grip: Node3D
 var left_grip: Node3D
 var chest_bone := "mixamorig_Spine2"
+## Hand grip shape (tuned by eye on the hero rig).
+const FINGER_ACROSS := 1.0
+const FINGER_UP := -0.3
+const CURL := 1.2
+const CURL_AXIS := Vector3(1, 0, 0)
 ## [upper arm, forearm, hand, side (-1 left / +1 right of the body), grip]
 var arms := [
 	["mixamorig_LeftArm", "mixamorig_LeftForeArm", "mixamorig_LeftHand", 1.0, "left"],
@@ -61,3 +66,27 @@ func _process_modification() -> void:
 		var elbow := root + dir * (a * cos_a) + pole * (a * sqrt(1.0 - cos_a * cos_a))
 		_point_bone(skel, arm, fore, elbow)
 		_point_bone(skel, fore, hand, root + dir * d)
+		_grip_hand(skel, hand, chain, grip, to_skel)
+
+
+## Turns the hand so its fingers wrap across the gun (not along the
+## forearm, palm open past the gun) and curls the fingers round it.
+func _grip_hand(skel: Skeleton3D, hand: int, chain: Array, grip: Node3D, to_skel: Transform3D) -> void:
+	var side := String(chain[4])
+	var pre := "mixamorig_LeftHand" if side == "left" else "mixamorig_RightHand"
+	var mid := skel.find_bone(pre + "Middle1")
+	if mid < 0:
+		return
+	var gb := (to_skel.basis * grip.global_basis).orthonormalized()
+	# Gun axes in skeleton space: x = gun's right, y = up, -z = barrel.
+	var across := gb.x * (FINGER_ACROSS if side == "left" else -FINGER_ACROSS)
+	var hp := skel.get_bone_global_pose(hand).origin
+	_point_bone(skel, hand, mid, hp + (across + gb.y * FINGER_UP).normalized())
+	for f in ["Index", "Middle", "Ring", "Pinky", "Thumb"]:
+		for j in [1, 2, 3]:
+			var b := skel.find_bone(pre + f + str(j))
+			if b < 0:
+				continue
+			var amt := CURL * (0.5 if f == "Thumb" else 1.0)
+			var r := skel.get_bone_pose_rotation(b)
+			skel.set_bone_pose_rotation(b, r * Quaternion(CURL_AXIS, amt))

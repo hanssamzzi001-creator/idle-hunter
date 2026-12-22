@@ -1664,9 +1664,9 @@ var _right_grip: Node3D
 var _left_grip: Node3D
 const GRIPS := {
 	"pistol": [Vector3(0.0, -0.08, -0.29), Vector3(0.0, -0.09, -0.31)],
-	"smg": [Vector3(0.0, -0.06, -0.1), Vector3(0.0, -0.02, -0.36)],
-	"shotgun": [Vector3(0.0, -0.04, 0.06), Vector3(0.0, -0.06, -0.46)],
-	"rifle": [Vector3(0.0, -0.07, -0.04), Vector3(0.0, -0.03, -0.4)],
+	"smg": [Vector3(0.0, -0.06, -0.1), Vector3(0.0, -0.04, -0.28)],
+	"shotgun": [Vector3(0.0, -0.04, 0.06), Vector3(0.0, -0.05, -0.33)],
+	"rifle": [Vector3(0.0, -0.07, -0.04), Vector3(0.0, -0.04, -0.3)],
 	"lmg": [Vector3(0.0, -0.08, -0.04), Vector3(0.0, -0.04, -0.42)],
 	"sniper": [Vector3(0.0, -0.07, -0.02), Vector3(0.0, -0.03, -0.42)],
 	"flame": [Vector3(0.0, -0.06, 0.04), Vector3(0.0, -0.05, -0.36)],
