@@ -8,7 +8,14 @@ extends SkeletonModifier3D
 ## Grip points on the gun (children of the gun node, so they follow it).
 var right_grip: Node3D
 var left_grip: Node3D
+## The gun node (child of a BoneAttachment3D on chest_bone; the grips are
+## its children). Grip targets are rebuilt from this frame's chest pose:
+## the attachment only follows the bone after the modifiers ran, so its
+## global transform is a frame late (hands slipped off when the body moved
+## fast, as when kneeling down to fire).
+var gun: Node3D
 var chest_bone := "mixamorig_Spine2"
+var debug := "posedebug" in OS.get_cmdline_user_args()
 ## Hand grip shape (tuned by eye on the hero rig).
 const FINGER_ACROSS := 1.0
 const FINGER_UP := -0.3
@@ -45,17 +52,33 @@ func _process_modification() -> void:
 		return
 	var to_skel := skel.global_transform.affine_inverse()
 	var chest_basis := skel.get_bone_global_pose(chest).basis.orthonormalized()
+	for pass_i in 2:
+		_solve(skel, to_skel, chest_basis, pass_i == 1)
+
+
+func _solve(skel: Skeleton3D, to_skel: Transform3D, chest_basis: Basis, grip: bool) -> void:
 	for chain in arms:
 		var arm := skel.find_bone(chain[0])
 		var fore := skel.find_bone(chain[1])
 		var hand := skel.find_bone(chain[2])
 		if arm < 0 or fore < 0 or hand < 0:
 			continue
-		var grip: Node3D = right_grip if chain[4] == "right" else left_grip
-		var target: Vector3 = to_skel * grip.global_position
+		var g: Node3D = right_grip if chain[4] == "right" else left_grip
+		var gt := _grip_xform(skel, g, to_skel)
+		var target: Vector3 = gt.origin
 		var root := skel.get_bone_global_pose(arm).origin
 		var a := root.distance_to(skel.get_bone_global_pose(fore).origin)
 		var b := skel.get_bone_global_pose(fore).origin.distance_to(skel.get_bone_global_pose(hand).origin)
+		if chain[4] == "left" and root.distance_to(target) > (a + b) * 0.98:
+			# Out of the support arm's reach (aiming off to the right):
+			# the hand slides back along the gun toward the right hand,
+			# as a shooter's would, instead of floating in the air.
+			var rt := _grip_xform(skel, right_grip, to_skel).origin
+			for i in 12:
+				var p := target.lerp(rt, (i + 1) / 16.0)
+				target = p
+				if root.distance_to(p) <= (a + b) * 0.98:
+					break
 		var to_t := target - root
 		var d := clampf(to_t.length(), absf(a - b) + 0.001, a + b - 0.001)
 		var dir := to_t.normalized()
@@ -66,18 +89,32 @@ func _process_modification() -> void:
 		var elbow := root + dir * (a * cos_a) + pole * (a * sqrt(1.0 - cos_a * cos_a))
 		_point_bone(skel, arm, fore, elbow)
 		_point_bone(skel, fore, hand, root + dir * d)
-		_grip_hand(skel, hand, chain, grip, to_skel)
+		if grip and debug:
+			var got := skel.get_bone_global_pose(hand).origin
+			if got.distance_to(target) > 0.05 * (a + b):
+				print("ARMAIM %s miss %.3f reach %.3f/%.3f elbow_err %.3f" % [chain[4], got.distance_to(target) / (a + b), to_t.length() / (a + b), d / (a + b), skel.get_bone_global_pose(fore).origin.distance_to(elbow) / (a + b)])
+		if grip:
+			_grip_hand(skel, hand, chain, gt.basis)
+
+
+## A grip's transform in skeleton space for this frame's pose.
+func _grip_xform(skel: Skeleton3D, g: Node3D, to_skel: Transform3D) -> Transform3D:
+	if gun != null and gun.get_parent() is BoneAttachment3D:
+		var bone := skel.find_bone((gun.get_parent() as BoneAttachment3D).bone_name)
+		if bone >= 0:
+			return skel.get_bone_global_pose(bone) * gun.transform * g.transform
+	return to_skel * g.global_transform
 
 
 ## Turns the hand so its fingers wrap across the gun (not along the
 ## forearm, palm open past the gun) and curls the fingers round it.
-func _grip_hand(skel: Skeleton3D, hand: int, chain: Array, grip: Node3D, to_skel: Transform3D) -> void:
+func _grip_hand(skel: Skeleton3D, hand: int, chain: Array, grip_basis: Basis) -> void:
 	var side := String(chain[4])
 	var pre := "mixamorig_LeftHand" if side == "left" else "mixamorig_RightHand"
 	var mid := skel.find_bone(pre + "Middle1")
 	if mid < 0:
 		return
-	var gb := (to_skel.basis * grip.global_basis).orthonormalized()
+	var gb := grip_basis.orthonormalized()
 	# Gun axes in skeleton space: x = gun's right, y = up, -z = barrel.
 	var across := gb.x * (FINGER_ACROSS if side == "left" else -FINGER_ACROSS)
 	var hp := skel.get_bone_global_pose(hand).origin

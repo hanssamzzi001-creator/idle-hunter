@@ -41,8 +41,12 @@ var _arm_aim: ArmAim
 ## Debug "-- standidle": keep the standing idle pose (to check the gun).
 ## 0 kneeling/aiming .. 1 standing idle (gun carried low-ready).
 var _stand := 0.0
-const STAND_AHEAD := 0.2  # m the gun slides forward when standing
-const STAND_DIP := 0.55  # rad the muzzle drops when standing
+const AIM_PITCH_DOWN := 0.3
+const AIM_PITCH_UP := 0.3
+const AIM_SWING := 0.7  # rad the muzzle may point off the body's facing
+const STAND_TURN := 0.9  # rad the muzzle turns toward the left hand when standing
+const STAND_DIP := 0.45  # rad the muzzle drops when standing (low ready: butt stays in the shoulder)
+var _debug_walk := "walkpose" in OS.get_cmdline_user_args()
 var _debug_stand := "standidle" in OS.get_cmdline_user_args()
 var _gun_rest := Vector3.ZERO
 var _env: Environment
@@ -131,7 +135,7 @@ func _ready() -> void:
 		else:
 			close.look_at_from_position(hp + Vector3(1.6, 2.4, 2.2), hp + Vector3(0, 0.4, -0.8))
 		close.current = true
-		if "front" in OS.get_cmdline_user_args() or "orbit" in OS.get_cmdline_user_args():
+		if "front" in OS.get_cmdline_user_args() or "orbit" in OS.get_cmdline_user_args() or "profile" in OS.get_cmdline_user_args():
 			_close_cam = close
 		if "boss" in OS.get_cmdline_user_args():
 			_boss_cam = close  # "-- closeup boss": follows the final boss
@@ -180,10 +184,23 @@ func _point_gun(_yaw: float) -> void:
 	if dir.length() < 0.3:
 		dir = ground(h.position + Vector2.from_angle(h.aim_angle) * 60.0) - ground(h.position)
 	var sc := _gun.global_basis.get_scale()
-	if _stand > 0.0:
-		# Low ready while standing: muzzle down.
-		var flat := Vector3(dir.x, 0, dir.z).normalized()
-		dir = flat.rotated(flat.cross(Vector3.UP).normalized(), -STAND_DIP * _stand) if flat.length() > 0.1 else dir
+	# Where the gun points, as yaw from where the body faces and pitch.
+	# The butt stays in the right shoulder, so the muzzle may only swing
+	# so far either side of the chest (the body turns for the rest; a gun
+	# aimed behind the shooter swung through the body). Standing, it is
+	# carried low ready: muzzle down and in toward the left hand.
+	var body := Vector3(hero3d.global_basis.z.x, 0, hero3d.global_basis.z.z).normalized()
+	var flat := Vector3(dir.x, 0, dir.z)
+	var yaw_off := body.signed_angle_to(flat.normalized(), Vector3.UP) if flat.length() > 0.001 else 0.0
+	yaw_off = clampf(yaw_off, -AIM_SWING, AIM_SWING)
+	# Kept near level: a close target below had the muzzle 45 degrees down
+	# and the gun read as held at the hip.
+	var pitch := clampf(atan2(dir.y, flat.length()), -AIM_PITCH_DOWN, AIM_PITCH_UP)
+	_dbg_aim = Vector2(yaw_off, pitch)
+	yaw_off = lerpf(yaw_off, STAND_TURN, _stand)
+	pitch = lerpf(pitch, -STAND_DIP, _stand)
+	var f := body.rotated(Vector3.UP, yaw_off)
+	dir = f * cos(pitch) + Vector3.UP * sin(pitch)
 	# The gun's barrel runs along its -Z.
 	_gun.global_basis = Basis.looking_at(dir.normalized(), Vector3.UP).scaled(sc)
 	_sync_laser(end3d)
@@ -1746,17 +1763,25 @@ func _attach_gun() -> void:
 	# Barrel (-Z) toward the model's front (+Z), raised to make up for the
 	# kneeling pose leaning forward.
 	var want := Basis.looking_at(Vector3(0, 0.5, 1).normalized(), Vector3.UP)
-	gun.basis = (rest.basis.inverse() * want).scaled(Vector3.ONE * k * 1.3)
-	# On the right shoulder (model right = -x), not the chest centre: from
-	# the top camera a centred gun aimed up ran through the head and body.
-	gun.position = rest.basis.inverse() * (Vector3(-0.08, -0.08, 0.16) * k)
+	gun.basis = (rest.basis.inverse() * want).scaled(Vector3.ONE * k)
+	# Where the gun sits (the hold, as a shooter does it): a long gun's butt
+	# in the right shoulder pocket, just inside and in front of the shoulder
+	# joint (model right = -x); a pistol held out on the body's centre line
+	# at shoulder height, both arms forward (isosceles). Kept in Spine2's
+	# frame so it follows the body as it kneels or leans.
+	var sh := skel.get_bone_global_rest(skel.find_bone("mixamorig_RightArm")).origin
+	_pocket_long = rest.basis.inverse() * (sh + Vector3(POCKET.x, POCKET.y, POCKET.z) * k - rest.origin)
+	var mid := Vector3(rest.origin.x, sh.y + PISTOL_AT.y * k, sh.z + PISTOL_AT.z * k)
+	_pocket_pistol = rest.basis.inverse() * (mid - rest.origin)
 	_gun = gun
+	gun.position = _pocket_long
 	_gun_home = gun.position
 	_gun_k = k
 	_build_gun_mesh()
 	# Both hands hold it at all times (grip points set per gun).
 	_arm_aim = ArmAim.new()
 	_arm_aim.influence = 1.0
+	_arm_aim.gun = _gun
 	_arm_aim.right_grip = _right_grip
 	_arm_aim.left_grip = _left_grip
 	skel.add_child(_arm_aim)
@@ -1765,6 +1790,21 @@ func _attach_gun() -> void:
 
 
 var _gun_kind := ""
+## Butt in the shoulder pocket: from the right shoulder joint, m on a
+## 1.85 m person (x inward, y up, z forward).
+const POCKET := Vector3(0.045, -0.035, 0.085)
+## Pistol hold point from the shoulder joints' height/depth (y up, z fwd).
+const PISTOL_AT := Vector3(0.0, -0.06, 0.15)
+## Held out in both hands on the centre line (no stock).
+const HANDGUNS := ["pistol", "gl"]
+const HANDGUN_GRIP := 0.2  # m from the hold point to a handgun's grip
+## Furthest the support hand holds from the butt (m on a 1.85 m person).
+const LEFT_REACH := 0.44
+## Butt to pistol grip, at most (a real M4 with the stock in: ~0.3 m).
+const RIGHT_REACH := 0.3
+var _pocket_long := Vector3.ZERO
+var _gun_back := 0.0  # z of the gun's back end (0 = butt at the origin)
+var _pocket_pistol := Vector3.ZERO
 ## Where the hands hold the current gun (children of _gun).
 var _right_grip: Node3D
 var _left_grip: Node3D
@@ -1806,7 +1846,10 @@ var _suit := ""
 ## z] in meters on a 1.85 m person for the type's reference model. Rifle,
 ## pistol, SMG and shotgun use GunKit (a different design per grade); the
 ## sniper keeps its one model. Other types keep the built shapes below.
-const GUN_READ_SCALE := Vector3(1.5, 1.3, 1.05)
+## Seen from the top camera a true-size gun is a hairline, so it is drawn
+## thicker; its LENGTH stays real (it was 1.37x, which pushed the stock
+## through the body).
+const GUN_READ_SCALE := Vector3(1.95, 1.7, 1.0)
 const REAL_GUNS := {
 	"rifle": ["m4a1", 0.33, -0.68],
 	"pistol": ["makarov", -0.27, -0.42],
@@ -1859,11 +1902,23 @@ func _real_gun() -> float:
 	return node.position.z + muzzle * sc * fat.z
 
 
+## mi's transform in anc's space, walking up the parents (works before
+## the nodes are in the tree).
+func _local_to(anc: Node3D, mi: Node3D) -> Transform3D:
+	var t := mi.transform
+	var n := mi.get_parent() as Node3D
+	while n != null and n != anc:
+		t = n.transform * t
+		n = n.get_parent() as Node3D
+	return t
+
+
 ## Gun shape follows the equipped weapon (meters on a 1.85 m person;
 ## barrel along -Z).
 func _build_gun_mesh() -> void:
 	_gun_kind = _gun_signature()
 	for c in _gun.get_children():
+		_gun.remove_child(c)
 		c.queue_free()
 	var metal := _mat(Color("23272e"), 0.4, 0.6)
 	var dark := _mat(Color("3a3f48"), 0.6)
@@ -1912,7 +1967,7 @@ func _build_gun_mesh() -> void:
 			tip = -0.74
 		"gl":
 			_box(Vector3(0.1, 0.1, 0.3), Vector3(0, 0.03, -0.36), metal, _gun)  # fat barrel
-			_box(Vector3(0.06, 0.08, 0.16), Vector3(0, -0.01, -0.18), dark, _gun)
+			_box(Vector3(0.06, 0.08, 0.12), Vector3(0, -0.01, -0.2), dark, _gun)
 			_box(Vector3(0.045, 0.12, 0.05), Vector3(0, -0.08, -0.2), dark, _gun)
 			tip = -0.52
 		_:
@@ -1963,11 +2018,86 @@ func _build_gun_mesh() -> void:
 	# Real models keep their own finish (the survivor's look shows the grade).
 	if gg >= 1 and not real:
 		var gm := _grade_mat(gg, 0.85)
-		_box(Vector3(0.068, 0.014 + 0.002 * gg, 0.12 + 0.02 * gg), Vector3(0, 0.068, -0.12), gm, _gun)
+		# On the receiver only (it used to reach 14 cm behind the gun, into
+		# the wrist and chest).
+		_box(Vector3(0.068, 0.014 + 0.002 * gg, minf(0.12 + 0.02 * gg, 0.2)), Vector3(0, 0.068, -0.2), gm, _gun)
 		if gg >= 4:
 			_box(Vector3(0.066, 0.03, 0.02), Vector3(0, 0.0, -0.06), gm, _gun)
 	_muzzle_fx = _make_muzzle_flash()
 	_gun_tip.add_child(_muzzle_fx)
+	# The gun's origin is its butt (the hold point is the shoulder pocket):
+	# slide everything so the back end of the stock is at z = 0. A pistol
+	# keeps its layout and is held out in front.
+	var pistol := GameState.weapon in HANDGUNS
+	_gun_back = 0.0
+	if pistol:
+		# Held out in front: the grip a fixed reach ahead of the hold point,
+		# so both arms meet on it and the back of the gun clears the chest.
+		var hb := -INF
+		for c in _gun.find_children("*", "MeshInstance3D", true, false):
+			hb = maxf(hb, (_local_to(_gun, c) * (c as MeshInstance3D).get_aabb()).end.z)
+		var shift := -HANDGUN_GRIP - _right_grip.position.z
+		for c in _gun.get_children():
+			(c as Node3D).position.z += shift
+		_gun_back = hb + shift
+	else:
+		var back := -INF
+		for c in _gun.find_children("*", "MeshInstance3D", true, false):
+			var mi := c as MeshInstance3D
+			var t := _local_to(_gun, mi)
+			back = maxf(back, (t * mi.get_aabb()).end.z)
+		if back > -INF:
+			for c in _gun.get_children():
+				(c as Node3D).position.z -= back
+		# Support hand no further out than a real hold on the handguard
+		# (arms are 0.6 m; a longer reach left the hand off the gun).
+		_left_grip.position.z = maxf(_left_grip.position.z, -LEFT_REACH)
+		_right_grip.position.z = maxf(_right_grip.position.z, -RIGHT_REACH)
+	# Bore line at the origin's height: the model's body centred just
+	# below it (some models came in with their body 0.3 m low, which put
+	# the gun at the hip while the hold point was at the shoulder).
+	var lo := INF
+	var hi := -INF
+	for c in _gun.find_children("*", "MeshInstance3D", true, false):
+		if _gun_tip.is_ancestor_of(c):
+			continue
+		var ab := _local_to(_gun, c) * (c as MeshInstance3D).get_aabb()
+		lo = minf(lo, ab.position.y)
+		hi = maxf(hi, ab.end.y)
+	if hi > lo:
+		var dy := -0.02 - (lo + hi) / 2.0
+		for c in _gun.get_children():
+			if c != _right_grip and c != _left_grip:
+				(c as Node3D).position.y += dy
+	_gun.position = _pocket_pistol if pistol else _pocket_long
+	if "posemark" in OS.get_cmdline_user_args():
+		for spec in [[_gun, Vector3(0, 0, _gun_back), Color.RED], [_gun, _gun_tip.position, Color.BLUE]]:
+			var mk := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.04
+			sm.height = 0.08
+			mk.mesh = sm
+			var mm := StandardMaterial3D.new()
+			mm.albedo_color = spec[2]
+			mm.no_depth_test = true
+			mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mk.material_override = mm
+			mk.position = spec[1]
+			(spec[0] as Node3D).add_child(mk)
+		var sh_att := hero3d.bone_attachment("mixamorig_RightArm")
+		var mk2 := MeshInstance3D.new()
+		var sm2 := SphereMesh.new()
+		sm2.radius = 0.04 * _gun_k
+		sm2.height = 0.08 * _gun_k
+		mk2.mesh = sm2
+		var mm2 := StandardMaterial3D.new()
+		mm2.albedo_color = Color.GREEN
+		mm2.no_depth_test = true
+		mm2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mk2.material_override = mm2
+		sh_att.add_child(mk2)
+	_gun_home = _gun.position
+	_gun_rest = _gun.position
 
 
 ## The survivor's look follows the worn gear: HeroLook turns the average
@@ -2218,8 +2348,12 @@ var _shell_mesh: BoxMesh
 var _shell_mat: StandardMaterial3D
 
 
+var _shot_at := -9.0
+
+
 ## Muzzle flash, the gun kicking back and a spent case flying out.
 func _on_hero_shot(_muzzle: Vector2) -> void:
+	_shot_at = _time
 	_hero_light.light_energy = 4.0
 	_muzzle_t = 0.07
 	_recoil = 1.0
@@ -2335,7 +2469,7 @@ func _sync_hero(delta: float) -> void:
 		_hero_dead -= delta
 		return
 	var any_target := battle._target != null and is_instance_valid(battle._target)
-	if battle.hero_moving():
+	if battle.hero_moving() or _debug_walk:
 		# Crouched sneak; the clip covers about 0.32 m/s on this body.
 		hero3d.play("cwalk", 0.25, clampf(walk_speed / 0.32, 0.5, 2.5))
 	else:
@@ -2344,18 +2478,16 @@ func _sync_hero(delta: float) -> void:
 	# Standing up straight (idle), the shoulder is no longer ahead of the
 	# body as in the kneeling lean, so a level gun ran back through the
 	# chest and out of the back: carry it low-ready instead.
-	var standing := hero3d.anim != null and hero3d.anim.current_animation == "idle"
+	# (only when not shooting: a raised gun is aimed from the shoulder)
+	var standing := hero3d.anim != null and hero3d.anim.current_animation == "idle" \
+		and battle.aim_subject == null and _time - _shot_at > 0.8
 	_stand = move_toward(_stand, 1.0 if standing else 0.0, delta * 3.0)
 	# Recoil: the rifle kicks back along its own axis on each shot.
 	if _gun:
 		if _gun_rest == Vector3.ZERO:
 			_gun_rest = _gun.position
 		var back := _gun.basis.z.normalized() * battle.hero.recoil * 0.06 / hero3d.model_scale
-		# A pistol has no stock to clear; standing straight its grip sat
-		# past arm's reach, so it is drawn in toward the chest instead.
-		var slide := -0.2 if GameState.weapon == "pistol" else STAND_AHEAD
-		var ahead := -_gun.basis.z.normalized() * _stand * slide / hero3d.model_scale
-		_gun.position = _gun_rest + back + ahead
+		_gun.position = _gun_rest + back
 
 
 # --- Zombies -------------------------------------------------------------------
@@ -2694,6 +2826,81 @@ func _sync_zombies(delta: float) -> void:
 
 
 var _close_cam: Camera3D
+var _posecheck := "posecheck" in OS.get_cmdline_user_args()
+var _pc_t := 0.0
+
+
+## Debug "-- posecheck": prints how the gun sits on the body, in metres on
+## a 1.85 m person: butt to the right shoulder joint, the gun's clearance
+## from the torso (an elliptic cylinder 0.32 x 0.22 m, hips to neck;
+## negative = inside) and head (r 0.11), and each hand's distance from its
+## grip. Read after the skeleton modifiers ran (ArmAim's pose is not kept).
+func _pose_check() -> void:
+	if _gun == null:
+		return
+	var skel := _gun.get_parent().get_parent() as Skeleton3D
+	if not skel.skeleton_updated.is_connected(_pose_sample):
+		skel.skeleton_updated.connect(_pose_sample.bind(skel))
+
+
+var _pc_frames := {}
+var _dbg_aim := Vector2.ZERO
+
+
+func _pose_sample(skel: Skeleton3D) -> void:
+	var fr := Engine.get_process_frames()
+	_pc_frames[fr] = int(_pc_frames.get(fr, 0)) + 1
+	if "posedebug" in OS.get_cmdline_user_args():
+		var g := skel.global_transform
+		var m0 := 1.85 / (hero3d.global_basis.get_scale().y * HERO_HEIGHT)
+		var d := (g * skel.get_bone_global_pose(skel.find_bone("mixamorig_RightHand")).origin).distance_to(_right_grip.global_position) * m0
+		if d > 0.1:
+			var rs := g * skel.get_bone_global_pose(skel.find_bone("mixamorig_RightArm")).origin
+			var re := g * skel.get_bone_global_pose(skel.find_bone("mixamorig_RightForeArm")).origin
+			var rw := g * skel.get_bone_global_pose(skel.find_bone("mixamorig_RightHand")).origin
+			print("  need %.2f arm %.2f butt-sh %.2f" % [rs.distance_to(_right_grip.global_position) * m0, (rs.distance_to(re) + re.distance_to(rw)) * m0, rs.distance_to(_gun.global_position) * m0])
+			print("HANDOFF frame %d call %d t=%.2f d=%.2f anim %s yaw %.2f pitch %.2f stand %.2f" % [fr, _pc_frames[fr], _time, d, hero3d.anim.current_animation, _dbg_aim.x, _dbg_aim.y, _stand])
+	if _time - _pc_t < 0.5 or _time < 1.0 or _gun_tip == null:
+		return
+	_pc_t = _time
+	var gx := skel.global_transform
+	var m := 1.85 / (hero3d.global_basis.get_scale().y * HERO_HEIGHT)
+	var bone := func(n: String) -> Vector3: return gx * skel.get_bone_global_pose(skel.find_bone("mixamorig_" + n)).origin
+	var hips: Vector3 = bone.call("Hips")
+	var neck: Vector3 = bone.call("Neck")
+	var head: Vector3 = bone.call("Head")
+	var chest_b := (gx.basis * skel.get_bone_global_pose(skel.find_bone("mixamorig_Spine2")).basis).orthonormalized()
+	var side := chest_b.x.normalized()
+	# Gun as drawn for this pose (the bone attachment lags a frame).
+	var sp := gx * skel.get_bone_global_pose(skel.find_bone("mixamorig_Spine2")) * _gun.transform
+	var butt := sp * Vector3(0, 0, _gun_back)
+	var tip := sp * _gun_tip.position
+	var worst := 99.0
+	var worst_head := 99.0
+	var ax := neck - hips
+	var up := ax.normalized()
+	var fwd := up.cross(side).normalized()
+	for i in 41:
+		var p := butt.lerp(tip, i / 40.0)
+		var t := (p - hips).dot(ax) / ax.length_squared()
+		if t > 0.0 and t < 1.0:
+			var off := p - (hips + ax * t)
+			var x := off.dot(side) * m / 0.16
+			var z := off.dot(fwd) * m / 0.11
+			worst = minf(worst, (sqrt(x * x + z * z) - 1.0) * 0.11)
+		worst_head = minf(worst_head, p.distance_to(head) * m - 0.11)
+	var rh: Vector3 = bone.call("RightHand")
+	var lh: Vector3 = bone.call("LeftHand")
+	var rg := sp * _right_grip.position
+	var lg := sp * _left_grip.position
+	if "posedebug" in OS.get_cmdline_user_args():
+		var ls: Vector3 = bone.call("LeftArm")
+		var le: Vector3 = bone.call("LeftForeArm")
+		print("LEFT reach need %.3f arm %.3f" % [ls.distance_to(_left_grip.global_position) * m, (ls.distance_to(le) + le.distance_to(lh)) * m])
+	print("POSE %s %s g%d t=%.1f butt-shoulder %.3f torso_clear %.3f head_clear %.3f rhand %.3f lhand %.3f" % [
+		hero3d.anim.current_animation, GameState.weapon, GameState.gun_grade(GameState.weapon), _time,
+		butt.distance_to(bone.call("RightArm")) * m, worst, worst_head,
+		rh.distance_to(rg) * m, lh.distance_to(Geometry3D.get_closest_point_to_segment(lh, rg, lg)) * m])
 
 
 func _process(delta: float) -> void:
@@ -2701,7 +2908,13 @@ func _process(delta: float) -> void:
 	camera.position = _cam_home + _gx * battle.scroll.x + _gy * battle.scroll.y
 	if "overview" in OS.get_cmdline_user_args():
 		_overview()
-	if _close_cam and "orbit" in OS.get_cmdline_user_args():
+	if _close_cam and "profile" in OS.get_cmdline_user_args() and _gun:
+		# Debug: from the survivor's right side at shoulder height.
+		var o := _gun.global_position
+		var fwd := Vector3(hero3d.global_basis.z.x, 0, hero3d.global_basis.z.z).normalized()
+		var right := fwd.cross(Vector3.UP).normalized()
+		_close_cam.look_at_from_position(o + right * 5.5 + fwd * 0.15 + Vector3(0, 0.5, 0), o + fwd * 0.15 + Vector3(0, -0.45, 0))
+	elif _close_cam and "orbit" in OS.get_cmdline_user_args():
 		# Debug: circle the survivor at chest height.
 		var o := _gun.global_position if _gun else hero3d.global_position
 		var a := hero3d.rotation.y + _time * 0.9
@@ -2711,6 +2924,8 @@ func _process(delta: float) -> void:
 		var yaw := hero3d.rotation.y
 		_close_cam.look_at_from_position(c + Vector3(sin(yaw + 0.6), 0.9, cos(yaw + 0.6)) * 1.3, c)
 	_sync_hero(delta)
+	if _posecheck:
+		_pose_check()
 	_sync_zombies(delta)
 	_sync_defenses(delta)
 	_sync_camp()
