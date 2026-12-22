@@ -48,6 +48,9 @@ var opened: Array = []
 var moved := false
 var _ready_cache := false
 var _camp_base := -1
+## The endless "reach stage N" goal, fixed once set (bug sweep 12-22: it
+## moved up with max_stage and could never be reached). 0 = pick a new one.
+var _endless_goal := 0
 var _t := 0.0
 
 
@@ -62,6 +65,7 @@ func _ready() -> void:
 				if str(f) in FEATURES or str(f).begins_with("skill:"):
 					opened.append(str(f))
 			_camp_base = int(d.get("camp_base", -1))
+			_endless_goal = int(d.get("endless_goal", 0))
 	elif GameState.max_stage > 1 or GameState.level > 1:
 		# Played before the guide existed: everything open, endless goals.
 		step = STEPS.size()
@@ -83,9 +87,11 @@ func done() -> bool:
 func current() -> Dictionary:
 	if step < STEPS.size():
 		return STEPS[step]
-	# Every 3 stages past the best so far, scaled reward.
-	var goal := (GameState.max_stage / 3 + 1) * 3 + 1
-	return {"text": "스테이지 %s 도달", "check": "stage", "goal": goal, "reward": {"hunt": 10}}
+	# The next multiple-of-3 stage past the best so far, kept until claimed.
+	if _endless_goal <= 0:
+		_endless_goal = (GameState.max_stage / 3 + 1) * 3 + 1
+		save()
+	return {"text": "스테이지 %s 도달", "check": "stage", "goal": _endless_goal, "reward": {"hunt": 10}}
 
 
 func title() -> String:
@@ -164,6 +170,7 @@ func claim() -> String:
 	var s := current()
 	var txt := Daily.grant(s["reward"])
 	step += 1
+	_endless_goal = 0
 	if s.has("open"):
 		open_feature(str(s["open"]))
 	_on_step_start()
@@ -207,7 +214,7 @@ func _process(delta: float) -> void:
 func save() -> void:
 	var f := FileAccess.open(PATH, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"step": step, "opened": opened, "camp_base": _camp_base}))
+		f.store_string(JSON.stringify({"step": step, "opened": opened, "camp_base": _camp_base, "endless_goal": _endless_goal}))
 
 
 ## 게임 데이터 초기화: the guide starts over with everything locked.
@@ -216,5 +223,6 @@ func reset() -> void:
 	opened = []
 	moved = false
 	_camp_base = -1
+	_endless_goal = 0
 	save()
 	changed.emit()

@@ -795,6 +795,7 @@ func _build_action(it: Dictionary) -> void:
 		if it["kind"] == "gun" and not cur.is_empty():
 			# Compare with the gun in hand, parts included, so a fresh gun
 			# with bare parts does not look like an upgrade by mistake.
-			var d := gs.gun_item_power(it) / maxf(gs.gun_item_power(cur), 0.001) - 1.0
+			# Compared as it would be in hand: with 강화 계승 (bug sweep 12-22).
+			var d := gs.gun_item_power(gs.carried(it)) / maxf(gs.gun_item_power(cur), 0.001) - 1.0
 			action.text = "장착하기 · 화력 %s%d%%" % ["+" if d >= 0.0 else "-", absi(roundi(d * 100.0))]
 	action.add_theme_font_size_override("font_size", 28 if action.text.length() < 20 else 24)

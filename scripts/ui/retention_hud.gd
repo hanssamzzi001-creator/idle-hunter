@@ -370,6 +370,7 @@ func _next_card() -> void:
 		return
 	Sfx.play("level_up")
 	var dim := ColorRect.new()
+	dim.add_to_group("ui_dim")
 	dim.color = Color(0, 0, 0, 0.72)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
