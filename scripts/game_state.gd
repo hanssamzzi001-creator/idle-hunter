@@ -1626,6 +1626,9 @@ func do_rebirth() -> bool:
 	for it in kept_items():
 		var k: Dictionary = it.duplicate(true)
 		k["level"] = 1
+		# Levels and parts start over, so nothing on them is a free carry now.
+		for f in ["free_lv", "free_scrap", "free_parts"]:
+			k.erase(f)
 		if k["kind"] == "gun":
 			k["parts"] = _no_parts()
 		keep.append(k)

@@ -1016,6 +1016,12 @@ func _test_gun_carry() -> void:
 	var keep: Dictionary = st.item_by_id(ids[0])
 	keep["level"] = int(keep["level"]) + 2
 	check(st.level_refund(keep) == Balance.item_scrap(int(keep["level"]) - 2) + Balance.item_scrap(int(keep["level"]) - 1), "levels bought after the carry still refund")
+	st.max_stage = Balance.FINAL_STAGE
+	var reborn: bool = st.do_rebirth()
+	var leftover := false
+	for it in st.items:
+		leftover = leftover or it.has("free_lv") or it.has("free_scrap") or it.has("free_parts")
+	check(reborn and not leftover, "rebirth clears the free carry marks with the levels")
 	st.free()
 
 
