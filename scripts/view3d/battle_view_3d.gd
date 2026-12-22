@@ -2980,33 +2980,43 @@ func _shield_part(c: Character3D, mesh: Mesh, mat: Material, up: float) -> MeshI
 	var mi := _bone_part(c, "mixamorig_LeftHand", mesh, mat, Vector3.ZERO)
 	if mi == null:
 		return null
-	mi.set_meta("shield_up", up)
-	mi.set_meta("shield_c", c)
-	_shields.append(mi)
+	# Ids, not node references: the zombie and its parts are freed when
+	# the corpse goes, and a stale reference must never be touched.
+	_shields.append([mi.get_instance_id(), c.get_instance_id(), up])
 	return mi
 
 
-var _shields: Array[MeshInstance3D] = []
+var _shields: Array = []
 
 
 ## Each frame: the shield's centre just ahead of the left hand, its face
-## turned to the body's forward and standing upright.
+## turned to the body's forward and standing upright. Hidden (dead) or
+## freed shields drop out of the list.
 func _sync_shields() -> void:
-	for mi in _shields.duplicate():
-		if not is_instance_valid(mi) or not mi.is_inside_tree():
-			_shields.erase(mi)
+	var keep: Array = []
+	for e in _shields:
+		var mi := instance_from_id(e[0]) as MeshInstance3D
+		var c := instance_from_id(e[1]) as Character3D
+		if mi == null or c == null or not mi.visible or not mi.is_inside_tree():
 			continue
-		var c := mi.get_meta("shield_c") as Character3D
-		if c == null or not is_instance_valid(c):
+		keep.append(e)
+		var hand_node := mi.get_parent() as Node3D
+		if hand_node == null:
 			continue
-		var k := c.height / 1.8
-		var hand := (mi.get_parent() as Node3D).global_position
-		var fwd := Vector3(c.global_basis.z.x, 0, c.global_basis.z.z).normalized()
+		var f := c.global_basis.z
+		var fwd := Vector3(f.x, 0, f.z)
+		if fwd.length() < 0.01:
+			continue
+		fwd = fwd.normalized()
 		var side := Vector3.UP.cross(fwd)
+		var k := c.height / 1.8
 		var sc: Vector3 = mi.global_basis.get_scale()
+		if sc.x < 0.001:
+			continue
 		# Box thin along x: x = forward, y = up, z = across.
 		mi.global_basis = Basis(fwd, Vector3.UP, -side).scaled(sc)
-		mi.global_position = hand + fwd * 0.06 * k - side * 0.12 * k + Vector3.UP * (float(mi.get_meta("shield_up")) - 0.05) * k
+		mi.global_position = hand_node.global_position + (fwd * 0.06 - side * 0.12 + Vector3.UP * (float(e[2]) - 0.05)) * k
+	_shields = keep
 
 
 static var _meshes := {}
