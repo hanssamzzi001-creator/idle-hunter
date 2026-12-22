@@ -32,9 +32,45 @@ func _init(scene: PackedScene, height_m: float) -> void:
 	model_scale = height_m / maxf(top, 0.01)
 	model.scale = Vector3.ONE * model_scale
 	if anim:
+		_fit_hips()
 		for clip_name in anim.get_animation_list():
 			var a := anim.get_animation(clip_name)
 			a.loop_mode = Animation.LOOP_LINEAR if clip_name in LOOPING else Animation.LOOP_NONE
+
+
+## The survivor's clips came from Mixamo at another scale than its skin:
+## the hips stood 2.05 high in "idle" against 0.95 in the model, so the
+## whole body floated about 60 % of its height above the floor. Scale the
+## hips' position keys to the skin (judged on "idle"; a set that already
+## matches, like the zombies', is left alone). The clips are shared by every
+## instance, so this runs once per clip.
+func _fit_hips() -> void:
+	var skel := model.find_child("Skeleton3D", true, false) as Skeleton3D
+	if skel == null or not anim.has_animation("idle"):
+		return
+	var hips := skel.find_bone("mixamorig_Hips")
+	if hips < 0:
+		return
+	var rest_y := skel.get_bone_rest(hips).origin.y
+	var idle := anim.get_animation("idle")
+	var key_y := 0.0
+	for t in idle.get_track_count():
+		if idle.track_get_type(t) == Animation.TYPE_POSITION_3D and str(idle.track_get_path(t)).ends_with("Hips"):
+			key_y = (idle.track_get_key_value(t, 0) as Vector3).y
+	if key_y <= 0.0:
+		return
+	var f := rest_y / key_y
+	if f > 0.8 and f < 1.25:
+		return
+	for clip_name in anim.get_animation_list():
+		var a := anim.get_animation(clip_name)
+		if a.has_meta("hips_fit"):
+			continue
+		a.set_meta("hips_fit", f)
+		for t in a.get_track_count():
+			if a.track_get_type(t) == Animation.TYPE_POSITION_3D and str(a.track_get_path(t)).ends_with("Hips"):
+				for k in a.track_get_key_count(t):
+					a.track_set_key_value(t, k, (a.track_get_key_value(t, k) as Vector3) * f)
 
 
 func play(clip: String, blend := 0.25, speed := 1.0) -> void:
