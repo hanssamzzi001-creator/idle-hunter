@@ -54,23 +54,27 @@ func _add_card(key: String, pos: Vector2) -> void:
 	b.add_child(pv)
 	var pieces: Array = []
 	var cells: Dictionary = Balance.formation_cells(key)
-	# Centre the formation's rows (front at the top) in the preview.
-	var lo := 99
-	var hi := -99
-	for c in cells.keys() + ["%d,%d" % [Balance.CAMP_HERO.x, Balance.CAMP_HERO.y]]:
-		lo = mini(lo, Balance.camp_cell(c).y)
-		hi = maxi(hi, Balance.camp_cell(c).y)
-	var mid_y := (lo + hi) / 2.0
+	# Lay the pieces out where they really stand in battle (arcs around the
+	# survivor, front at the top), scaled to fit the preview.
+	var spots := {"hero": {"pos": Vector2.ZERO, "face": 0.0}}
+	var lo := Vector2.ZERO
+	var hi := Vector2.ZERO
+	for c in cells:
+		spots[c] = Balance.camp_spot(key, c)
+		lo = lo.min(spots[c]["pos"])
+		hi = hi.max(spots[c]["pos"])
+	var span := (hi - lo).max(Vector2.ONE)
+	var sc := minf((PREVIEW.x - 34.0) / span.x, (PREVIEW.y - 34.0) / span.y)
+	var size := clampf(Balance.CAMP_CELL * sc * 1.3, 20.0, PIECE)
+	var mid := (lo + hi) / 2.0
 	for c in cells.keys() + ["hero"]:
 		var art := PieceArt.new()
-		var cell := Balance.CAMP_HERO if c == "hero" else Balance.camp_cell(c)
 		art.kind = "hero" if c == "hero" else str(cells[c])
-		var centre := PREVIEW / 2.0 + Vector2(cell.x, cell.y - mid_y) * (PIECE + 2.0)
-		UiKit.place(art, centre - Vector2(PIECE, PIECE) / 2.0, Vector2(PIECE, PIECE))
-		art.pivot_offset = Vector2(PIECE, PIECE) / 2.0
-		var off := cell - Balance.CAMP_HERO
-		if art.kind == "wall" and absi(off.x) > absi(off.y):
-			art.rotation = signf(off.x) * PI / 2.0
+		var centre := PREVIEW / 2.0 + (Vector2(spots[c]["pos"]) - mid) * sc
+		UiKit.place(art, centre - Vector2(size, size) / 2.0, Vector2(size, size))
+		art.pivot_offset = Vector2(size, size) / 2.0
+		if art.kind == "wall" or art.kind == "wire":
+			art.rotation = float(spots[c]["face"])
 		pv.add_child(art)
 		pieces.append(art)
 	var lock := TextureRect.new()

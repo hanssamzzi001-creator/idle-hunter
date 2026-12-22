@@ -1054,10 +1054,11 @@ func _deploy_gear(dir: Vector2) -> void:
 	var taken: Array[Vector2] = [_origin]
 	for cell in _camp_cells():
 		var key: String = GameState.camp_layout[cell]
-		var c := Balance.camp_cell(cell) - Balance.CAMP_HERO
-		var want := _origin + (Vector2(c) * Balance.CAMP_CELL).rotated(rot)
+		var spot := Balance.camp_spot(GameState.formation, cell)
+		var want: Vector2 = _origin + Vector2(spot["pos"]).rotated(rot)
 		var p := _fit(want, _origin)
-		if p.distance_to(want) > Balance.CAMP_CELL * 0.6:
+		# Pulled in by a map wall: keep it if it still clears the survivor.
+		if p.distance_to(_origin) < Balance.CAMP_CELL * 0.9:
 			continue
 		var crowded := false
 		for o in taken:
@@ -1074,13 +1075,8 @@ func _deploy_gear(dir: Vector2) -> void:
 				_entities.add_child(w)
 				walls.append(w)
 				w.position = p
-				# Each piece faces away from the survivor: front, side or back.
-				var face := 0.0
-				if absi(c.x) > absi(c.y):
-					face = signf(c.x) * PI / 2.0
-				elif c.y > 0:
-					face = PI
-				w.rotation = rot + face
+				# Each piece faces away from the survivor.
+				w.rotation = rot + float(spot["face"])
 				w.deployed = true
 			"wire":
 				var w := BarbedWire.new()
@@ -1088,7 +1084,7 @@ func _deploy_gear(dir: Vector2) -> void:
 				_wire_layer.add_child(w)
 				wires.append(w)
 				w.position = p
-				w.rotation = rot
+				w.rotation = rot + float(spot["face"])
 				w.deployed = true
 			"turret":
 				var t := Turret.new()
@@ -1099,6 +1095,16 @@ func _deploy_gear(dir: Vector2) -> void:
 				t.deployed = true
 			"mine":
 				_mine_spots.append(p)
+	if "campdbg" in OS.get_cmdline_user_args():
+		for w in walls:
+			print("CAMP wall ", (w.position - _origin).rotated(-rot))
+		for w in wires:
+			print("CAMP wire ", (w.position - _origin).rotated(-rot))
+		for t in turrets:
+			print("CAMP turret ", (t.position - _origin).rotated(-rot))
+		for m in _mine_spots:
+			print("CAMP mine ", (m - _origin).rotated(-rot))
+		print("CAMP rot ", rad_to_deg(rot), " origin ", _origin)
 	_sync_defenses()
 	_refill_walls()
 	for i in _mine_spots.size():

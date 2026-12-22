@@ -175,7 +175,8 @@ func _debug_args() -> void:
 			var t := clampi(int(a.substr(6)), 1, 5)
 			var lv: int = [1, 5, 10, 20, 40][t - 1]
 			GameState.max_stage = maxi(GameState.max_stage, 20)
-			GameState.set_formation("ring")
+			if not ",".join(args).contains("formation="):
+				GameState.set_formation("ring")
 			GameState.defenses = {"wall": lv, "turret": lv, "mine": [1, 10, 20, 40, 40][t - 1], "wire": lv}
 			GameState.changed.emit()
 	if "codexall" in args:

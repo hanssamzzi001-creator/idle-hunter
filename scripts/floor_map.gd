@@ -33,7 +33,7 @@ static var YARD := Rect2()
 ## The building's front door: in the bottom wall of the entrance room,
 ## opening onto the yard (INF when there is no yard).
 static var ENTRANCE := Vector2.INF
-const YARD_SIZE := Vector2(460, 230)
+const YARD_SIZE := Vector2(460, 290)
 static var ROOMS: Array[Rect2] = []
 static var ROOM_NAMES: Array[String] = []
 ## Floor look per room (BattleView3D makes the textures).
@@ -515,7 +515,8 @@ static func _apply(l: Dictionary, theme: int) -> void:
 		ENTRANCE = front
 		YARD = Rect2(front.x - YARD_SIZE.x / 2.0, front.y, YARD_SIZE.x, YARD_SIZE.y)
 		SIZE.y = maxf(SIZE.y, YARD.end.y + 20.0)
-		START_SPOT = front + Vector2(0, 120)
+		# Far enough from the door for the 진지 to spread out in front.
+		START_SPOT = front + Vector2(0, 170)
 		# Keep the way in clear of furniture.
 		var lane := Rect2(front.x - 80.0, front.y - 110.0, 160.0, 110.0)
 		var kept: Array = []

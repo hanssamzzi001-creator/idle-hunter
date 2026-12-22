@@ -638,6 +638,51 @@ const FORMATIONS := {
 		"0,0": "wall", "-1,1": "wall", "1,1": "wall", "0,2": "wall",
 		"-1,0": "turret", "1,2": "turret", "0,-1": "wire", "-1,2": "mine"}},
 }
+## Where each formation cell really stands, as [angle°, distance px] from
+## the survivor: angle 0 = straight at the zombies, + = to the right, 180 =
+## behind. The cells above stay the formation's grid (menu rows, counts);
+## these spread the pieces out in arcs with gaps so the 진지 does not sit as
+## a square box glued to the survivor.
+const FORMATION_SPOTS := {
+	"front": {
+		"-1,0": [-32, 100], "0,0": [0, 100], "1,0": [32, 100],
+		"-1,-1": [-24, 150], "0,-1": [0, 152], "1,-1": [24, 150],
+		"1,1": [120, 80],
+		"-1,-2": [-30, 205], "0,-2": [5, 220], "1,-2": [28, 200]},
+	"turrets": {
+		"-1,0": [-68, 100], "1,0": [68, 100],
+		"0,0": [0, 100], "-1,1": [-30, 100], "1,1": [30, 100],
+		"0,-1": [0, 150],
+		"-1,-2": [-20, 200], "1,-2": [22, 208]},
+	"mines": {
+		"-1,0": [-17, 100], "0,0": [17, 100],
+		"0,-1": [0, 148], "1,1": [120, 80],
+		"-1,-2": [-28, 200], "0,-2": [3, 218], "1,-2": [31, 198],
+		"-2,-1": [-55, 172], "2,-1": [57, 178]},
+	"ring": {
+		"0,0": [0, 100], "-1,1": [-90, 100], "1,1": [90, 100], "0,2": [180, 96],
+		"-1,0": [-45, 104], "1,2": [135, 96],
+		"0,-1": [0, 150], "-1,2": [-140, 130]},
+}
+
+
+## A formation cell's spot around the survivor (front = -y) and the turn
+## that makes a piece there face away from the survivor.
+static func camp_spot(form: String, cell: String) -> Dictionary:
+	var spots: Dictionary = FORMATION_SPOTS.get(form, {})
+	if spots.has(cell):
+		var a := deg_to_rad(float(spots[cell][0]))
+		var r := float(spots[cell][1])
+		return {"pos": Vector2(sin(a), -cos(a)) * r, "face": a}
+	var c := camp_cell(cell) - CAMP_HERO
+	var face := 0.0
+	if absi(c.x) > absi(c.y):
+		face = signf(c.x) * PI / 2.0
+	elif c.y > 0:
+		face = PI
+	return {"pos": Vector2(c) * CAMP_CELL, "face": face}
+
+
 ## Each wall piece holds this share of a full wall's durability.
 const WALL_PIECE_HP := 0.5
 
