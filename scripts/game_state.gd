@@ -166,6 +166,30 @@ func gun_item_power(it: Dictionary) -> float:
 	return item_rating(it) * Balance.barrel_mult(int(parts["weapon"])) * sustain * (1.0 + dmg)
 
 
+## 강화 계승 (balance 2026-12-21): a gun taken in hand gets Balance.GUN_CARRY
+## of the level and part levels of the gun it replaces, when that is more
+## than its own (its own grade caps still hold).
+func carried(it: Dictionary) -> Dictionary:
+	var cur := worn_item("gun")
+	if cur.is_empty() or it.is_empty() or int(cur["id"]) == int(it["id"]):
+		return it
+	var out := it.duplicate(true)
+	out["level"] = clampi(int(floor(int(cur["level"]) * Balance.GUN_CARRY)), int(it["level"]), maxi(item_cap(it), int(it["level"])))
+	var mine := gun_parts(it)
+	var theirs := gun_parts(cur)
+	var parts := {}
+	for p in Balance.GUN_PARTS:
+		parts[p] = clampi(int(floor(int(theirs[p]) * Balance.GUN_CARRY)), int(mine[p]), maxi(part_cap(it), int(mine[p])))
+	out["parts"] = parts
+	return out
+
+
+func _carry_into(it: Dictionary) -> void:
+	var c := carried(it)
+	it["level"] = int(c["level"])
+	it["parts"] = c["parts"]
+
+
 func _best_item_of(key: String) -> Dictionary:
 	var w := worn_item("gun")
 	if not w.is_empty() and str(w["type"]) == key:
@@ -299,6 +323,8 @@ func equip_item(id: int) -> void:
 	var it := item_by_id(id)
 	if it.is_empty():
 		return
+	if it["kind"] == "gun":
+		_carry_into(it)
 	worn[str(it["kind"])] = id
 	_sync_equip()
 	_check_retry()
@@ -530,7 +556,7 @@ func _wear_if_better(it: Dictionary) -> bool:
 	var cur := worn_item(str(it["kind"]))
 	var better := cur.is_empty()
 	if not better and it["kind"] == "gun":
-		better = gun_item_power(it) > gun_item_power(cur)
+		better = gun_item_power(carried(it)) * floor_gun_mult(str(it["type"])) > gun_item_power(cur) * floor_gun_mult(str(cur["type"]))
 	elif not better:
 		better = int(it["grade"]) > int(cur["grade"]) or (int(it["grade"]) == int(cur["grade"]) and int(it["level"]) > int(cur["level"]))
 	if better:
@@ -648,6 +674,69 @@ func lose_pack() -> Dictionary:
 	changed.emit()
 	pack_lost.emit(lost)
 	return lost
+
+
+## 층 상성: this floor's main special kind and the gun that counters it
+## ("" when the floor is all walkers or no counter gun is owned).
+var floor_kind := ""
+var floor_counter := ""
+
+
+## Called once a floor's zombies are out: picks the floor's standout kind and
+## its counter gun; in idle mode (with the setting on) the hardest-hitting
+## gun for this floor is taken in hand.
+func set_floor_zombies(zombies: Array, idle: bool) -> void:
+	var counts := {}
+	for z in zombies:
+		if z.is_boss or not Balance.COUNTER.has(str(z.kind)):
+			continue
+		counts[z.kind] = int(counts.get(z.kind, 0)) + 1
+	floor_kind = ""
+	floor_counter = ""
+	# Weighed by how rare the kind is, so the floor names what stands out
+	# (two brutes beat three runners) and the counter guns take turns.
+	var best_n := 0.0
+	for k in counts:
+		var share := maxf(float(Balance.ZOMBIE_KINDS[k]["share"]), 0.1)
+		var score := float(counts[k]) / share
+		if score > best_n:
+			best_n = score
+			floor_kind = str(k)
+	if floor_kind != "":
+		for g in Balance.COUNTER[floor_kind]:
+			if weapon_owned(str(g)):
+				floor_counter = str(g)
+				break
+	if idle and Settings.counter_swap:
+		_take_floor_gun()
+
+
+## The gun in the bag that does most on this floor (counter bonus counted,
+## levels carried over); kept as is when nothing beats the gun in hand.
+func _take_floor_gun() -> void:
+	var cur := worn_item("gun")
+	if cur.is_empty():
+		return
+	var best := cur
+	var best_p := gun_item_power(cur) * floor_gun_mult(str(cur["type"]))
+	for it in items:
+		if it["kind"] != "gun" or int(it["id"]) == int(cur["id"]):
+			continue
+		var p := gun_item_power(carried(it)) * floor_gun_mult(str(it["type"]))
+		if p > best_p * 1.0001:
+			best = it
+			best_p = p
+	if best != cur:
+		equip_item(int(best["id"]))
+
+
+func floor_gun_mult(gun: String) -> float:
+	return Balance.COUNTER_MULT if floor_counter != "" and gun == floor_counter else 1.0
+
+
+## Extra damage of the gun in hand against a floor zombie (not the boss).
+func counter_mult(boss: bool) -> float:
+	return 1.0 if boss else floor_gun_mult(weapon)
 
 
 ## Grade of the gun in hand (0 when none).
@@ -891,7 +980,7 @@ func boss_cleared() -> void:
 				var it := new_item("gun", key, maxi(0, gun_grade_worn() - Balance.NEW_GUN_GRADE_BEHIND))
 				items.append(it)
 				note_gear(it)
-				if item_rating(it) >= item_rating(worn_item("gun")):
+				if gun_item_power(carried(it)) >= gun_item_power(worn_item("gun")):
 					equip_item(int(it["id"]))
 				weapon_unlocked.emit(key)
 	kills_in_stage = 0

@@ -18,6 +18,9 @@ var quality := 1
 var saver := false
 ## Crossroads auto pick (방치 중 갈림길): true = 감염 구역.
 var cross_risky := false
+## 층 상성 (balance 2026-12-22): in idle mode, take the gun that counters
+## the floor's main zombie kind when that hits harder.
+var counter_swap := true
 
 
 func _ready() -> void:
@@ -31,6 +34,7 @@ func _ready() -> void:
 		quality = clampi(int(cfg.get_value("s", "quality", quality)), 0, 2)
 		saver = bool(cfg.get_value("s", "saver", saver))
 		cross_risky = bool(cfg.get_value("s", "cross_risky", cross_risky))
+		counter_swap = bool(cfg.get_value("s", "counter_swap", counter_swap))
 	apply()
 
 
@@ -43,7 +47,7 @@ func set_value(key: String, value: Variant) -> void:
 
 func save() -> void:
 	var cfg := ConfigFile.new()
-	for k in ["music", "sfx", "vibration", "shake", "quality", "saver", "cross_risky"]:
+	for k in ["music", "sfx", "vibration", "shake", "quality", "saver", "cross_risky", "counter_swap"]:
 		cfg.set_value("s", k, get(k))
 	cfg.save(PATH)
 
