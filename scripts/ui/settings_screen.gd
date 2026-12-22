@@ -56,6 +56,7 @@ func refresh() -> void:
 	y = _segment("화질", y)
 	y = _toggle("절전 모드 (30fps)", "saver", y)
 	y = _toggle("갈림길 자동: 감염 구역", "cross_risky", y)
+	y = _toggle("방치 중 상성 총 자동 교체", "counter_swap", y)
 	y = _link("기능 설명 다시 보기", y, func() -> void: replay_cards.emit())
 	y = _link("만든 사람 · 사운드/모델 출처", y, func() -> void:
 		_credits = true

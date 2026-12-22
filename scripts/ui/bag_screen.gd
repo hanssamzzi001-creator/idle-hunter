@@ -248,7 +248,12 @@ func _build_card(it: Dictionary) -> void:
 	_body.add_child(title)
 	if it["kind"] != "gun":
 		title.add_theme_color_override("font_color", UiKit.set_color(str(it["type"])).lerp(Color.WHITE, 0.35))
-	var sub := UiKit.label("%s등급 · Lv.%d / %d · %s" % [Balance.GRADE_LETTERS[g], int(it["level"]), gs.item_cap(it), "장착 중" if worn else "가방"], 20, UiKit.ACCENT if worn else UiKit.DIM)
+	var lv_txt := "Lv.%d" % int(it["level"])
+	if it["kind"] == "gun" and not worn:
+		var carry := int(gs.carried(it)["level"])
+		if carry > int(it["level"]):
+			lv_txt = "Lv.%d→%d" % [int(it["level"]), carry]
+	var sub := UiKit.label("%s등급 · %s / %d · %s" % [Balance.GRADE_LETTERS[g], lv_txt, gs.item_cap(it), "장착 중" if worn else "가방"], 20, UiKit.ACCENT if worn else UiKit.DIM)
 	sub.position = Vector2(92, 54)
 	_body.add_child(sub)
 	# Merge (and scrap for bag items) on the card's top right.
