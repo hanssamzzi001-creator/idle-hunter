@@ -377,7 +377,6 @@ func _container(c: Vector2, sz: Vector2, hex: String) -> void:
 ## Garden: lawn, a stone path, clipped hedges, round trees and a pond.
 func _garden() -> void:
 	var f := _front()
-	flat("grass", Rect2(-900.0, f.y - 420.0, FloorMap.SIZE.x + 1800.0, 1500.0))
 	var y := f.y - 10.0
 	while y < f.y + 760.0:
 		var o := sin((y - f.y) * 0.008) * 70.0
@@ -385,7 +384,8 @@ func _garden() -> void:
 		y += 52.0
 	var hedge := _c("4f6a37")
 	var s := -1.0 if rng.randf() < 0.5 else 1.0
-	var pc := f + Vector2(s * 250.0, 250.0)
+	var pc := f + Vector2(s * 300.0, 250.0)
+	var bench := f + Vector2(-s * 245.0, 210.0)
 	for side in [-1.0, 1.0]:
 		for k in 4:
 			_put_box(f + Vector2(side * 300.0, -240.0 + k * 74.0), Vector2(40, 66), 0.3, hedge.darkened(rng.randf() * 0.15))
@@ -394,13 +394,13 @@ func _garden() -> void:
 			box(p, Vector2(78, 36), 0.28, hedge.darkened(rng.randf() * 0.15))
 		for k in 5:
 			var p := f + Vector2(side * rng.randf_range(220, 640), rng.randf_range(130, 640))
-			if p.distance_to(pc) < 190.0:
+			if p.distance_to(pc) < 190.0 or p.distance_to(bench) < 130.0:
 				continue
 			cyl(p, 16.0, 0.5, _c("6a5238"))
 			cyl(p, rng.randf_range(80, 120), 0.36, _c("56703c").darkened(rng.randf() * 0.2), 0.4)
 	cyl(pc, 230.0, 0.06, _c("a69c88"))
 	cyl(pc, 196.0, 0.02, _c("48686a"), 0.055)
-	box(f + Vector2(-s * 170.0, 210.0), Vector2(110, 32), 0.2, _c("8a6440"), 0.2)
+	box(bench, Vector2(110, 32), 0.2, _c("8a6440"), 0.2)
 	for k in 26:
 		cyl(f + Vector2(rng.randf_range(-600, 600), rng.randf_range(110, 700)), rng.randf_range(10, 16), 0.07, _c(["c8b03c", "b8584a", "d8d4c8"][k % 3]))
 
@@ -408,7 +408,6 @@ func _garden() -> void:
 ## School ground: bare sand, a running track, goal, climbing bars.
 func _school_ground() -> void:
 	var f := _front()
-	flat("sand", Rect2(-900.0, f.y - 420.0, FloorMap.SIZE.x + 1800.0, 1500.0))
 	for k in 5:
 		flat("paint", Rect2(f.x - 800.0, f.y + 90.0 + k * 56.0, 1600.0, 5.0))
 	flat("paint", Rect2(f.x - 90.0, f.y + 90.0, 8.0, 224.0))
@@ -453,7 +452,7 @@ func _underground() -> void:
 	var half := 345.0
 	var top := f.y - 324.0
 	var bottom := f.y + 620.0
-	var key := "walk" if card in ["subway", "arcade"] else ("wet" if card == "sewer" else "slab")
+	var key := "walk" if card in ["subway", "arcade", "cinema", "sauna", "lab"] else ("wet" if card == "sewer" else "slab")
 	flat(key, Rect2(f.x - half, top, half * 2.0, bottom - top))
 	var wall := MapLook.color("wall") if day else _c("5a5a5a")
 	var rim := MapLook.color("rim")
@@ -502,8 +501,72 @@ func _underground() -> void:
 				flat("paint", Rect2(f.x - 5.0, f.y + 90.0 + k * 160.0, 10.0, 80.0))
 				for s2 in [-1.0, 1.0]:
 					flat("paint", Rect2(f.x + s2 * 11.0 - 18.0, f.y + 98.0 + k * 160.0, 36.0, 8.0), s2 * 0.8)
+		"cinema":
+			# Lobby: a red runner between rope posts, snack counters, a ticket booth.
+			box(f + Vector2(0, 250.0), Vector2(150, 400), 0.006, _c("7c2420"))
+			for side in [-1.0, 1.0]:
+				for k in 5:
+					var p := f + Vector2(side * 92.0, 100.0 + k * 56.0)
+					cyl(p, 24.0, 0.03, _c("a8863c"))
+					cyl(p, 9.0, 0.36, _c("c8a24a"))
+					if k < 4:
+						box(p + Vector2(0, 28.0), Vector2(6, 48), 0.03, _c("a02c28"), 0.0, 0.28)
+				box(f + Vector2(side * 185.0, 170.0), Vector2(60, 190), 0.36, _c("5a3a2c"))
+				box(f + Vector2(side * 185.0, 170.0), Vector2(46, 176), 0.02, _c("d8c8a4"), 0.0, 0.36)
+				for k in 3:
+					box(f + Vector2(side * 185.0, 110.0 + k * 58.0), Vector2(26, 26), 0.16, _c(["c23a2c", "e0c050", "d8d4c8"][k]), 0.0, 0.38)
+		"sauna":
+			# Changing hall: lockers on both sides, plank benches, a round bath.
+			for side in [-1.0, 1.0]:
+				for k in 5:
+					box(f + Vector2(side * 205.0, 100.0 + k * 50.0), Vector2(44, 47), 0.52, _c("9c6c40").darkened(0.06 * (k % 2)))
+				box(f + Vector2(side * 135.0, 180.0), Vector2(32, 170), 0.18, _c("b88a58"))
+			cyl(f + Vector2(0, 180.0), 180.0, 0.16, _c("a89c8c"))
+			cyl(f + Vector2(0, 180.0), 148.0, 0.01, _c("4f8a92"), 0.16)
+			for k in 4:
+				box(f + Vector2(-60.0 + k * 40.0, 300.0 + 8.0 * (k % 2)), Vector2(28, 20), 0.05, _c(["d8d4c8", "c8925a", "d8d4c8", "7ca0a4"][k]), 0.2 * k)
+		"lab":
+			# Clean lock: glass booths, sample tanks, a marked ring on the floor.
+			for k in 24:
+				var a := TAU * k / 24.0
+				if k % 2 == 0:
+					flat("yellow", Rect2(f + Vector2(0, 180.0) + Vector2.from_angle(a) * 92.0 - Vector2(4, 11), Vector2(8, 22)), a)
+			box(f + Vector2(0, 180.0), Vector2(70, 120), 0.24, _c("c8d0d0"))
+			box(f + Vector2(0, 180.0), Vector2(58, 106), 0.03, _c("8fb0b0"), 0.0, 0.24)
+			for side in [-1.0, 1.0]:
+				for k in 3:
+					var p := f + Vector2(side * 190.0, 110.0 + k * 84.0)
+					cyl(p, 66.0, 0.1, _c("7c868a"))
+					cyl(p, 54.0, 0.42, _c("6fa89a" if (k + int(side)) % 2 == 0 else "88a4b4"), 0.1)
+					cyl(p, 30.0, 0.05, _c("c4ccce"), 0.52)
+		"factory", "maze_store":
+			# Plant room: big tanks joined by pipes, pallets of sacks.
+			for side in [-1.0, 1.0]:
+				for k in 2:
+					var p := f + Vector2(side * 165.0, 140.0 + k * 140.0)
+					cyl(p, 124.0, 0.5, _c("7c8a86" if side < 0 else "8a6a4c"))
+					cyl(p, 96.0, 0.04, _c("98a4a0" if side < 0 else "a4825e"), 0.5)
+					cyl(p, 26.0, 0.06, _c("4c5250"), 0.54)
+				box(f + Vector2(side * 165.0, 210.0), Vector2(16, 30), 0.12, _c("b08a30"), 0.0, 0.2)
+			box(f + Vector2(0, 140.0), Vector2(206, 16), 0.12, _c("b08a30"), 0.0, 0.2)
+			for k in 2:
+				var p := f + Vector2(-30.0 + k * 60.0, 230.0 + k * 40.0)
+				box(p, Vector2(76, 60), 0.05, _c("8a6a44"), 0.1 - k * 0.25)
+				box(p, Vector2(64, 50), 0.18, _c("b4a68a"), 0.1 - k * 0.25, 0.05)
+		"prison":
+			# Holding cage: bars on both sides, a search table, a yellow line.
+			flat("yellow", Rect2(f.x - 230.0, f.y + 86.0, 460.0, 8.0))
+			for side in [-1.0, 1.0]:
+				for k in 13:
+					box(f + Vector2(side * 110.0, 110.0 + k * 20.0), Vector2(7, 7), 0.6, _c("8a9298"))
+				for h in [0.3, 0.58]:
+					box(f + Vector2(side * 110.0, 230.0), Vector2(9, 250), 0.03, _c("8a9298"), 0.0, h)
+				for k in 3:
+					box(f + Vector2(side * 180.0, 140.0 + k * 84.0), Vector2(92, 34), 0.2, _c("6c5a44"))
+			box(f + Vector2(0, 190.0), Vector2(130, 60), 0.3, _c("70787c"))
+			box(f + Vector2(-20, 190.0), Vector2(44, 32), 0.1, _c("4a5a6a"), 0.2, 0.3)
 		_:
-			# Bunker and plant levels: a blast door pushed aside, crates, drums.
+			# Bunker: a blast door pushed aside, crates, drums.
 			for k in 12:
 				flat("yellow", Rect2(f.x - 230.0 + k * 40.0, f.y + 60.0, 26.0, 14.0), -0.6)
 			var dc := f + Vector2(-60.0, 230.0)
@@ -733,6 +796,13 @@ func _debris(c: Vector2, n: int) -> void:
 		box(q, Vector2(rng.randf_range(10, 30), rng.randf_range(8, 22)), rng.randf_range(0.04, 0.16), col.darkened(rng.randf() * 0.3), rng.randf() * TAU)
 
 
+## What the camp's outer line is made of: what lay around in such a place.
+func _line_style() -> String:
+	if FloorMap.FRONT == "under":
+		return str({"sauna": "alley", "arcade": "alley", "cinema": "street", "bunker": "street", "prison": "ground", "mart": "carpark"}.get(FloorMap.CARD, "under"))
+	return FloorMap.FRONT
+
+
 ## The camp's line: something heavy across the front and down the sides,
 ## made of what this place has to hand (barriers, planters, crates, hedges,
 ## water-filled road barriers, steel plates).
@@ -744,7 +814,7 @@ func _camp_line() -> void:
 	while x + 110.0 <= y.end.x:
 		var c := Vector2(x + 55.0, y.end.y + 20.0)
 		var tilt := rng.randf_range(-0.06, 0.06)
-		match FloorMap.FRONT:
+		match _line_style():
 			"plaza":
 				# Long stone planters.
 				box(c, Vector2(110, 32), 0.24, _c("b8ad98"), tilt)
@@ -786,7 +856,7 @@ func _camp_line() -> void:
 
 func _side_line(x: float, y: Rect2) -> void:
 	var yy := y.position.y + 30.0
-	match FloorMap.FRONT:
+	match _line_style():
 		"garden", "plaza":
 			while yy < y.end.y + 20.0:
 				box(Vector2(x, yy + 22.0), Vector2(34, 48), 0.3, _c("4f6a37").darkened(rng.randf() * 0.15))
@@ -981,10 +1051,9 @@ func _commit() -> void:
 		"stain": [v._room_mat(blot, Color(0.1, 0.09, 0.08, 0.7)), -0.005, 0.0],
 		"litter": [v._room_mat(null, _c("ddd8cc")), -0.003, 0.0],
 		"pit": [v._room_mat(blot, _c("4a3f30")), -0.002, 0.0],
-		"grass": [v._room_mat(v._floor_texture("concrete"), _c("6f7d4a")), 0.004 if FloorMap.FRONT != "garden" else -0.012, 1.5],
+		"grass": [v._room_mat(v._floor_texture("concrete"), _c("6f7d4a")), 0.004, 1.5],
 		"band": [v._room_mat(tex_walk, _c("d6ccb6")), -0.0055, 1.0],
 		"slab": [v._room_mat(v._floor_texture("concrete"), MapLook.yard()[1] if day else _c("55555a")), -0.008, 2.6],
-		"sand": [v._room_mat(v._floor_texture("dirt"), Color("c09c6c") if day else _c("55555a")), -0.008, 2.0],
 		"wet": [v._room_mat(v._floor_texture("wetstone"), MapLook.yard()[1] if day else _c("4a4e48")), -0.008, 1.6],
 		"water": [v._room_mat(blot, Color(0.13, 0.15, 0.1) if day else Color(0.08, 0.1, 0.1)), -0.004, 6.0],
 	}

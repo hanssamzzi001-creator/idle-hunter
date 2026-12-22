@@ -336,7 +336,8 @@ static func use_card(card: Dictionary, stage: int) -> bool:
 	CARD = card["id"]
 	LOOK = card["look"]
 	LIGHT = card["light"]
-	FRONT = c["front"]
+	# Below ground there is no street, garden or rail yard to stand in.
+	FRONT = "under" if basement(stage) > 0 else str(c["front"])
 	return changed
 
 

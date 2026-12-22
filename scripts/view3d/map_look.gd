@@ -98,6 +98,9 @@ static func yard() -> Array:
 				return ["wetstone", floor_color("wetstone")]
 			if FloorMap.CARD in ["subway", "arcade"]:
 				return ["terrazzo", floor_color("terrazzo")]
+			var kind := str({"cinema": "carpet", "sauna": "clay", "lab": "epoxy"}.get(FloorMap.CARD, ""))
+			if kind != "":
+				return [kind, floor_color(kind)]
 			return ["concrete", floor_color("concrete").darkened(0.1)]
 	return ["concrete", Color("8a8478")]
 

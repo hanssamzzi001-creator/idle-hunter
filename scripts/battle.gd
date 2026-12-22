@@ -316,7 +316,7 @@ func _new_floor() -> void:
 		new_map = FloorMap.use_card({
 			"id": id, "salt": int(args[args.find("salt") + 1]) if "salt" in args else 1,
 			"look": args[args.find("look") + 1] if "look" in args else looks[0],
-			"light": args[args.find("light") + 1] if "light" in args else ("lamps" if MapDeck.info(id)["front"] == "under" else "noon"),
+			"light": args[args.find("light") + 1] if "light" in args else ("lamps" if MapDeck.info(id)["front"] == "under" or FloorMap.basement(stage) > 0 else "noon"),
 		}, stage)
 	else:
 		new_map = FloorMap.use_card(MapDeck.deal(stage, _rng), stage)
