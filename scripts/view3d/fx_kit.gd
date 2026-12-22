@@ -149,6 +149,9 @@ static func floor_mat(tex: Texture2D) -> StandardMaterial3D:
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.albedo_texture = tex
 	m.roughness = 0.35
+	# The sun's wall shadow is a hard dark band along the walls; shadowed
+	# blood went near-black there with the band's straight edges.
+	m.disable_receive_shadows = true
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return m
 
