@@ -122,6 +122,17 @@ func _test_offline() -> void:
 	check(day["seconds"] == Balance.OFFLINE_MAX_SEC, "offline seconds capped")
 	var none: Dictionary = st.offline_reward(-50)
 	check(none["xp"] == 0.0, "negative elapsed gives nothing")
+	# An unclaimed reward is kept and grows, and survives a save/load.
+	st.stage = 20
+	st.last_save_unix = int(Time.get_unix_time_from_system()) - 3600
+	st.check_offline()
+	var first: float = st.pending_offline.get("gold", 0.0)
+	st.check_offline()
+	check(float(st.pending_offline.get("gold", 0.0)) >= first and first > 0.0, "unclaimed offline reward is not replaced")
+	var back := _new_state()
+	back.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
+	check(int(back.pending_offline.get("seconds", 0)) == int(st.pending_offline["seconds"]), "unclaimed offline reward is saved")
+	back.free()
 	st.free()
 
 

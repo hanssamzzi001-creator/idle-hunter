@@ -37,7 +37,7 @@ func _ready() -> void:
 	_edge.stretch_mode = TextureRect.STRETCH_SCALE
 	# Below the top status bar, so the stage and gold stay clean.
 	_edge.position = Vector2(0, Battle.AREA_TOP)
-	_edge.size = Vector2(720, 1280 - Battle.AREA_TOP)
+	_edge.size = Vector2(720, 1280 + UiKit.EXTRA_H - Battle.AREA_TOP)
 	_edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_edge.visible = false
 	add_child(_edge)
@@ -143,6 +143,7 @@ func _show_card() -> void:
 	_hide_card()
 	Sfx.play("drop")
 	var dim := ColorRect.new()
+	dim.add_to_group("ui_dim")
 	dim.color = Color(0, 0, 0, 0.62)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP

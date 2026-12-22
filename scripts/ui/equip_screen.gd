@@ -298,9 +298,22 @@ static func _score(it: Dictionary) -> float:
 	var slot := str(it["kind"])
 	var was := int(gs.worn.get(slot, -1))
 	var suit := gs.suit
+	# A gun taken in hand gets 강화 계승: score it with the carried level.
+	var keep_lv := int(it["level"])
+	var keep_parts: Variant = it.get("parts")
+	if slot == "gun":
+		var c := gs.carried(it)
+		it["level"] = int(c["level"])
+		it["parts"] = c["parts"]
 	gs.worn[slot] = int(it["id"])
 	gs._sync_equip()
 	var p := gs.power()
+	if slot == "gun":
+		it["level"] = keep_lv
+		if keep_parts == null:
+			it.erase("parts")
+		else:
+			it["parts"] = keep_parts
 	gs.worn[slot] = was
 	gs.suit = suit  # a tie keeps the current look: put it back first
 	gs._sync_equip()

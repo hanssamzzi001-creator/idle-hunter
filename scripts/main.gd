@@ -640,6 +640,13 @@ func _process(_delta: float) -> void:
 			if sc.visible:
 				sc.refresh()
 	_fade_over_zombies(_delta)
+	var menu: bool = _screens().any(func(x: Control) -> bool: return x.visible)
+	battle.menu_open = menu
+	var cov := menu or not get_tree().get_nodes_in_group("ui_dim").is_empty()
+	if cov != battle.ui_covered:
+		battle.ui_covered = cov
+		battle._edge_arrow.queue_redraw()
+		battle._stick_draw.queue_redraw()
 	# Reload button: rounds left, "장전" while reloading (red).
 	var busy := battle.reload_left > 0.0
 	var t := "장전" if busy else "%d/%d" % [battle.ammo, battle.mag_size()]
@@ -707,6 +714,7 @@ func _on_boss_updated(boss_ratio: float, hero_ratio: float, time_left: float) ->
 ## rebirth.
 func _show_ending_popup() -> void:
 	var dim := ColorRect.new()
+	dim.add_to_group("ui_dim")
 	dim.color = Color(0, 0, 0, 0.75)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
@@ -759,8 +767,16 @@ func _show_ending_popup() -> void:
 
 # --- Offline reward popup --------------------------------------------------
 
+var _offline_dim: Control
+
+
 func _show_offline_popup(seconds: int, xp_gain: float, gold_gain: float) -> void:
+	# A newer check replaces the open popup (the reward itself has grown).
+	if _offline_dim and is_instance_valid(_offline_dim):
+		_offline_dim.queue_free()
 	var dim := ColorRect.new()
+	dim.add_to_group("ui_dim")
+	_offline_dim = dim
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
@@ -783,7 +799,13 @@ func _show_offline_popup(seconds: int, xp_gain: float, gold_gain: float) -> void
 	when.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(when)
 	var gains := Label.new()
-	gains.text = "경험치 +%s\n골드 +%s" % [Balance.format_num(xp_gain), Balance.format_num(gold_gain)]
+	# Shown with the rebirth bonus, as add_rewards pays it, and with scrap.
+	var xp_show := xp_gain * (1.0 + GameState.rebirth_bonus("exp"))
+	var gold_show := gold_gain * (1.0 + GameState.rebirth_bonus("gold"))
+	var scrap_show := int(GameState.pending_offline.get("scrap", 0))
+	gains.text = "경험치 +%s\n골드 +%s" % [Balance.format_num(xp_show), Balance.format_num(gold_show)]
+	if scrap_show > 0:
+		gains.text += "\n고철 +%d" % scrap_show
 	gains.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	gains.add_theme_color_override("font_color", GOLD)
 	col.add_child(gains)

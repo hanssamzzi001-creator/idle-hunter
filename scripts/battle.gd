@@ -132,6 +132,12 @@ var _range_ring: Node2D
 var _lock_mark: Node2D
 var _lock_lost := 0.0
 var _edge_arrow: Node2D
+## Set by the main screen each frame: a menu is open (pauses the
+## crossroads auto-pick so its card is not decided unseen) / any menu or
+## popup covers the field (the edge arrow and the stick are not drawn
+## over it; both are top_level for the camera shake).
+var menu_open := false
+var ui_covered := false
 var _flee_debug := "flee" in OS.get_cmdline_user_args()
 var _flee_t := 0.0
 ## True while the laser sight lies on the target (the gun may fire).
@@ -444,7 +450,36 @@ var _told_kinds := {}
 var _banners: VBoxContainer
 
 
-func announce(text: String, color: Color) -> void:
+## One line at a time; lines that arrive while one shows wait their turn
+## (bug sweep 12-22: a boss drop or "포위 돌파!" was replaced the same frame).
+var _banner_queue: Array = []
+var _banner_on: Label
+
+
+## urgent: shown at once (the wake-up countdown is timed), dropping the
+## line on screen and anything still waiting.
+func announce(text: String, color: Color, urgent := false) -> void:
+	if urgent:
+		_banner_queue.clear()
+		if _banner_on and is_instance_valid(_banner_on):
+			_banner_on.queue_free()
+		_banner_on = null
+		_show_banner(text, color)
+		return
+	if _banner_on and is_instance_valid(_banner_on):
+		if _banner_on.text == text:
+			return
+		for q in _banner_queue:
+			if q[0] == text:
+				return
+		_banner_queue.append([text, color])
+		if _banner_queue.size() > 3:
+			_banner_queue.pop_front()
+		return
+	_show_banner(text, color)
+
+
+func _show_banner(text: String, color: Color) -> void:
 	if _banners == null:
 		_banners = VBoxContainer.new()
 		_banners.alignment = BoxContainer.ALIGNMENT_BEGIN
@@ -477,11 +512,33 @@ func announce(text: String, color: Color) -> void:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.size_flags_horizontal = Control.SIZE_FILL
 	l.modulate.a = 0.0
+	_banner_on = l
 	var t := l.create_tween()
 	t.tween_property(l, "modulate:a", 1.0, 0.12)
-	t.tween_interval(1.7)
+	t.tween_interval(1.1)
+	t.tween_callback(_banner_mid.bind(l))
+
+
+## After a short read: the next waiting line, or a slower fade-out.
+func _banner_mid(l: Label) -> void:
+	if not is_instance_valid(l):
+		return
+	if not _banner_queue.is_empty():
+		l.queue_free()
+		_banner_on = null
+		var n: Array = _banner_queue.pop_front()
+		_show_banner(n[0], n[1])
+		return
+	var t := l.create_tween()
+	t.tween_interval(0.6)
 	t.tween_property(l, "modulate:a", 0.0, 0.35)
-	t.tween_callback(l.queue_free)
+	t.tween_callback(func() -> void:
+		l.queue_free()
+		if _banner_on == l:
+			_banner_on = null
+		if not _banner_queue.is_empty():
+			var n: Array = _banner_queue.pop_front()
+			_show_banner(n[0], n[1]))
 
 
 func _scr(p: Vector2) -> Vector2:
@@ -626,10 +683,10 @@ func _process_grace(delta: float) -> void:
 		_grace_shown = n
 		# A whole line, not a bare digit: a lone "3" in its dark box sat
 		# over the zombies like a square stuck on a body (이드 2026-12-22).
-		announce("%d초 뒤 좀비가 깨어난다" % n, Color("e8e8e8"))
+		announce("%d초 뒤 좀비가 깨어난다" % n, Color("e8e8e8"), true)
 	elif n == 0 and _grace_shown != 0:
 		_grace_shown = 0
-		announce("좀비가 깨어난다", Color("ff3a40"))
+		announce("좀비가 깨어난다", Color("ff3a40"), true)
 
 
 func _wake_zombies(delta: float) -> void:
@@ -1875,6 +1932,8 @@ func _draw_range() -> void:
 
 
 func _draw_stick() -> void:
+	if ui_covered:
+		return
 	var o := UiKit.STICK_CENTER
 	var a := 1.0 if _touching else 0.7
 	_stick_draw.draw_circle(o, STICK_BASE, Color(0.04, 0.04, 0.05, 0.45))
@@ -1987,6 +2046,8 @@ func _lock_holds(delta: float) -> bool:
 ## Zoomed in, a locked target at the edge of the gun's reach can be off
 ## screen: a small red arrow at the screen edge points to it.
 func _draw_edge_arrow() -> void:
+	if ui_covered:
+		return
 	var z := _target
 	if z == null or not is_instance_valid(z) or not z.alive or _hide_left > 0.0:
 		return
@@ -3256,6 +3317,8 @@ func _open_cross() -> void:
 
 
 func _process_cross(delta: float) -> void:
+	if menu_open:
+		return  # the card waits under the menu; the countdown resumes after
 	cross_left -= delta
 	if cross_left <= 0.0:
 		choose_road(Settings.cross_danger())

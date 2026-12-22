@@ -207,7 +207,8 @@ static func reward_text(r: Dictionary) -> String:
 	if r.has("hunt"):
 		parts.append("골드 사냥 %d분치" % int(r["hunt"]))
 	if r.has("scrap"):
-		parts.append("고철 +%d" % int(r["scrap"]))
+		# The amount actually paid (scaled by stage), not the base number.
+		parts.append("고철 +%d" % int(ceil(float(r["scrap"]) * Balance.scrap_per_kill(GameState.stage))))
 	return " + ".join(parts)
 
 
@@ -216,7 +217,8 @@ func grant(r: Dictionary, mult := 1.0) -> String:
 	var parts: Array = []
 	if v.has("gold"):
 		GameState.add_rewards(v["xp"], v["gold"])
-		parts.append("골드 +" + Balance.format_num(v["gold"]))
+		# add_rewards adds the rebirth gold bonus: show what was paid.
+		parts.append("골드 +" + Balance.format_num(float(v["gold"]) * (1.0 + GameState.rebirth_bonus("gold"))))
 	if v.has("scrap"):
 		GameState.scrap += int(v["scrap"])
 		parts.append("고철 +%d" % int(v["scrap"]))

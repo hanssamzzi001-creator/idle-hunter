@@ -1321,11 +1321,15 @@ func check_offline() -> void:
 	if last_save_unix <= 0:
 		return
 	var now := int(Time.get_unix_time_from_system())
-	var elapsed := now - last_save_unix
-	if elapsed < Balance.OFFLINE_MIN_SEC:
+	var elapsed := maxi(0, now - last_save_unix)
+	if elapsed < Balance.OFFLINE_MIN_SEC and pending_offline.is_empty():
 		return
-	pending_offline = offline_reward(elapsed)
+	# An unclaimed reward is kept and grows; it is never replaced by a
+	# shorter one, and it is saved so quitting with the popup open keeps it.
+	var total := elapsed + int(pending_offline.get("seconds", 0))
+	pending_offline = offline_reward(total)
 	last_save_unix = now
+	save_game()
 	offline_reward_ready.emit(int(pending_offline["seconds"]), pending_offline["xp"], pending_offline["gold"])
 
 
@@ -1364,6 +1368,7 @@ func to_dict() -> Dictionary:
 		"auto_boss": auto_boss,
 		"retry_power": retry_power,
 		"last_save_unix": last_save_unix,
+		"pending_offline": pending_offline,
 		"record": record,
 		"rebirth": rebirth,
 		"pack": pack,
@@ -1399,6 +1404,8 @@ func from_dict(d: Dictionary) -> void:
 	auto_merge = bool(d.get("auto_merge", true))
 	retry_power = float(d.get("retry_power", 0.0))
 	last_save_unix = int(d.get("last_save_unix", 0))
+	var po: Variant = d.get("pending_offline", {})
+	pending_offline = po if po is Dictionary and (po as Dictionary).has("seconds") else {}
 	_load_record(d.get("record", {}))
 	_load_rebirth(d.get("rebirth", {}))
 	pack = _new_pack()
