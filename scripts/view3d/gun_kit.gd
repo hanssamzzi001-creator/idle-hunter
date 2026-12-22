@@ -179,7 +179,9 @@ static func _rifle(grade: int) -> Node3D:
 			# Upgraded AK: black polymer, curved polymer magazine, side-rail
 			# red dot, slant muzzle brake.
 			_base(root, "ak47_nomag", 2)
-			slab(root, PackedVector2Array([Vector2(0.17, -0.05), Vector2(0.1, -0.05), Vector2(0.04, -0.21), Vector2(0.12, -0.235)]), 0.03, _mat(Color("2a2420"), 0.7))
+			# Banana curve from the receiver (a straight plank read as a loose
+			# black plate in close-up).
+			slab(root, PackedVector2Array([Vector2(0.17, -0.03), Vector2(0.1, -0.03), Vector2(0.088, -0.09), Vector2(0.066, -0.145), Vector2(0.035, -0.2), Vector2(0.105, -0.23), Vector2(0.135, -0.17), Vector2(0.155, -0.11)]), 0.03, _mat(Color("3a3430"), 0.55))
 			box(root, Vector3(0.03, 0.025, 0.05), steel, Vector3(0, 0.04, 0.17))
 			tube(root, 0.016, 0.018, 0.045, poly, 0.19, 0.066)
 			_add(root, _disc(0.013), _mat(Color("ff3030"), 0.1), Vector3(0, 0.066, 0.145), Vector3(PI / 2, 0, 0))
