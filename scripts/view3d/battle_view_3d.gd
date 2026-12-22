@@ -41,7 +41,7 @@ var _arm_aim: ArmAim
 ## Debug "-- standidle": keep the standing idle pose (to check the gun).
 ## 0 kneeling/aiming .. 1 standing idle (gun carried low-ready).
 var _stand := 0.0
-const AIM_PITCH_DOWN := 0.3
+const AIM_PITCH_DOWN := 0.5
 const AIM_PITCH_UP := 0.3
 const AIM_SWING := 0.7  # rad the muzzle may point off the body's facing
 const STAND_TURN := 0.9  # rad the muzzle turns toward the left hand when standing
@@ -243,6 +243,10 @@ func _sync_laser(end3d: Vector3) -> void:
 		hero3d.get_parent().add_child(_laser_dot)
 	var from := _gun_tip.global_position
 	var v := end3d - from
+	# Straight out of the barrel: the gun's aim is clamped (butt in the
+	# shoulder), and a beam drawn to the target bent at the muzzle.
+	v = -_gun.global_basis.z.normalized() * v.length()
+	end3d = from + v
 	# Only while the gun is on a zombie it can see (not into empty rooms).
 	# Only while the gun is on a live zombie: on a dying one the dot stayed
 	# on its chest as a glowing red patch (이드 2026-12-22).
@@ -1844,18 +1848,24 @@ var _suit := ""
 
 ## Real CC0 gun models (tools/pack_guns.gd) per type: [back end z, muzzle
 ## z] in meters on a 1.85 m person for the type's reference model. Rifle,
-## pistol, SMG and shotgun use GunKit (a different design per grade); the
-## sniper keeps its one model. Other types keep the built shapes below.
+## every type uses GunKit (a different design per grade); the reference
+## model only sets the scale. Optional 4th value: longest gun allowed, as
+## a multiple of the reference length (default 1.2).
 ## Seen from the top camera a true-size gun is a hairline, so it is drawn
 ## thicker; its LENGTH stays real (it was 1.37x, which pushed the stock
 ## through the body).
 const GUN_READ_SCALE := Vector3(1.95, 1.7, 1.0)
+const BULKY_GUNS := ["lmg", "flame", "gl"]
+const BULKY_READ_SCALE := Vector3(1.5, 1.3, 1.0)
 const REAL_GUNS := {
 	"rifle": ["m4a1", 0.33, -0.68],
 	"pistol": ["makarov", -0.27, -0.42],
 	"smg": ["grease", 0.13, -0.51],
 	"shotgun": ["pump", 0.32, -0.7],
 	"sniper": ["sniper", 0.38, -0.84],
+	"lmg": ["m4a1", 0.33, -0.68],
+	"flame": ["m4a1", 0.33, -0.68],
+	"gl": ["makarov", -0.27, -0.42, 2.6],
 }
 
 
@@ -1875,29 +1885,31 @@ func _real_gun() -> float:
 	var gg := clampi(GameState.gun_grade(GameState.weapon), 0, 8)
 	var node: Node3D
 	var muzzle := rb.position.z
-	if GameState.weapon == "sniper":
-		var mi := MeshInstance3D.new()
-		mi.mesh = ref
-		mi.position.x = -rb.get_center().x
-		node = Node3D.new()
-		node.add_child(mi)
-	else:
-		node = GunKit.build(GameState.weapon, gg)
-		muzzle = float(node.get_meta("muzzle", muzzle))
+	node = GunKit.build(GameState.weapon, gg)
+	muzzle = float(node.get_meta("muzzle", muzzle))
 	# Back end at the shoulder, receiver top at 8 cm.
-	var back := rb.end.z
+	var back := -INF
 	for c in node.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		back = maxf(back, (mi.transform * mi.get_aabb()).end.z)
 	# Long builds (marksman barrel, suppressor) shrink a little so the gun
 	# stays at most 1.2x the reference length in the hands.
-	sc = minf(sc, (float(r[1]) - float(r[2])) * 1.2 / maxf(back - muzzle, 0.01))
+	var cap: float = r[3] if r.size() > 3 else 1.2
+	sc = minf(sc, (float(r[1]) - float(r[2])) * cap / maxf(back - muzzle, 0.01))
 	# Seen from above a true-to-scale gun is a hairline that seems to grow
 	# out of the head (이드 2026-12-22): fatten it for reading, length almost
 	# real so the hands still meet the grips.
 	var fat := GUN_READ_SCALE
+	if GameState.weapon in BULKY_GUNS:
+		# Drums, tanks and ammo boxes are already wide: drawn as thick as a
+		# rifle they turned into blocks bigger than the chest.
+		fat = BULKY_READ_SCALE
 	node.scale = Vector3(sc * fat.x, sc * fat.y, sc * fat.z)
 	node.position = Vector3(0, 0.08 - rb.end.y * sc * fat.y, float(r[1]) - back * sc * fat.z)
+	if node.has_meta("grip_z"):
+		# Held like a pistol: the model's grip lands on the hand's grip.
+		var g: Array = GRIPS[GameState.weapon]
+		node.position.z = (g[0] as Vector3).z - float(node.get_meta("grip_z")) * sc * fat.z
 	_gun.add_child(node)
 	return node.position.z + muzzle * sc * fat.z
 
@@ -2804,9 +2816,16 @@ func _sync_zombies(delta: float) -> void:
 			_zombies.erase(id)
 			c.set_flash(0.0)
 			_drop_parts(c)
-			c.play("death" if randf() < 0.5 else "death2", 0.12, 1.3)
+			var prone := z.kind == "crawler"
+			if prone:
+				# Already on the floor: the standing death clips lifted it
+				# up to fall again. It stops where it lies and rolls a
+				# little onto its side.
+				c.play("crawl", 0.1, 0.0)
+			else:
+				c.play("death" if randf() < 0.5 else "death2", 0.12, 1.3)
 			_splatter(c.position, z.is_boss, c.position - hero3d.position)
-			_dying.append({"c": c, "t": 0.0})
+			_dying.append({"c": c, "t": 0.0, "prone": prone, "roll": c.rotation.z})
 		else:
 			# Leaving (the boss fight was lost or the survivor fell).
 			c.rotation.y = lerp_angle(c.rotation.y, PI, minf(delta * 8.0, 1.0))
@@ -2818,6 +2837,8 @@ func _sync_zombies(delta: float) -> void:
 	for d in _dying.duplicate():
 		d["t"] += delta
 		var c: Character3D = d["c"]
+		if d.get("prone", false):
+			c.rotation.z = float(d["roll"]) + 0.35 * smoothstep(0.0, 0.35, d["t"])
 		if d["t"] > CORPSE_TIME - 0.8:
 			c.position.y -= delta * 1.2
 		if d["t"] > CORPSE_TIME:
@@ -2905,6 +2926,7 @@ func _pose_sample(skel: Skeleton3D) -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	_sync_shields()
 	camera.position = _cam_home + _gx * battle.scroll.x + _gy * battle.scroll.y
 	if "overview" in OS.get_cmdline_user_args():
 		_overview()
@@ -3028,6 +3050,43 @@ func _bone_part(c: Character3D, bone: String, mesh: Mesh, mat: Material, off: Ve
 	return mi
 
 
+## The riot shield is held up in front by the left hand. On the chest it
+## followed the zombie's forward lean and lay almost flat at the waist.
+## It hangs off the hand but keeps upright and faces where the body
+## faces, so the arm swing moves it without tipping it over.
+func _shield_part(c: Character3D, mesh: Mesh, mat: Material, up: float) -> MeshInstance3D:
+	var mi := _bone_part(c, "mixamorig_LeftHand", mesh, mat, Vector3.ZERO)
+	if mi == null:
+		return null
+	mi.set_meta("shield_up", up)
+	mi.set_meta("shield_c", c)
+	_shields.append(mi)
+	return mi
+
+
+var _shields: Array[MeshInstance3D] = []
+
+
+## Each frame: the shield's centre just ahead of the left hand, its face
+## turned to the body's forward and standing upright.
+func _sync_shields() -> void:
+	for mi in _shields.duplicate():
+		if not is_instance_valid(mi) or not mi.is_inside_tree():
+			_shields.erase(mi)
+			continue
+		var c := mi.get_meta("shield_c") as Character3D
+		if c == null or not is_instance_valid(c):
+			continue
+		var k := c.height / 1.8
+		var hand := (mi.get_parent() as Node3D).global_position
+		var fwd := Vector3(c.global_basis.z.x, 0, c.global_basis.z.z).normalized()
+		var side := Vector3.UP.cross(fwd)
+		var sc: Vector3 = mi.global_basis.get_scale()
+		# Box thin along x: x = forward, y = up, z = across.
+		mi.global_basis = Basis(fwd, Vector3.UP, -side).scaled(sc)
+		mi.global_position = hand + fwd * 0.06 * k - side * 0.12 * k + Vector3.UP * (float(mi.get_meta("shield_up")) - 0.05) * k
+
+
 static var _meshes := {}
 
 
@@ -3133,8 +3192,8 @@ func _add_kind_parts(c: Character3D, z: Zombie) -> void:
 			_bone_part(c, "mixamorig_Head", _box_mesh(Vector3(0.2, 0.1, 0.02)), _part_mat("visor", Color(0.43, 0.66, 1.0, 0.5), Color("6fa8ff"), 0.6), Vector3(0, 0.07, 0.11))
 			# Shield and its stripe ride the chest; hidden on death (_drop_parts).
 			c.set_meta("drop", [
-				_bone_part(c, "mixamorig_Spine2", _box_mesh(Vector3(0.5, 0.7, 0.04)), _part_mat("shield", Color("1f2b3a"), Color.BLACK, 0.0, 0.4), Vector3(0, -0.15, 0.3)),
-				_bone_part(c, "mixamorig_Spine2", _box_mesh(Vector3(0.36, 0.06, 0.045)), _glow_mat(Color("ffe14a")), Vector3(0, 0.08, 0.32))])
+				_shield_part(c, _box_mesh(Vector3(0.04, 0.7, 0.5)), _part_mat("shield", Color("1f2b3a"), Color.BLACK, 0.0, 0.4), 0.0),
+				_shield_part(c, _box_mesh(Vector3(0.045, 0.06, 0.36)), _glow_mat(Color("ffe14a")), 0.2)])
 		"leaper":
 			var cm := CylinderMesh.new()
 			cm.top_radius = 0.0

@@ -4,15 +4,18 @@ extends SceneTree
 ## Needs a GPU context:
 ##   xvfb-run godot --path . --rendering-driver opengl3 -s res://tools/render_gun_icons.gd [-- kind=rifle]
 
-const KINDS := ["rifle", "pistol", "smg", "shotgun"]
+const KINDS := ["rifle", "pistol", "smg", "shotgun", "lmg", "sniper", "flame", "gl"]
 const SIZE := Vector2i(640, 256)
 
 
 func _init() -> void:
 	var only := ""
+	var out := "res://assets/ui/gear"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("kind="):
 			only = a.substr(5)
+		if a.begins_with("out="):
+			out = a.substr(4)
 	var vp := SubViewport.new()
 	vp.size = SIZE
 	vp.transparent_bg = true
@@ -60,7 +63,7 @@ func _init() -> void:
 			for k in 4:
 				await process_frame
 			var img := vp.get_texture().get_image()
-			img.save_png("res://assets/ui/gear/%s_g%d.png" % [kind, g])
+			img.save_png("%s/%s_g%d.png" % [out, kind, g])
 			gun.queue_free()
 			await process_frame
 	quit()
