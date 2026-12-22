@@ -184,9 +184,27 @@ func carried(it: Dictionary) -> Dictionary:
 	return out
 
 
+## Carried levels and part levels are free, so they are recorded on the
+## item ("free_lv", "free_scrap", "free_parts") and left out of every scrap
+## payback (salvage, merge refund); else taking a gun in hand and breaking
+## it down minted scrap (bug hunt 2026-12-22: 11 -> 104 scrap).
 func _carry_into(it: Dictionary) -> void:
 	var c := carried(it)
-	it["level"] = int(c["level"])
+	var lv := int(it["level"])
+	var to := int(c["level"])
+	if to > lv:
+		var fs := 0
+		for l in range(lv, to):
+			fs += Balance.item_scrap(l)
+		it["free_lv"] = int(it.get("free_lv", 0)) + to - lv
+		it["free_scrap"] = int(it.get("free_scrap", 0)) + fs
+	var old := gun_parts(it)
+	var gained := 0
+	for p in Balance.GUN_PARTS:
+		gained += maxi(int(c["parts"][p]) - int(old[p]), 0)
+	if gained > 0:
+		it["free_parts"] = int(it.get("free_parts", 0)) + gained
+	it["level"] = to
 	it["parts"] = c["parts"]
 
 
@@ -424,7 +442,7 @@ static func level_refund(it: Dictionary) -> int:
 	var t := 0
 	for l in range(1, int(it["level"])):
 		t += Balance.item_scrap(l)
-	return t
+	return maxi(t - int(it.get("free_scrap", 0)), 0)
 
 
 ## The base goes up a grade, keeping its options and level: a new option
@@ -440,8 +458,13 @@ func merge(base_id: int, mats: Array) -> Dictionary:
 		if base["kind"] == "gun":
 			# The merged gun keeps the best of each part among the three.
 			var mp := gun_parts(mi)
+			var got := 0
 			for p in Balance.GUN_PARTS:
+				got += maxi(int(mp[p]) - int(base["parts"][p]), 0)
 				base["parts"][p] = maxi(int(base["parts"][p]), int(mp[p]))
+			# Parts taken over in a merge were not paid on this gun.
+			if got > 0:
+				base["free_parts"] = int(base.get("free_parts", 0)) + got
 		refund += level_refund(mi)
 		items.erase(mi)
 	scrap += refund
@@ -570,7 +593,7 @@ static func parts_salvage(it: Dictionary) -> int:
 	var parts := gun_parts(it)
 	for p in Balance.GUN_PARTS:
 		t += int(parts[p])
-	return t / 2
+	return maxi(t - int(it.get("free_parts", 0)), 0) / 2
 
 
 func salvage(id: int) -> bool:
@@ -578,7 +601,7 @@ func salvage(id: int) -> bool:
 	if it.is_empty() or is_worn(id):
 		return false
 	items.erase(it)
-	scrap += Balance.salvage_scrap(int(it["grade"]), int(it["level"])) + parts_salvage(it)
+	scrap += Balance.salvage_scrap(int(it["grade"]), maxi(int(it["level"]) - int(it.get("free_lv", 0)), 1)) + parts_salvage(it)
 	changed.emit()
 	return true
 
@@ -1423,6 +1446,9 @@ func _load_items(d: Dictionary, old_set := "assault") -> void:
 				if rp is Dictionary:
 					for p in Balance.GUN_PARTS:
 						it["parts"][p] = clampi(int(rp.get(p, 0)), 0, Balance.EQUIP_MAX_LEVEL)
+				for k in ["free_lv", "free_scrap", "free_parts"]:
+					if raw.has(k):
+						it[k] = maxi(int(raw[k]), 0)
 			items.append(it)
 			_next_id = maxi(_next_id, int(it["id"]) + 1)
 		var w: Dictionary = d.get("worn", {})

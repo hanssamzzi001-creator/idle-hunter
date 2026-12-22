@@ -983,6 +983,28 @@ func _test_gun_carry() -> void:
 	check(int(c["parts"]["weapon"]) == mini(27, st.part_cap(nw)) and int(c["parts"]["silencer"]) == 0, "parts carry 90% too, up to its cap")
 	st.equip_item(int(nw["id"]))
 	check(int(nw["level"]) == 27 and int(old["level"]) == 30, "taking it in hand keeps the old gun as it was")
+	# Carried levels are free: breaking the gun down pays only what was paid.
+	st.equip_item(int(old["id"]))
+	var plain: Dictionary = st.new_item("gun", "sniper", 2)
+	st.items.append(plain)
+	st.scrap = 0
+	st.salvage(int(plain["id"]))
+	var base_scrap: int = st.scrap
+	st.scrap = 0
+	st.salvage(int(nw["id"]))
+	check(st.scrap == base_scrap, "salvaging a gun only held once pays no carried levels")
+	var ids := []
+	for i in 3:
+		var m: Dictionary = st.new_item("gun", "rifle", 2)
+		st.items.append(m)
+		ids.append(int(m["id"]))
+		st.equip_item(int(m["id"]))
+		st.equip_item(int(old["id"]))
+	var r: Dictionary = st.merge(ids[0], [ids[1], ids[2]])
+	check(int(r.get("refund", -1)) == 0, "merging guns held once refunds no carried levels")
+	var keep: Dictionary = st.item_by_id(ids[0])
+	keep["level"] = int(keep["level"]) + 2
+	check(st.level_refund(keep) == Balance.item_scrap(int(keep["level"]) - 2) + Balance.item_scrap(int(keep["level"]) - 1), "levels bought after the carry still refund")
 	st.free()
 
 
