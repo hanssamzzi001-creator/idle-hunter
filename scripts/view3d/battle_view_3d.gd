@@ -2380,8 +2380,13 @@ func _add_eyes(c: Character3D, big: bool, color := Color("ff2a30")) -> void:
 func _splatter(at: Vector3, big: bool, dir := Vector3.ZERO, size := 0.0) -> void:
 	var tex := FxKit.splat(randi())
 	var mat := FxKit.floor_mat(tex)
-	var q := MeshInstance3D.new()
 	var sz := size if size > 0.0 else (randf_range(1.6, 2.0) if big else randf_range(1.0, 1.3))
+	# Keep the splat on the open floor: over a wall line or door frame it
+	# turned into a near-black block with straight edges.
+	sz = minf(sz, _open_floor_size(at))
+	if sz < 0.25:
+		return
+	var q := MeshInstance3D.new()
 	q.mesh = FxKit.quad(sz)
 	q.material_override = mat
 	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -2399,6 +2404,21 @@ func _splatter(at: Vector3, big: bool, dir := Vector3.ZERO, size := 0.0) -> void
 
 
 var _blood_y := 0.0
+
+
+## Largest splat (quad side, m) that stays off walls around at: the splat's
+## blood reaches about 0.45 of the quad from its middle.
+func _open_floor_size(at: Vector3) -> float:
+	var a := to_floor(at)
+	var mpp := absf(_px_m())
+	if mpp <= 0.0:
+		return 99.0
+	var reach := 1.2 / mpp
+	var near := reach
+	for i in 12:
+		var b := a + Vector2.from_angle(i * TAU / 12.0) * reach
+		near = minf(near, a.distance_to(FloorMap.clip(a, b)))
+	return near * mpp / 0.45
 
 
 func _sync_blood(delta: float) -> void:
