@@ -1601,37 +1601,56 @@ func _on_gear_changed() -> void:
 var _suit := ""
 
 
-## Real CC0 gun models (tools/pack_guns.gd) per type, the better one from
-## grade B: [low grade, high grade, back end z, muzzle z] in meters on a
-## 1.85 m person. Other types keep the built shapes below.
+## Real CC0 gun models (tools/pack_guns.gd) per type: [back end z, muzzle
+## z] in meters on a 1.85 m person for the type's reference model. Rifle,
+## pistol, SMG and shotgun use GunKit (a different design per grade); the
+## sniper keeps its one model. Other types keep the built shapes below.
 const REAL_GUNS := {
-	"rifle": ["ak47", "m4a1", 0.33, -0.68],
-	"pistol": ["makarov", "luger", -0.25, -0.47],
-	"smg": ["grease", "suomi", 0.13, -0.51],
-	"shotgun": ["pump", "pump", 0.32, -0.7],
-	"sniper": ["sniper", "sniper", 0.38, -0.84],
+	"rifle": ["m4a1", 0.33, -0.68],
+	"pistol": ["makarov", -0.25, -0.47],
+	"smg": ["grease", 0.13, -0.51],
+	"shotgun": ["pump", 0.32, -0.7],
+	"sniper": ["sniper", 0.38, -0.84],
 }
 
 
-## Puts the real model for the worn gun on _gun; returns the muzzle z
-## (0.0 = no model for this type).
+## Puts the worn gun's model on _gun; returns the muzzle z (0.0 = no model
+## for this type). The reference model sets the scale, so a longer design
+## (a marksman barrel, a suppressor) reaches further forward while the
+## stock stays at the shoulder.
 func _real_gun() -> float:
 	var r: Array = REAL_GUNS.get(GameState.weapon, [])
 	if r.is_empty():
 		return 0.0
-	var gg := GameState.gun_grade(GameState.weapon)
-	var mesh := load("res://assets/models/guns/%s.res" % r[1 if gg >= 4 else 0]) as Mesh
-	if mesh == null:
+	var ref := load("res://assets/models/guns/%s.res" % r[0]) as Mesh
+	if ref == null:
 		return 0.0
-	var box := mesh.get_aabb()
-	var sc: float = (float(r[2]) - float(r[3])) / box.size.z
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.scale = Vector3.ONE * sc
-	# Muzzle (the -Z end) on the tip, centred, receiver top at 8 cm.
-	mi.position = Vector3(-box.get_center().x * sc, 0.08 - box.end.y * sc, float(r[3]) - box.position.z * sc)
-	_gun.add_child(mi)
-	return float(r[3])
+	var rb := ref.get_aabb()
+	var sc: float = (float(r[1]) - float(r[2])) / rb.size.z
+	var gg := clampi(GameState.gun_grade(GameState.weapon), 0, 8)
+	var node: Node3D
+	var muzzle := rb.position.z
+	if GameState.weapon == "sniper":
+		var mi := MeshInstance3D.new()
+		mi.mesh = ref
+		mi.position.x = -rb.get_center().x
+		node = Node3D.new()
+		node.add_child(mi)
+	else:
+		node = GunKit.build(GameState.weapon, gg)
+		muzzle = float(node.get_meta("muzzle", muzzle))
+	# Back end at the shoulder, receiver top at 8 cm.
+	var back := rb.end.z
+	for c in node.find_children("*", "MeshInstance3D", true, false):
+		var mi := c as MeshInstance3D
+		back = maxf(back, (mi.transform * mi.get_aabb()).end.z)
+	# Long builds (marksman barrel, suppressor) shrink a little so the gun
+	# stays at most 1.2x the reference length in the hands.
+	sc = minf(sc, (float(r[1]) - float(r[2])) * 1.2 / maxf(back - muzzle, 0.01))
+	node.scale = Vector3.ONE * sc
+	node.position = Vector3(0, 0.08 - rb.end.y * sc, float(r[1]) - back * sc)
+	_gun.add_child(node)
+	return node.position.z + muzzle * sc
 
 
 ## Gun shape follows the equipped weapon (meters on a 1.85 m person;
