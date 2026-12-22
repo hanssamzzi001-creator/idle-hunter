@@ -155,8 +155,11 @@ func _pick_part(slot: String) -> void:
 	refresh()
 
 
+## A part tile on top also filters the bag list below to that part, so
+## the worn piece and everything owned for it show together.
 func _pick_armor(slot: String) -> void:
 	_armor_slot = slot
+	_filter[1] = slot
 	_view = -1
 	refresh()
 
@@ -743,6 +746,10 @@ func _build_chips(y: float) -> void:
 
 func _pick_filter(k: String) -> void:
 	_filter[_tab] = k
+	if _tab == 1 and k in Balance.ARMOR_PARTS:
+		# A part chip also picks that part's tile (and its worn piece).
+		_armor_slot = k
+		_view = -1
 	refresh()
 
 
