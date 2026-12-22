@@ -456,7 +456,16 @@ var _banner_queue: Array = []
 var _banner_on: Label
 
 
-func announce(text: String, color: Color) -> void:
+## urgent: shown at once (the wake-up countdown is timed), dropping the
+## line on screen and anything still waiting.
+func announce(text: String, color: Color, urgent := false) -> void:
+	if urgent:
+		_banner_queue.clear()
+		if _banner_on and is_instance_valid(_banner_on):
+			_banner_on.queue_free()
+		_banner_on = null
+		_show_banner(text, color)
+		return
 	if _banner_on and is_instance_valid(_banner_on):
 		if _banner_on.text == text:
 			return
@@ -674,10 +683,10 @@ func _process_grace(delta: float) -> void:
 		_grace_shown = n
 		# A whole line, not a bare digit: a lone "3" in its dark box sat
 		# over the zombies like a square stuck on a body (이드 2026-12-22).
-		announce("%d초 뒤 좀비가 깨어난다" % n, Color("e8e8e8"))
+		announce("%d초 뒤 좀비가 깨어난다" % n, Color("e8e8e8"), true)
 	elif n == 0 and _grace_shown != 0:
 		_grace_shown = 0
-		announce("좀비가 깨어난다", Color("ff3a40"))
+		announce("좀비가 깨어난다", Color("ff3a40"), true)
 
 
 func _wake_zombies(delta: float) -> void:

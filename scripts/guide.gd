@@ -88,8 +88,10 @@ func current() -> Dictionary:
 	if step < STEPS.size():
 		return STEPS[step]
 	# The next multiple-of-3 stage past the best so far, kept until claimed.
-	if _endless_goal <= 0:
-		_endless_goal = (GameState.max_stage / 3 + 1) * 3 + 1
+	# Picked again after a rebirth (max_stage starts over below the goal).
+	var next := (GameState.max_stage / 3 + 1) * 3 + 1
+	if _endless_goal <= 0 or _endless_goal > next:
+		_endless_goal = next
 		save()
 	return {"text": "스테이지 %s 도달", "check": "stage", "goal": _endless_goal, "reward": {"hunt": 10}}
 
