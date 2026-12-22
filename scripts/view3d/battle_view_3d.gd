@@ -38,6 +38,12 @@ var _hero_light: OmniLight3D
 var _gun_tip: Node3D
 var _gun: Node3D
 var _arm_aim: ArmAim
+## Debug "-- standidle": keep the standing idle pose (to check the gun).
+## 0 kneeling/aiming .. 1 standing idle (gun carried low-ready).
+var _stand := 0.0
+const STAND_AHEAD := 0.2  # m the gun slides forward when standing
+const STAND_DIP := 0.55  # rad the muzzle drops when standing
+var _debug_stand := "standidle" in OS.get_cmdline_user_args()
 var _gun_rest := Vector3.ZERO
 var _env: Environment
 ## The survivor's flashlight: the only real shadowed light in the scene.
@@ -118,10 +124,14 @@ func _ready() -> void:
 			close.look_at_from_position(hp + Vector3(1.2, 2.6, 2.8), hp + Vector3(0, 0.45, 0))
 		elif "front" in OS.get_cmdline_user_args():
 			close.look_at_from_position(hp + Vector3(0.8, 2.0, -1.6), hp + Vector3(0, 0.35, -0.3))
+		elif "side" in OS.get_cmdline_user_args():
+			close.look_at_from_position(hp + Vector3(5.0, 1.6, 0.0), hp + Vector3(0, 0.9, 0))
+		elif "rear" in OS.get_cmdline_user_args():
+			close.look_at_from_position(hp + Vector3(2.0, 3.0, 4.5), hp + Vector3(0, 0.9, 0))
 		else:
 			close.look_at_from_position(hp + Vector3(1.6, 2.4, 2.2), hp + Vector3(0, 0.4, -0.8))
 		close.current = true
-		if "front" in OS.get_cmdline_user_args():
+		if "front" in OS.get_cmdline_user_args() or "orbit" in OS.get_cmdline_user_args():
 			_close_cam = close
 		if "boss" in OS.get_cmdline_user_args():
 			_boss_cam = close  # "-- closeup boss": follows the final boss
@@ -170,6 +180,10 @@ func _point_gun(_yaw: float) -> void:
 	if dir.length() < 0.3:
 		dir = ground(h.position + Vector2.from_angle(h.aim_angle) * 60.0) - ground(h.position)
 	var sc := _gun.global_basis.get_scale()
+	if _stand > 0.0:
+		# Low ready while standing: muzzle down.
+		var flat := Vector3(dir.x, 0, dir.z).normalized()
+		dir = flat.rotated(flat.cross(Vector3.UP).normalized(), -STAND_DIP * _stand) if flat.length() > 0.1 else dir
 	# The gun's barrel runs along its -Z.
 	_gun.global_basis = Basis.looking_at(dir.normalized(), Vector3.UP).scaled(sc)
 	_sync_laser(end3d)
@@ -2325,13 +2339,23 @@ func _sync_hero(delta: float) -> void:
 		# Crouched sneak; the clip covers about 0.32 m/s on this body.
 		hero3d.play("cwalk", 0.25, clampf(walk_speed / 0.32, 0.5, 2.5))
 	else:
-		hero3d.play("crouch" if any_target or battle.hiding() else "idle", 0.3)
+		var crouch := (any_target or battle.hiding()) and not _debug_stand
+		hero3d.play("crouch" if crouch else "idle", 0.3)
+	# Standing up straight (idle), the shoulder is no longer ahead of the
+	# body as in the kneeling lean, so a level gun ran back through the
+	# chest and out of the back: carry it low-ready instead.
+	var standing := hero3d.anim != null and hero3d.anim.current_animation == "idle"
+	_stand = move_toward(_stand, 1.0 if standing else 0.0, delta * 3.0)
 	# Recoil: the rifle kicks back along its own axis on each shot.
 	if _gun:
 		if _gun_rest == Vector3.ZERO:
 			_gun_rest = _gun.position
 		var back := _gun.basis.z.normalized() * battle.hero.recoil * 0.06 / hero3d.model_scale
-		_gun.position = _gun_rest + back
+		# A pistol has no stock to clear; standing straight its grip sat
+		# past arm's reach, so it is drawn in toward the chest instead.
+		var slide := -0.2 if GameState.weapon == "pistol" else STAND_AHEAD
+		var ahead := -_gun.basis.z.normalized() * _stand * slide / hero3d.model_scale
+		_gun.position = _gun_rest + back + ahead
 
 
 # --- Zombies -------------------------------------------------------------------
@@ -2677,7 +2701,12 @@ func _process(delta: float) -> void:
 	camera.position = _cam_home + _gx * battle.scroll.x + _gy * battle.scroll.y
 	if "overview" in OS.get_cmdline_user_args():
 		_overview()
-	if _close_cam and _gun:
+	if _close_cam and "orbit" in OS.get_cmdline_user_args():
+		# Debug: circle the survivor at chest height.
+		var o := _gun.global_position if _gun else hero3d.global_position
+		var a := hero3d.rotation.y + _time * 0.9
+		_close_cam.look_at_from_position(o + Vector3(sin(a) * 6.5, 1.5, cos(a) * 6.5), o + Vector3(0, -0.3, 0))
+	elif _close_cam and _gun:
 		var c := _gun.global_position
 		var yaw := hero3d.rotation.y
 		_close_cam.look_at_from_position(c + Vector3(sin(yaw + 0.6), 0.9, cos(yaw + 0.6)) * 1.3, c)
