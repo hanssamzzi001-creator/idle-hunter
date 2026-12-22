@@ -245,6 +245,26 @@ const GUN_DROP_SHARE := 0.4
 const GUN_DROP_HELD_SHARE := 0.5
 ## A newly unlocked gun type arrives this many grades below the gun in hand.
 const NEW_GUN_GRADE_BEHIND := 1
+## 강화 계승 (이드 chose A, 2026-12-22): share of the old gun's level and
+## part levels a gun taken in hand inherits (when higher than its own).
+const GUN_CARRY := 0.9
+## 층 상성 (이드 chose B, 2026-12-22): a floor's most common special kind
+## names its counter guns (first one the player owns counts); that gun hits
+## the floor's zombies (not the boss) COUNTER_MULT harder.
+const COUNTER_MULT := 1.5
+const COUNTER := {
+	"runner": ["smg", "lmg"],
+	"crawler": ["flame", "shotgun"],
+	"brute": ["sniper", "rifle"],
+	"spitter": ["rifle", "sniper"],
+	"screamer": ["sniper", "rifle"],
+	"riot": ["gl", "sniper"],
+	"leaper": ["shotgun", "lmg"],
+	"brood": ["flame", "gl"],
+	"shadow": ["shotgun", "smg"],
+	"bloater": ["sniper", "rifle"],
+	"burner": ["smg", "lmg"],
+}
 
 
 static func opts_for(kind: String) -> Dictionary:

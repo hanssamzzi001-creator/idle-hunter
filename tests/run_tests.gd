@@ -32,6 +32,8 @@ func _initialize() -> void:
 	_test_armor_sets()
 	_test_retention()
 	_test_stakes()
+	_test_gun_carry()
+	_test_floor_counter()
 	_test_curve_shape()
 	_test_cover_reach()
 	print("%d checks, %d failed" % [_checks, _failures])
@@ -535,7 +537,7 @@ func _test_gun_parts() -> void:
 	check(int(st.equip["gloves"]) == 2 and int(st.gun_parts(st.item_by_id(p_id))["gloves"]) == 2, "equip mirrors the worn gun's parts")
 	check(int(st.gun_parts(r)["gloves"]) == 0, "other guns keep their own parts")
 	st.equip_item(int(r["id"]))
-	check(int(st.equip["gloves"]) == 0, "switching guns switches parts")
+	check(int(st.equip["gloves"]) == 1, "switching guns switches parts (90% carried)")
 	check(st.upgrade_part(p_id, "silencer"), "a bag gun's part can be upgraded")
 	check(int(st.equip["silencer"]) == 0 and int(st.gun_parts(st.item_by_id(p_id))["silencer"]) == 1, "bag upgrade leaves the gun in hand alone")
 	# Merge keeps the best part levels of the three.
@@ -899,6 +901,52 @@ func _test_retention() -> void:
 	check(not daily.attend_ready() and daily.claim_attend() == "", "attend: once a day")
 	daily.reset()
 	guide.reset()
+
+
+func _test_gun_carry() -> void:
+	var st := _new_state()
+	var old: Dictionary = st.worn_item("gun")
+	old["grade"] = 3
+	old["level"] = 30
+	old["parts"] = {"weapon": 30, "gloves": 20, "ring": 10, "silencer": 0}
+	var nw: Dictionary = st.new_item("gun", "sniper", 2)
+	st.items.append(nw)
+	var c: Dictionary = st.carried(nw)
+	check(int(c["level"]) == 27 and int(nw["level"]) == 1, "a gun shows 90% of the level of the gun in hand")
+	check(int(c["parts"]["weapon"]) == mini(27, st.part_cap(nw)) and int(c["parts"]["silencer"]) == 0, "parts carry 90% too, up to its cap")
+	st.equip_item(int(nw["id"]))
+	check(int(nw["level"]) == 27 and int(old["level"]) == 30, "taking it in hand keeps the old gun as it was")
+	st.free()
+
+
+class FakeZ:
+	var kind := "walker"
+	var is_boss := false
+	func _init(k: String, b := false) -> void:
+		kind = k
+		is_boss = b
+
+
+func _test_floor_counter() -> void:
+	var st := _new_state()
+	var p: Dictionary = st.worn_item("gun")
+	p["level"] = 10
+	var smg: Dictionary = st.new_item("gun", "smg", int(p["grade"]))
+	st.items.append(smg)
+	var zs := [FakeZ.new("walker"), FakeZ.new("runner"), FakeZ.new("runner"), FakeZ.new("crawler"), FakeZ.new("brute", true)]
+	st.set_floor_zombies(zs, false)
+	check(st.floor_kind == "runner" and st.floor_counter == "smg", "the floor's main kind names its counter gun")
+	st.set_floor_zombies([FakeZ.new("runner"), FakeZ.new("runner"), FakeZ.new("runner"), FakeZ.new("brute"), FakeZ.new("brute")], false)
+	check(st.floor_kind == "brute", "a rare kind stands out over a common one")
+	st.set_floor_zombies(zs, false)
+	check(st.weapon == "pistol", "no swap outside idle mode")
+	st.set_floor_zombies(zs, true)
+	check(st.weapon == "smg" and is_equal_approx(st.counter_mult(false), Balance.COUNTER_MULT) and st.counter_mult(true) == 1.0, "idle takes the counter gun; bonus not on the boss")
+	st.set_floor_zombies([FakeZ.new("walker")], false)
+	check(st.floor_counter == "" and st.counter_mult(false) == 1.0, "walker floors have no counter")
+	st.set_floor_zombies([FakeZ.new("brute")], false)
+	check(st.floor_counter == "", "no counter when no counter gun is owned")
+	st.free()
 
 
 func _test_stakes() -> void:

@@ -374,6 +374,9 @@ func _new_floor() -> void:
 	if "showcase" in OS.get_cmdline_user_args():
 		_showcase()
 	_stakes_floor_note(new_map)
+	GameState.set_floor_zombies(_zombies(), not manual)
+	if _fx_layer and GameState.floor_counter != "" and not in_boss:
+		announce("%s 층 · %s x%s" % [Balance.ZOMBIE_KINDS[GameState.floor_kind]["name"], Balance.WEAPONS[GameState.floor_counter]["name"], str(Balance.COUNTER_MULT)], Color("ffd27a"))
 	queue_redraw()
 
 
@@ -2241,6 +2244,7 @@ func _fire_at(z: Zombie) -> void:
 func _round_dmg(t: Zombie) -> float:
 	var dmg := GameState.attack_power() * Balance.shot_mult(GameState.weapon) * randf_range(0.9, 1.1)
 	dmg *= _trait_mult(t)
+	dmg *= GameState.counter_mult(t.is_boss)
 	if not t.is_alert() and not t.is_boss:
 		dmg *= GameState.set_ambush_mult()
 	if _god:
