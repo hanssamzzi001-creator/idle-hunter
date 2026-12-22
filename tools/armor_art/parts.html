@@ -7,7 +7,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 const Q=new URLSearchParams(location.search);const MK=Q.get('m');const gr=+Q.get('g');
 const PARTS=window.PARTS=await (await fetch('parts.json?'+Date.now())).json();
 const P=PARTS[MK][gr];const mn=P.model;
-const TINT=[[null,0,0],[null,0,0],[null,0,0],['#8c9096',1,0],[null,0,0],['#3a3d33',1,0],[null,0,1],['#2a2d33',1,2],[null,0,3]];
+const TINT=[[null,0,0],[null,0,0],[null,0,0],[null,0,0],[null,0,0],[null,0,0],[null,0,1],[null,0,0],[null,0,3]];
 const W=768,H=768;
 const r=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:true,alpha:true,preserveDrawingBuffer:true});r.setSize(W,H);r.setPixelRatio(1);
 r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=.62;r.outputColorSpace=THREE.SRGBColorSpace;r.localClippingEnabled=true;
@@ -25,7 +25,8 @@ const gun=new THREE.Group();
 const gm=(await new GLTFLoader().loadAsync('m/'+mn+(mn.endsWith('.gltf')?'':'.glb'))).scene;
 const R=P;
 const planes=R.x?[new THREE.Plane(new THREE.Vector3(0,1,0),-R.y[0]),new THREE.Plane(new THREE.Vector3(0,-1,0),R.y[1]),new THREE.Plane(new THREE.Vector3(1,0,0),-R.x[0]),new THREE.Plane(new THREE.Vector3(-1,0,0),R.x[1])]:[];
-const MK2=MK;
+if(R.z){planes.push(new THREE.Plane(new THREE.Vector3(0,0,1),-R.z[0]),new THREE.Plane(new THREE.Vector3(0,0,-1),R.z[1]));}
+const MK2=MK;//R.z?
 const [tc0,amt0,fx]=TINT[gr];const tc=P.tint||tc0;const amt=P.tint?(P.amt??1):amt0;
 gm.traverse(o=>{if(!o.isMesh)return;const m=o.material.clone();if(planes.length)m.clippingPlanes=planes;m.side=THREE.DoubleSide;
   m.onBeforeCompile=sh=>{sh.uniforms.uT={value:new THREE.Color(tc||'#808080')};sh.uniforms.uA={value:amt};sh.uniforms.uF={value:fx};sh.uniforms.uDS={value:P.skin??1};sh.uniforms.uSK={value:/soldier_g3|female/.test(mn)?1:0};
@@ -43,6 +44,9 @@ gm.traverse(o=>{if(!o.isMesh)return;const m=o.material.clone();if(planes.length)
  if(uF>0.5&&gl_FrontFacing){float fr=pow(1.-abs(dot(normal,normalize(vViewPosition))),4.);vec3 g=uF<1.5?vec3(1.,.29,.33):uF<2.5?vec3(.45,.8,1.):vec3(.92,.96,1.);totalEmissiveRadiance+=g*fr*(uF<1.5?1.2:uF<2.5?.6:1.4)+gGold*vec3(.3,.75,1.)*.25;}`);};
   m.customProgramCacheKey=()=>'sold'+gr;o.material=m;});
  
+if(P.add==='crest'){const gold=new THREE.MeshStandardMaterial({color:'#c49a45',metalness:1,roughness:.28});
+ const sh=new THREE.Shape();sh.moveTo(.075,1.88);sh.lineTo(.05,1.955);sh.quadraticCurveTo(-.03,1.99,-.125,1.955);sh.lineTo(-.18,1.88);sh.lineTo(-.1,1.85);
+ const fin=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:.014,bevelEnabled:true,bevelThickness:.005,bevelSize:.004,bevelSegments:2}),gold);fin.rotation.y=Math.PI/2;fin.position.x=-.007;gm.add(fin);}
 const pv=new THREE.Group();pv.add(gm);
 const cb=new THREE.Box3();const v=new THREE.Vector3();gm.updateMatrixWorld(true);gm.traverse(o=>{if(!o.isMesh)return;const p=o.geometry.attributes.position;for(let i=0;i<p.count;i+=3){v.fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld);if(planes.every(pl=>pl.distanceToPoint(v)>=0))cb.expandByPoint(v);}});
 const ctr=cb.getCenter(new THREE.Vector3());gm.position.sub(ctr);planes.forEach(pl=>pl.translate(ctr.clone().negate()));

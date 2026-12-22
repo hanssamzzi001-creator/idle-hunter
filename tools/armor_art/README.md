@@ -1,12 +1,21 @@
-# Armor piece pictures (어깨 보호대 / 전술 장갑 / 무릎 보호대)
-384x384 transparent PNGs in assets/ui/gear/{shoulder,hands,knee}_g0..8.png, cut out of free CC0 models
-with clipping planes and the same grade tints as the helmet/vest/boots art (no gold).
-Render: serve a folder with `npm i three@0.170.0` one level up and the models in `m/`, then
-`node s6.js '[["m=shoulder&g=0","out.png"]]'` (parts.json holds the model and cut box per grade).
-Shapes per grade band:
-- shoulder: F leather-armor-warrior pauldron, E firefighter, D·C soldier, B·A cyberpunk-character, S·SS space-marine, SSS sci-fi-soldier
-- knee: F female-mechanic, E firefighter, D·C soldier, B·A female-soldier, S·SS space-marine, SSS sci-fi-soldier
-- hands: F Poly Haven garden_gloves_01, E firefighter, D·C soldier, B·A space-marine glove (retinted), S·SS space-marine, SSS sci-fi-soldier
-Licenses: grab3d.com character models are CC0 (https://grab3d.com/models/characters/<name>/; AI-assisted bases);
-Poly Haven garden_gloves_01 is CC0 (https://polyhaven.com/a/garden_gloves_01).
+# Armor piece pictures (all six parts, 9 grades)
+384x384 transparent PNGs in assets/ui/gear/{helmet,vest,shoulder,hands,knee,boots}_g0..8.png, cut out of
+free CC0 models with clipping planes (parts.json holds the model, cut box and turn per part and grade;
+parts.json key "glove" renders the hands_g* files).
+Render: serve a folder with `npm i three@0.170.0` and a `gear/` folder holding parts.html, parts.json, s6.js
+and the models in `gear/m/`, then from gear/: `node s6.js '[["m=helmet&g=0","out.png"]]'` (768x768, the game
+files are that picture shrunk to 384x384).
+Each grade is a different object, not a recolour (이드 2026-12-22: design and shape first, material second):
+- F 0 scrap worker: construction-worker (helmet, vest, boots), leather-armor-warrior pauldron, garden gloves, female-mechanic knee
+- E 1 rescue: firefighter (helmet, shoulder, hands, knee), police-officer (vest, boots)
+- D 2 army: soldier
+- C 3 hazard suit: Poly Haven old gas mask (helmet), astronaut-in-spacesuit (vest, shoulder, hands, knee, boots)
+- B 4 special forces: female-soldier (helmet, vest, knee, boots), cyberpunk-character shoulder, cyborg robot hand
+- A 5 steel plate: female-knight (vest, shoulder, knee, boots), gauntlet (hands), astronaut-in-spacesuit gold-visor helmet
+- S 6 exo-suit: space-marine
+- SS 7 gilded plate: armored-knight (vest, shoulder, hands, knee, boots); space-marine helmet in gunmetal with a gold crest added in parts.html
+- SSS 8 prototype: sci-fi-soldier
+Licenses: grab3d.com models are CC0 (https://grab3d.com/models/characters/<name>/, gauntlet at
+https://grab3d.com/models/weapons/gauntlet/; AI-assisted bases). Poly Haven garden_gloves_01 and old_gas_mask are CC0
+(https://polyhaven.com/a/garden_gloves_01, https://polyhaven.com/a/old_gas_mask).
 Model files are in the project's shared folder idle-hunter/ui-mockups/armor-sets/src/m.
