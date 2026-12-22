@@ -11,13 +11,13 @@ extends RefCounted
 const INSET := 20.0
 
 
-static func furnish(rooms: Array, i: int, furniture: Array, rng: RandomNumberGenerator, keep_clear: Array = []) -> bool:
+static func furnish(rooms: Array, i: int, furniture: Array, rng: RandomNumberGenerator, keep_clear: Array = [], decals: Array = []) -> bool:
 	var name: String = rooms[i][1]
 	var r: Rect2 = rooms[i][0]
 	var before := furniture.size()
 	var doors := MapGen._doors_of(rooms, i)
 	doors.append_array(keep_clear)
-	var ctx := {"rooms": rooms, "i": i, "r": r, "furn": furniture, "rng": rng, "doors": doors, "back": _back_wall(rooms, i)}
+	var ctx := {"rooms": rooms, "i": i, "r": r, "furn": furniture, "rng": rng, "doors": doors, "decals": decals, "back": _back_wall(rooms, i)}
 	# Narrow rooms first: entries and balconies.
 	if name.ends_with("현관") and not _has(name, ["공동", "중앙"]):
 		_entry(ctx)
@@ -27,6 +27,8 @@ static func furnish(rooms: Array, i: int, furniture: Array, rng: RandomNumberGen
 		return furniture.size() > before
 	if r.size.x < 200.0 or r.size.y < 200.0:
 		return false
+	if _blueprint_room(ctx, name):
+		return true
 	if _has(name, ["계단실"]):
 		_stairs(ctx)
 		return furniture.size() > before
@@ -48,15 +50,15 @@ static func furnish(rooms: Array, i: int, furniture: Array, rng: RandomNumberGen
 		_restroom(ctx)
 	elif _has(name, ["탈의실", "드레스룸"]):
 		_lockers(ctx)
-	elif _has(name, ["회의실", "상담실"]):
+	elif _has(name, ["회의실", "상담실", "조사실", "면회실", "상황실"]):
 		_meeting(ctx)
-	elif _has(name, ["사장실", "임원실"]):
+	elif _has(name, ["사장실", "임원실", "서장실", "소장실", "지휘관실"]):
 		_boss_office(ctx)
-	elif _has(name, ["업무", "사무", "교무실", "행정실", "경비실", "인쇄실", "사무소"]):
+	elif _has(name, ["업무", "사무", "역무실", "관리실", "교도관실", "총무실", "안내실", "형사과", "교통계", "민원실", "학예실", "학습", "비서실", "교육실", "작업실", "교무실", "행정실", "경비실", "인쇄실", "사무소"]):
 		_desks(ctx)
 	elif _has(name, ["탕비실", "주방", "휴게실", "경로당"]):
 		_kitchen(ctx)
-	elif _has(name, ["세탁실", "다용도실"]):
+	elif _has(name, ["세탁실", "다용도실", "린넨실"]):
 		_laundry(ctx)
 	elif _has(name, ["침실", "아이방", "손님방", "작은방", "안방"]):
 		_bedroom(ctx)
@@ -66,15 +68,15 @@ static func furnish(rooms: Array, i: int, furniture: Array, rng: RandomNumberGen
 		_surgery(ctx)
 	elif _has(name, ["진료실", "상담"]):
 		_clinic(ctx)
-	elif _has(name, ["처치실", "검사실", "약제실", "소독실", "과학실", "간호사실", "보건실", "방송실"]):
+	elif _has(name, ["의무실", "과학수사팀", "실험실", "시약실", "배양실", "분석실", "표본실", "관찰실", "처치실", "검사실", "약제실", "소독실", "과학실", "간호사실", "보건실", "방송실"]):
 		_lab(ctx)
-	elif _has(name, ["서버실"]):
+	elif _has(name, ["서버실", "통신실", "관제실"]):
 		_server(ctx)
-	elif _has(name, ["기계실", "발전기실", "보일러실", "전기실", "물탱크실", "정비실"]):
+	elif _has(name, ["기계실", "발전기실", "보일러실", "전기실", "물탱크실", "정비실", "환풍기실", "도장실", "영사실", "펌프실", "밸브실"]):
 		_machines(ctx)
 	elif _has(name, ["도서실", "서재"]):
 		_library(ctx)
-	elif _has(name, ["창고", "비품", "부품", "공구", "반품", "냉장", "냉동", "자료실", "기록실", "포장실", "검수실", "금고", "영안실", "린넨실", "오물실", "편의점"]):
+	elif _has(name, ["무기고", "탄약고", "증거", "보관실", "수장고", "장비실", "검수실", "분류실", "출하장", "창고", "비품", "부품", "공구", "반품", "냉장", "냉동", "자료실", "기록실", "포장실", "검수실", "금고", "영안실", "린넨실", "오물실", "편의점"]):
 		_storage(ctx)
 	else:
 		return false
@@ -146,8 +148,9 @@ static func _strip(r: Rect2, w: int, d: float, a: float, l: float, inset := INSE
 static func _fits(ctx: Dictionary, rect: Rect2, gap: float) -> bool:
 	if not (ctx["r"] as Rect2).grow(-18.0).encloses(rect):
 		return false
+	var pad: float = ctx.get("pad", 100.0)
 	for d in ctx["doors"]:
-		if rect.grow(100.0).has_point(d):
+		if rect.grow(pad).has_point(d):
 			return false
 	for f in ctx["furn"]:
 		if (f[1] as Rect2).grow(gap).intersects(rect):
@@ -685,3 +688,311 @@ static func _classroom(ctx: Dictionary) -> void:
 			_put(ctx, rr, 0.45, "desk", 26.0)
 			vv += 96.0
 		u += 92.0
+
+
+# --- Blueprint rooms ----------------------------------------------------------------
+# Rooms only some buildings have; each leaves the walk to its doors open.
+
+static func _blueprint_room(ctx: Dictionary, name: String) -> bool:
+	# Zones have wide openings on every side: their rows of things may
+	# stand closer to them than furniture does to a door.
+	if ctx["rooms"].size() > 0 and _has(name, ["라인 ", "매장", "적재", "구역", "개찰구", "승강장", "계산대", "하역장"]):
+		ctx["pad"] = 62.0
+	if name.ends_with("호") or name.begins_with("원룸"):
+		_guest(ctx, name.begins_with("원룸"))
+	elif name.begins_with("유치장 ") and not name.contains("복도") or _has(name, ["감방", "독방"]):
+		_cell(ctx)
+	elif name.contains("개찰구"):
+		_gates(ctx)
+	elif name.contains("승강장"):
+		_platform(ctx)
+	elif name.contains("호차"):
+		_train(ctx)
+	elif name in Blueprints.SHOPS or _has(name, ["약국", "편의점", "기념품점", "매점"]):
+		_shop(ctx)
+	elif name.contains("라인 "):
+		_line(ctx)
+	elif name.contains("전시실"):
+		_gallery(ctx)
+	elif name in ["남탕", "여탕"] or _has(name, ["저류조", "침사지", "정화조", "집수정"]):
+		_pool(ctx)
+	elif _has(name, ["사우나", "황토방", "숯가마방", "얼음방", "대합실", "찜질 마당"]):
+		_benches(ctx)
+	elif _has(name, ["수면실", "생활관"]):
+		_bunks(ctx)
+	elif name.contains("상영"):
+		_auditorium(ctx)
+	elif name.contains("오락실"):
+		_arcade_games(ctx)
+	elif name.ends_with(" 매장"):
+		_aisles(ctx, "fridge" if name.contains("냉동") else "shelf", 1.2)
+	elif name.contains("적재"):
+		_aisles(ctx, "rack", 1.4)
+	elif name.contains("계산대"):
+		_checkouts(ctx)
+	elif name.contains("구역") and name.length() == 3:
+		_bays(ctx)
+	elif name.contains("하역장"):
+		_dock(ctx)
+	elif _has(name, ["식당", "연회장"]):
+		_cafe(ctx)
+	elif _has(name, ["프런트", "안내 데스크", "카운터", "매표소", "검문소", "보안 검색실", "작업 준비실", "접수 구역", "주차 관리실", "중앙 감시소"]):
+		_desk_front(ctx)
+	elif _has(name, ["샤워실", "세신실"]):
+		_restroom(ctx)
+	elif name.contains("신발장"):
+		_lockers(ctx)
+	else:
+		return false
+	return true
+
+
+## True when the room is wider than it is deep.
+static func _wide(ctx: Dictionary) -> bool:
+	var r: Rect2 = ctx["r"]
+	return r.size.x >= r.size.y
+
+
+static func _paint(ctx: Dictionary, r: Rect2, kind := "paint") -> void:
+	(ctx["decals"] as Array).append([ctx["i"], r, kind, 0.0])
+
+
+## Hotel room or studio: bed with its head to the back wall, desk on a
+## side wall, wardrobe near the door.
+static func _guest(ctx: Dictionary, tiny: bool) -> void:
+	var r: Rect2 = ctx["r"]
+	var back: int = ctx["back"]
+	var l := _wall_len(r, back)
+	var bw := 66.0 if tiny else 104.0
+	var a: float = 24.0 if ctx["rng"].randf() < 0.5 else l - 24.0 - bw
+	if not _put(ctx, _strip(r, back, 140.0 if tiny else 160.0, a, bw), 0.42, "bed", 8.0):
+		_put(ctx, _strip(r, back, 140.0, l - a - bw, bw), 0.42, "bed", 8.0)
+	_put(ctx, _strip(r, back, 34.0, a + bw + 8.0 if a < l / 2.0 else a - 42.0, 34.0), 0.5, "table", 2.0)
+	for side in _side_walls(back):
+		var sl := _wall_len(r, side)
+		if _put(ctx, _strip(r, side, 44.0, sl * 0.45, 90.0), 0.5, "desk", 12.0):
+			_put(ctx, _strip(r, side, 26.0, sl * 0.45 + 32.0, 26.0, 68.0), 0.35, "chair", 2.0)
+			break
+	for side in _side_walls(back):
+		var sl := _wall_len(r, side)
+		if _put(ctx, _strip(r, side, 40.0, sl - 130.0, 90.0), 1.1, "locker", 10.0) or _put(ctx, _strip(r, side, 40.0, 40.0, 90.0), 1.1, "locker", 10.0):
+			break
+
+
+static func _cell(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var back: int = ctx["back"]
+	var side: int = _side_walls(back)[ctx["rng"].randi() % 2]
+	var sl := _wall_len(r, side)
+	_put(ctx, _strip(r, side, 54.0, 30.0, minf(140.0, sl - 60.0)), 0.42, "bunk", 8.0) or _put(ctx, _strip(r, side, 54.0, sl - 170.0, 140.0), 0.42, "bunk", 8.0)
+	var o := _opposite(side)
+	_put(ctx, _strip(r, o, 34.0, 30.0, 34.0), 0.4, "fixture", 8.0) or _put(ctx, _strip(r, o, 34.0, sl - 64.0, 34.0), 0.4, "fixture", 8.0)
+
+
+## Ticket gates: a row of slim machines across the way.
+static func _gates(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var x := r.position.x + 70.0
+	while x + 24.0 < r.end.x - 60.0:
+		_put(ctx, Rect2(x, r.get_center().y - 50.0, 24.0, 100.0), 0.55, "gate", 60.0)
+		x += 108.0
+	_paint(ctx, Rect2(r.position.x + 30.0, r.get_center().y + 78.0, r.size.x - 60.0, 14.0), "tactile")
+
+
+## Platform: a yellow tactile strip along the train side, benches, bins.
+static func _platform(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var train_above := false
+	for o in ctx["rooms"]:
+		if (o[1] as String).contains("호차") and (o[0] as Rect2).end.y <= r.position.y + 5.0:
+			train_above = true
+	var y := r.position.y + 34.0 if train_above else r.end.y - 50.0
+	_paint(ctx, Rect2(r.position.x + 6.0, y, r.size.x - 12.0, 16.0), "tactile")
+	var x := r.position.x + 90.0
+	while x + 120.0 < r.end.x - 60.0:
+		_put(ctx, Rect2(x, r.get_center().y - 20.0, 120.0, 40.0), 0.4, "bench", 40.0)
+		x += 260.0
+
+
+## Train car: seats along both long walls, poles down the middle.
+static func _train(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	for w in [2, 3]:
+		_run(ctx, w, 40.0, 110.0, 0.4, "seat", 34.0, 40.0, -40.0)
+
+
+static func _shop(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var back: int = ctx["back"]
+	_run(ctx, back, 40.0, 80.0, 1.1, "shelf", 4.0, 24.0, -24.0)
+	var sides := _side_walls(back)
+	_run(ctx, sides[0], 38.0, 74.0, 1.0, "goods", 4.0, 70.0, -60.0)
+	var l := _wall_len(r, sides[1])
+	_put(ctx, _strip(r, sides[1], 40.0, l * 0.35, l * 0.4), 0.7, "counter", 10.0)
+	var c := r.get_center()
+	_put(ctx, Rect2(c - Vector2(38, 30), Vector2(76, 60)), 0.55, "goods", 52.0)
+
+
+## Production line: a conveyor the length of the bay with machines over it,
+## a painted walkway beside it.
+static func _line(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var y := r.position.y + 122.0
+	_put(ctx, Rect2(r.position.x + 90.0, y, r.size.x - 180.0, 50.0), 0.5, "belt", 40.0)
+	var x := r.position.x + 120.0
+	while x + 80.0 < r.end.x - 110.0:
+		if _over(ctx, Rect2(x, y, 70.0, 50.0)):
+			ctx["furn"].append([ctx["i"], Rect2(x, y - 8.0, 70.0, 66.0), 0.95, "machine"])
+		x += 190.0
+	_paint(ctx, Rect2(r.position.x + 30.0, r.end.y - 92.0, r.size.x - 60.0, 8.0), "tactile")
+	_run(ctx, 3, 44.0, 60.0, 0.5, "crate", 150.0, 70.0, -70.0)
+
+
+## True when a belt already lies under the rect.
+static func _over(ctx: Dictionary, q: Rect2) -> bool:
+	for f in ctx["furn"]:
+		if int(f[0]) == int(ctx["i"]) and f[3] == "belt" and (f[1] as Rect2).encloses(q.grow(-1.0)):
+			return true
+	return false
+
+
+## Gallery: pictures on the walls, cases and plinths in the middle.
+static func _gallery(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var rng: RandomNumberGenerator = ctx["rng"]
+	for w in _quiet_walls(ctx):
+		_run(ctx, w, 10.0, 80.0, 0.9, "picture", 60.0, 50.0, -50.0)
+	var c := r.get_center()
+	match rng.randi() % 3:
+		0:
+			if _put(ctx, Rect2(c - Vector2(85, 60), Vector2(170, 120)), 0.35, "plinth", 50.0):
+				ctx["furn"].append([ctx["i"], Rect2(c - Vector2(50, 30), Vector2(100, 60)), 0.8, "statue"])
+		1:
+			for sx in [-1.0, 1.0]:
+				for sy in [-1.0, 1.0]:
+					var p := c + Vector2(sx * r.size.x * 0.22, sy * r.size.y * 0.22)
+					_put(ctx, Rect2(p - Vector2(36, 36), Vector2(72, 72)), 0.7, "case", 40.0)
+		_:
+			_put(ctx, Rect2(c - Vector2(48, 48), Vector2(96, 96)), 0.3, "round", 50.0)
+			for sx in [-1.0, 1.0]:
+				var sz := Vector2(50, 130)
+				_put(ctx, Rect2(c + Vector2(sx * r.size.x * 0.3, 0) - sz / 2.0, sz), 0.7, "case", 40.0)
+
+
+## Water in a tiled basin, a walkway round it.
+static func _pool(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var c := r.get_center()
+	if _wide(ctx) and r.size.x > 480.0:
+		var w := r.size.x * 0.5 - 160.0
+		for sx in [-1.0, 1.0]:
+			var p := c + Vector2(sx * (w / 2.0 + 55.0), 0)
+			_put(ctx, Rect2(p - Vector2(w, r.size.y - 260.0) / 2.0, Vector2(w, r.size.y - 260.0)), 0.16, "pool", 20.0)
+	else:
+		_put(ctx, r.grow(-minf(115.0, minf(r.size.x, r.size.y) * 0.32)), 0.16, "pool", 20.0)
+
+
+static func _benches(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	for w in _quiet_walls(ctx):
+		_run(ctx, w, 46.0, 110.0, 0.4, "bench", 10.0, 34.0, -34.0)
+	if minf(r.size.x, r.size.y) > 330.0:
+		_put(ctx, Rect2(r.get_center() - Vector2(70, 30), Vector2(140, 60)), 0.35, "bench", 60.0)
+
+
+static func _bunks(ctx: Dictionary) -> void:
+	for w in _side_walls(ctx["back"]):
+		_run(ctx, w, 130.0, 60.0, 0.5, "bunk", 34.0, 40.0, -40.0)
+
+
+## Screen on the back wall, curved-free rows of seats with a middle aisle.
+static func _auditorium(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var quiet := _quiet_walls(ctx)
+	var front: int = 2 if 2 in quiet else (3 if 3 in quiet else ctx["back"])
+	var l := _wall_len(r, front)
+	_put(ctx, _strip(r, front, 14.0, l * 0.12, l * 0.76, 20.0), 1.3, "cine", 4.0)
+	var deep := r.size.y if front >= 2 else r.size.x
+	var o := 180.0
+	while o + 34.0 < deep - 100.0:
+		var half := (l - 200.0) / 2.0
+		for k in 2:
+			_put(ctx, _strip(r, front, 34.0, 60.0 + k * (half + 80.0), half, o), 0.38, "cineseat", 20.0)
+		o += 106.0
+
+
+static func _arcade_games(ctx: Dictionary) -> void:
+	for w in _quiet_walls(ctx):
+		_run(ctx, w, 56.0, 50.0, 1.1, "game", 14.0, 30.0, -30.0)
+
+
+## Rows of shelves or racks with aisles, across or along by room.
+static func _aisles(ctx: Dictionary, look: String, h: float) -> void:
+	var r: Rect2 = ctx["r"]
+	var inner := r.grow(-95.0)
+	var along_x: bool = (int(ctx["i"]) % 2 == 0) == (look != "rack")
+	var long := inner.size.x if along_x else inner.size.y
+	var across := inner.size.y if along_x else inner.size.x
+	var n := maxi(1, int((across + 100.0) / 156.0))
+	var step := (across - 50.0) / maxf(n - 1, 1.0) if n > 1 else 0.0
+	for k in n:
+		var o := step * k if n > 1 else (across - 50.0) / 2.0
+		# Two lengths with a gap, the gap moving from row to row.
+		var gap := 0.35 + 0.3 * float((k * 7) % 3) / 2.0
+		var parts: Array = [[0.0, gap * long - 55.0], [gap * long + 55.0, long]] if long > 460.0 else [[60.0 * (k % 2), long - 60.0 * ((k + 1) % 2)]]
+		for part in parts:
+			var ln: float = part[1] - part[0]
+			if ln < 70.0:
+				continue
+			var q := Rect2(inner.position + (Vector2(part[0], o) if along_x else Vector2(o, part[0])), Vector2(ln, 50.0) if along_x else Vector2(50.0, ln))
+			_put(ctx, q, h, look, 70.0)
+
+
+static func _checkouts(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var x := r.position.x + 70.0
+	while x + 46.0 < r.end.x - 60.0:
+		_put(ctx, Rect2(x, r.get_center().y - 65.0, 46.0, 130.0), 0.6, "counter", 60.0)
+		x += 128.0
+
+
+## Parking zone: a row of bays on the far long walls, painted lines, cars.
+static func _bays(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var rng: RandomNumberGenerator = ctx["rng"]
+	var bay := 196.0
+	for row in 2:
+		var y := r.position.y + 14.0 if row == 0 else r.end.y - 14.0 - 312.0
+		if row == 1 and r.size.y < 640.0:
+			break
+		var n := int((r.size.x - 30.0) / bay)
+		var x0 := r.position.x + (r.size.x - n * bay) / 2.0
+		for k in n + 1:
+			_paint(ctx, Rect2(x0 + k * bay - 3.0, y, 6.0, 312.0))
+		for k in n:
+			if rng.randf() < 0.62:
+				_put(ctx, Rect2(x0 + k * bay + (bay - 120.0) / 2.0, y + 6.0 + rng.randf_range(0, 8), 120.0, 296.0), 0.6, "car", 20.0)
+
+
+static func _dock(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var rng: RandomNumberGenerator = ctx["rng"]
+	_paint(ctx, r.grow(-40.0), "hatch")
+	for k in 7:
+		var p := Vector2(rng.randf_range(r.position.x + 50, r.end.x - 150), rng.randf_range(r.position.y + 50, r.end.y - 140))
+		_put(ctx, Rect2(p, Vector2(92, 78)), 0.5, "pallet" if k % 2 == 0 else "crate", 64.0)
+
+
+## A counter facing the way in, seats or a plant by the walls.
+static func _desk_front(ctx: Dictionary) -> void:
+	var r: Rect2 = ctx["r"]
+	var c := r.get_center()
+	for o in [Vector2.ZERO, Vector2(0, -50), Vector2(r.size.x * 0.22, 0), Vector2(-r.size.x * 0.22, 0)]:
+		var q := Rect2(c + o - Vector2(80, 24), Vector2(160, 48))
+		if _put(ctx, q, 0.7, "counter", 50.0):
+			_put(ctx, Rect2(q.get_center() + Vector2(-13, -58), Vector2(26, 26)), 0.35, "chair", 4.0)
+			break
+	for w in _quiet_walls(ctx):
+		_run(ctx, w, 40.0, 100.0, 0.4, "bench", 60.0, 70.0, -70.0)
+	for p in [r.position + Vector2(24, 24), Vector2(r.end.x - 62.0, r.position.y + 24.0)]:
+		_put(ctx, Rect2(p, Vector2(38, 38)), 0.8, "plant", 10.0)

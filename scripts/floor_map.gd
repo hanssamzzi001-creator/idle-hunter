@@ -320,23 +320,50 @@ static func random_layout(rng: RandomNumberGenerator) -> int:
 	return pick + 1 if pick >= current else pick
 
 
+## The building of the current card (MapDeck), its colours, the light over
+## it and what the start yard looks out on (the 3D view reads these).
+static var CARD := ""
+static var LOOK := ""
+static var LIGHT := "noon"
+static var FRONT := "street"
+
+
+## Switch to the building a card (MapDeck.deal) stands for. Returns true if
+## the map changed.
+static func use_card(card: Dictionary, stage: int) -> bool:
+	var c := MapDeck.info(card["id"])
+	var changed := use_map(int(c["theme"]), stage, int(c["plan"]), card["id"], int(card["salt"]))
+	CARD = card["id"]
+	LOOK = card["look"]
+	LIGHT = card["light"]
+	FRONT = c["front"]
+	return changed
+
+
 ## Switch to the building of `theme` for `stage`. Returns true if the map
 ## changed.
-static func use_map(theme: int, stage: int) -> bool:
+static func use_map(theme: int, stage: int, plan := -1, id := "", salt := 0) -> bool:
 	layout_count()
 	theme = clampi(theme, 0, _all.size() - 1)
-	var k := "%d:%d" % [theme, stage if stage > HANDMADE_UNTIL else 0]
+	var k := "%d:%d" % [theme, stage if stage > HANDMADE_UNTIL or id != "" else 0]
+	if id != "":
+		k += ":%s:%d" % [id, salt]
 	if k == key:
 		return false
-	var plan := MapPlans.plan_for(theme, stage)
+	CARD = ""
+	LOOK = ""
+	LIGHT = "noon"
+	FRONT = "street"
+	if plan < 0:
+		plan = MapPlans.plan_for(theme, stage)
 	if stage <= HANDMADE_UNTIL and plan == 0:
 		_apply(_all[theme], theme)
 		_clear_hazard()
 	else:
 		# Keep the floor within about six screens.
 		var g := growth(stage)
-		var seed_value := stage * 7919 + theme * 131
-		var l := MapPlans.generate(theme, g, seed_value, plan)
+		var seed_value := stage * 7919 + theme * 131 + salt * 104729
+		var l := MapPlans.generate(theme, g, seed_value, plan, id)
 		for tries in 20:
 			var sz: Vector2 = l["size"]
 			if sz.x * sz.y <= MAX_SCREENS * 720.0 * 1280.0:
@@ -344,7 +371,7 @@ static func use_map(theme: int, stage: int) -> bool:
 			if tries % 2 == 1:
 				g *= 0.85
 			seed_value += 1
-			l = MapPlans.generate(theme, g, seed_value, plan)
+			l = MapPlans.generate(theme, g, seed_value, plan, id)
 		_apply(l, theme)
 		_settle_generated(l)
 		if stage <= HANDMADE_UNTIL:
@@ -353,7 +380,7 @@ static func use_map(theme: int, stage: int) -> bool:
 			_place_hazard(stage)
 		var b := basement(stage)
 		if b > 0:
-			NAME = "%s 지하 %d층" % [NAME, b]
+			NAME = "%s 지하 %d층" % [NAME, b] if not NAME.begins_with("지하") else "%s %d층" % [NAME, b]
 			ROOM_NAMES[START] = "계단"
 	PLAN = plan
 	key = k

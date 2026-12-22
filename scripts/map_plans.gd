@@ -16,7 +16,7 @@ extends RefCounted
 ## Each returns a layout dict like MapGen.generate, plus "links": wide
 ## openings between corridor pieces ([centre, vertical, width, true]).
 
-const NAMES: Array[String] = ["중앙 홀형", "순환 복도형", "꺾인 복도형", "가지형", "선반 미로형", "두 동 연결형", "실제 건물", "지하주차장", "단지", "방 연결형"]
+const NAMES: Array[String] = ["중앙 홀형", "순환 복도형", "꺾인 복도형", "가지형", "선반 미로형", "두 동 연결형", "실제 건물", "지하주차장", "단지", "방 연결형", "도면"]
 ## Skeleton plans; plan REAL (6) and RealPlans.PARKING (7) follow real
 ## building types (RealPlans).
 const COUNT := 6
@@ -44,7 +44,11 @@ static func plan_for(theme: int, stage: int) -> int:
 	return RealPlans.MAZE
 
 
-static func generate(theme: int, growth: float, seed_value: int, plan: int) -> Dictionary:
+static func generate(theme: int, growth: float, seed_value: int, plan: int, id := "") -> Dictionary:
+	if plan == Blueprints.PLAN:
+		return RealPlans.blueprint(id, growth, seed_value)
+	if MapDeck.VARIANT.has(id):
+		return RealPlans.generate(theme, growth, seed_value, false, false, false, MapDeck.VARIANT[id])
 	if plan in [REAL, RealPlans.PARKING, RealPlans.COMPLEX, RealPlans.MAZE]:
 		return RealPlans.generate(theme, growth, seed_value, plan == RealPlans.PARKING, plan == RealPlans.COMPLEX, plan == RealPlans.MAZE)
 	if plan == 0:

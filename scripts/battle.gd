@@ -299,22 +299,27 @@ func _new_floor() -> void:
 		z.retreat()
 	for m in _mines():
 		m.queue_free()
-	# Each new stage is searched in a random building (never the one just
-	# searched); searching the same stage again keeps it. Past stage 50
-	# the run goes down basement floors: one building per chapter, a new
-	# layout on every floor.
-	var theme := FloorMap.current
+	# Each new stage is searched in another kind of building (MapDeck: none
+	# of the last few, none that looks like the one before); searching the
+	# same stage again keeps it. Past stage 50 the run goes underground.
 	var stage := GameState.stage
-	if theme < 0 or stage != _map_stage:
-		var same_building := FloorMap.basement(stage) > 1 and _map_stage > 0 \
-				and Balance.chapter(stage) == Balance.chapter(_map_stage) and FloorMap.basement(_map_stage) > 0
-		if not same_building:
-			theme = FloorMap.random_layout(_rng)
 	_map_stage = stage
 	var args := OS.get_cmdline_user_args()
-	if "layout" in args:
-		theme = int(args[args.find("layout") + 1])
-	var new_map := FloorMap.use_map(theme, stage)
+	var new_map: bool
+	if "layout" in args or "plan" in args:
+		var theme: int = int(args[args.find("layout") + 1]) if "layout" in args else 0
+		new_map = FloorMap.use_map(theme, stage)
+	elif "bp" in args:
+		# Debug: "-- bp ID [look NAME] [light NAME] [salt N]" shows one card.
+		var id: String = args[args.find("bp") + 1]
+		var looks: Array = MapDeck.info(id)["looks"]
+		new_map = FloorMap.use_card({
+			"id": id, "salt": int(args[args.find("salt") + 1]) if "salt" in args else 1,
+			"look": args[args.find("look") + 1] if "look" in args else looks[0],
+			"light": args[args.find("light") + 1] if "light" in args else ("lamps" if MapDeck.info(id)["front"] == "under" else "noon"),
+		}, stage)
+	else:
+		new_map = FloorMap.use_card(MapDeck.deal(stage, _rng), stage)
 	if new_map and "hazard" in args:
 		FloorMap.force_hazard(args[args.find("hazard") + 1], stage)
 	if new_map and view:

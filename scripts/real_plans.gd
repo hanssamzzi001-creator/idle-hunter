@@ -51,7 +51,7 @@ const VARIANTS := {
 static var force_variant := -1
 
 
-static func generate(theme: int, g: float, seed_value: int, parking := false, complex := false, maze := false) -> Dictionary:
+static func generate(theme: int, g: float, seed_value: int, parking := false, complex := false, maze := false, variant := -1) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var b := _blank(theme, rng)
@@ -64,7 +64,7 @@ static func generate(theme: int, g: float, seed_value: int, parking := false, co
 		b["variant"] = "방 연결형"
 		return _finish(b, MAZE)
 	var vs: Array = VARIANTS[theme]
-	var v := force_variant if force_variant >= 0 else rng.randi() % vs.size()
+	var v := force_variant if force_variant >= 0 else (variant if variant >= 0 else rng.randi() % vs.size())
 	v = clampi(v, 0, vs.size() - 1)
 	if complex:
 		# The main building small, so the yard and a second building fit;
@@ -83,6 +83,15 @@ static func generate(theme: int, g: float, seed_value: int, parking := false, co
 		b = _blank(theme, rng)
 	_main(b, theme, v, g)
 	return _finish(b, 6)
+
+
+## A floor from Blueprints.
+static func blueprint(id: String, g: float, seed_value: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var b := _blank(int(Blueprints.TYPES[id][1]), rng)
+	Blueprints.build(b, id, clampf(g, 0.0, 1.0))
+	return _finish(b, Blueprints.PLAN)
 
 
 static func _blank(theme: int, rng: RandomNumberGenerator) -> Dictionary:
@@ -1168,7 +1177,7 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 			"dock":
 				_dock_props(b, i, furniture)
 			_:
-				RoomFurnish.furnish(rooms, i, furniture, rng, _link_points(links, rooms[i][0]))
+				RoomFurnish.furnish(rooms, i, furniture, rng, _link_points(links, rooms[i][0]), b["decals"])
 	_corner_cuts(b, furniture)
 	# Move everything so the building starts MARGIN in: ground shows
 	# around it.
@@ -1204,7 +1213,7 @@ static func _finish(b: Dictionary, plan: int) -> Dictionary:
 		var wgt := 1
 		if i == 0 or i == boss or kinds[i] in ["stairs", "lift", "small", "ramp"] or a < 60000.0:
 			wgt = 0
-		elif kinds[i] in ["hall", "open", "racks", "store", "parking", "dock", "yard", "gym"]:
+		elif kinds[i] in ["hall", "open", "racks", "store", "parking", "dock", "yard", "gym", "zone"]:
 			wgt = 2
 		weights.append(wgt)
 	# Plans are laid out at M px per meter so the furniture fits, then the
@@ -1334,7 +1343,7 @@ static func _corner_cuts(b: Dictionary, furniture: Array) -> void:
 		if made >= 7:
 			break
 		var r: Rect2 = rooms[i][0]
-		if b["kinds"][i] in ["stairs", "lift", "small", "yard", "gate", "corridor"]:
+		if b["kinds"][i] in ["stairs", "lift", "small", "yard", "gate", "corridor", "entrance"]:
 			continue
 		var keep: Array = MapGen._doors_of(rooms, i)
 		keep.append_array(_link_points(b["links"], r))

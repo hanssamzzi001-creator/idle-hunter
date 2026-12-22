@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_test_new_guns()
 	_test_ambush()
 	_test_layouts()
+	_test_map_deck()
 	_test_gun_grades()
 	_test_gun_parts()
 	_test_record()
@@ -267,18 +268,33 @@ func _test_layouts() -> void:
 	check(not repeat and seen.size() == FloorMap.layout_count(), "random next map, never the same twice in a row")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
-	var maps: Array[Vector2i] = []
+	MapDeck.persist = false
+	var maps: Array = []
 	for li in FloorMap.layout_count():
 		maps.append(Vector2i(li, 1))
 	for st in [11, 23, 37, 50, 61, 90]:
 		for li in FloorMap.layout_count():
 			maps.append(Vector2i(li, st))
+	# Every card of the deck, small and large, a few draws each.
+	for id in MapDeck.ids():
+		var c := MapDeck.info(id)
+		var at: Array = [maxi(3, int(c["from"])), 26, 48] if c["above"] else []
+		if c["below"]:
+			at += [52, 90]
+		for st in at:
+			for salt in [1, 2]:
+				maps.append([id, st, salt])
 	var biggest := 0.0
 	for m in maps:
 		var t0 := Time.get_ticks_msec()
-		FloorMap.use_map(m.x, m.y)
+		var card := m is Array
+		var stage: int = m[1] if card else m.y
+		if card:
+			FloorMap.use_card({"id": m[0], "salt": m[2], "look": MapDeck.info(m[0])["looks"][0], "light": "noon"}, stage)
+		else:
+			FloorMap.use_map(m.x, m.y)
 		var ms := Time.get_ticks_msec() - t0
-		var n := "%s(st %d)" % [FloorMap.NAME, m.y]
+		var n := "%s(st %d%s)" % [FloorMap.NAME, stage, " " + str(m[0]) + "#" + str(m[2]) if card else ""]
 		var rooms := FloorMap.ROOMS
 		var screens := FloorMap.SIZE.x * FloorMap.SIZE.y / (720.0 * 1280.0)
 		biggest = maxf(biggest, screens)
@@ -313,7 +329,7 @@ func _test_layouts() -> void:
 		check(FloorMap.is_free(FloorMap.BOSS_SPAWN), "%s: boss spawn is free" % n)
 		for hz in ["", "flood", "fire", "blackout"]:
 			if hz != "":
-				FloorMap.force_hazard(hz, m.y)
+				FloorMap.force_hazard(hz, stage)
 			if FloorMap.in_fire(FloorMap.START_SPOT) or FloorMap.in_water(FloorMap.START_SPOT) or FloorMap.in_fire(FloorMap.BOSS_SPAWN):
 				check(false, "%s: %s hazard on the start or boss spot" % [n, hz])
 				ok = false
@@ -342,8 +358,58 @@ func _test_layouts() -> void:
 				ok = false
 				break
 		check(ok, "%s layout is consistent" % n)
+		if card and int(MapDeck.info(m[0])["plan"]) == Blueprints.PLAN:
+			# 이드 2026-12-13: no big open lot with small rooms stuck to it.
+			var total := 0.0
+			var top := 0.0
+			for r in rooms:
+				total += r.get_area()
+				top = maxf(top, r.get_area())
+			check(top / total <= 0.2, "%s: no room over a fifth of the floor (%.2f)" % [n, top / total])
+			check(rooms.size() >= 9, "%s: has %d rooms" % [n, rooms.size()])
 	check(biggest <= 10.0, "largest map stays within ~9 screens (%.1f)" % biggest)
 	FloorMap.use_layout(0)
+
+
+## The deck: 100 floors dealt a few times over. The same kind of building
+## stays away for a while, neighbours differ in skeleton and in the view
+## from the start yard, and a floor being searched keeps its map.
+func _test_map_deck() -> void:
+	MapDeck.persist = false
+	MapDeck._loaded = true
+	for run in 20:
+		MapDeck.recent = []
+		MapDeck.last_stage = -1
+		MapDeck.last_card = {}
+		var r := RandomNumberGenerator.new()
+		r.seed = run
+		var seen: Array = []
+		for st in range(1, 101):
+			var c: Dictionary = MapDeck.deal(st, r)
+			if MapDeck.deal(st, r) != c:
+				check(false, "deck: stage %d keeps its map" % st)
+				return
+			var info := MapDeck.info(c["id"])
+			var below := st > FloorMap.GROW_UNTIL
+			if not info["below" if below else "above"]:
+				check(false, "deck: %s dealt on stage %d" % [c["id"], st])
+				return
+			if c["id"] in seen.slice(maxi(seen.size() - (4 if below else MapDeck.KEEP), 0)):
+				check(false, "deck: %s came back too soon (stage %d)" % [c["id"], st])
+				return
+			if not seen.is_empty():
+				var p := MapDeck.info(seen.back())
+				if p["family"] == info["family"] or (not below and p["front"] == info["front"]):
+					check(false, "deck: %s after %s (stage %d)" % [c["id"], seen.back(), st])
+					return
+			if not c["look"] in MapLook.LOOKS or not MapLook.LIGHT.has(c["light"]):
+				check(false, "deck: look of %s" % c["id"])
+				return
+			seen.append(c["id"])
+	check(true, "deck: 20 runs to stage 100, no map kind comes back soon")
+	for id in MapDeck.ids():
+		for l in MapDeck.info(id)["looks"]:
+			check(MapLook.LOOKS.has(l), "look %s exists" % l)
 
 
 func _test_weapons() -> void:

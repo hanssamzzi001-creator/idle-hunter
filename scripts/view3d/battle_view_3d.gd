@@ -331,7 +331,7 @@ func _floor_texture(kind: String) -> ImageTexture:
 					if x % 16 == 0 or y % 16 == 0:
 						v = 0.32
 				"check":
-					v = 0.78 if ((x / 8) + (y / 8)) % 2 == 0 else 0.22
+					v = 0.72 if ((x / 8) + (y / 8)) % 2 == 0 else 0.4
 				"paving":
 					# Interlocking blocks in a running bond.
 					var row := y / 10
@@ -340,6 +340,41 @@ func _floor_texture(kind: String) -> ImageTexture:
 						v = 0.38
 				"asphalt":
 					v = 0.5
+				"marble":
+					v = 0.8 + sin(float(x + y) * 0.35 + sin(float(y) * 0.5) * 2.0) * 0.03
+					if x % 32 == 0 or y % 32 == 0:
+						v = 0.6
+				"terrazzo":
+					v = 0.66 + (0.16 if (x * 13 + y * 29) % 17 == 0 else 0.0) - (0.18 if (x * 7 + y * 31) % 23 == 0 else 0.0)
+					if x % 32 == 0 or y % 32 == 0:
+						v = 0.48
+				"carpet":
+					# Woven squares turned a quarter each time.
+					var cb := ((x / 16) + (y / 16)) % 2 == 0
+					v = 0.6 + (0.05 if ((x if cb else y) / 2) % 2 == 0 else -0.03)
+				"metal":
+					# Tread plate: short raised bars, alternately slanted.
+					var cx2 := x % 8
+					var cy2 := y % 8
+					var bar := cx2 == cy2 if ((x / 8) + (y / 8)) % 2 == 0 else cx2 == 7 - cy2
+					v = 0.78 if bar and cx2 > 1 and cx2 < 6 else 0.6
+					if x % 64 == 0 or y % 64 == 0:
+						v = 0.36
+				"epoxy", "clean":
+					v = 0.66
+					if x == 0 or y == 0:
+						v = 0.56
+				"bath":
+					v = 0.72 if x % 6 != 0 and y % 6 != 0 else 0.5
+				"clay":
+					v = 0.62 + sin(float(x) * 0.5) * sin(float(y) * 0.43) * 0.05
+				"lino":
+					v = 0.62 + (0.05 if (x / 32 + y / 32) % 2 == 0 else 0.0)
+				"wetstone":
+					var rw := y / 16
+					v = 0.5 + float((rw * 5 + (x + rw * 12) / 24) % 4) * 0.05
+					if y % 16 == 0 or (x + rw * 12) % 24 == 0:
+						v = 0.24
 				"dirt":
 					v = 0.68 + sin(float(x) * 0.7 + float(y) * 0.3) * 0.02 + (0.06 if (x * 7 + y * 13) % 29 == 0 else 0.0)
 				_:
@@ -347,11 +382,15 @@ func _floor_texture(kind: String) -> ImageTexture:
 			v += rng.randf_range(-0.03, 0.03)
 			img.set_pixel(x, y, Color(v, v, v))
 	if kind == "concrete":
-		for i in 14:
+		# Two hairline cracks that wander (short equal dashes read as a
+		# printed pattern once the floor is seen whole).
+		for i in 2:
 			var cx := rng.randi() % n
 			var cy := rng.randi() % n
-			for k in 10:
-				img.set_pixel((cx + k) % n, (cy + k / 3) % n, Color(0.25, 0.25, 0.25))
+			for k in 26:
+				cx = (cx + 1) % n
+				cy = (cy + rng.randi_range(-1, 1) + n) % n
+				img.set_pixel(cx, cy, Color(0.37, 0.37, 0.37))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -450,20 +489,23 @@ func _build_floor() -> void:
 	_wall_top.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_wall_top.albedo_color = Color("070708")
 	if _day:
-		_wall_rim.albedo_color = Color("3e3832")
-		_wall_top.albedo_color = Color("b9ae9c")
+		_wall_rim.albedo_color = MapLook.color("rim")
+		_wall_top.albedo_color = MapLook.color("wall")
+		_apply_light()
 	var textures := {}
 	for i in FloorMap.ROOMS.size():
 		var kind: String = FloorMap.FLOORS[i]
 		if not textures.has(kind):
 			textures[kind] = _floor_texture(kind)
-		var m := _room_mat(textures[kind], DAY_FLOORS.get(kind, Color(0.8, 0.77, 0.72)) if _day else Color.WHITE)
+		var m := _room_mat(textures[kind], MapLook.floor_color(kind) if _day else Color.WHITE)
 		_floor_quad(FloorMap.ROOMS[i].grow(4.0), m, 0.9 if kind == "check" else 1.6, _floor_root).layers = room_layer(i)
 		_rooms.append({"mats": [m], "lit": 0.2 if i == FloorMap.START else 0.26, "level": 0.0})
 	_build_site()
 	if FloorMap.YARD.has_area():
-		# The street outside: dark asphalt in a dim street light.
-		var street := _room_mat(_floor_texture("concrete"), Color("8a8478") if _day else Color("6a6a70"))
+		# The start yard: the ground of whatever lies in front of this
+		# building (street, plaza, car park, alley, underground hall...).
+		var yard_look := MapLook.yard()
+		var street := _room_mat(_floor_texture(yard_look[0]), yard_look[1] if _day else Color("6a6a70"))
 		street.emission_energy_multiplier = 0.12
 		_floor_quad(FloorMap.YARD, street, 1.6, _floor_root).layers = room_layer(FloorMap.START)
 	var wall_boxes := {"rim": [], "top": [], "shadow": []}
@@ -494,7 +536,7 @@ func _build_floor() -> void:
 			_wall(e - across * 16.0, e + across * 16.0, jambs)
 	var jamb_mat := StandardMaterial3D.new()
 	jamb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	jamb_mat.albedo_color = Color("e2d9c8") if _day else Color("b4b4ba")
+	jamb_mat.albedo_color = MapLook.color("jamb") if _day else Color("b4b4ba")
 	_merged(jambs["rim"], jamb_mat, _floor_root)
 	# Solid wall blocks inside rooms (L-shapes, pillars, half walls).
 	var solid := {"rim": [], "top": [], "shadow": []}
@@ -622,6 +664,46 @@ func _build_floor() -> void:
 			var sn := absf(sin(ang))
 			fit = minf(1.0, minf(w / (w * cs + d * sn), d / (w * sn + d * cs)))
 		var b := Basis(Vector3.UP, ang) * Basis.from_scale(Vector3(fit, 1.0, fit))
+		if look == "pool":
+			# A tiled rim, the water just below its top.
+			per_room[k].append([Vector3(w, h, d), Transform3D(Basis(), c)])
+			var kw := [int(f[0]), "pool_w"]
+			if not per_room.has(kw):
+				per_room[kw] = []
+			per_room[kw].append([Vector3(w - 0.24, 0.02, d - 0.24), Transform3D(Basis(), Vector3(c.x, h + 0.005, c.z))])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z))])
+			continue
+		if look == "cineseat" or look == "seat":
+			# A row of separate seats with backs.
+			var long_x := w > d
+			var ln := w if long_x else d
+			var n := maxi(1, int(ln / 0.42))
+			for j in n:
+				var o := ((float(j) + 0.5) / float(n) - 0.5) * ln
+				var off := Vector3(o, 0, 0) if long_x else Vector3(0, 0, o)
+				var one := ln / n * 0.86
+				per_room[k].append([Vector3(one, h, d) if long_x else Vector3(w, h, one), Transform3D(Basis(), c + off)])
+				var back := Vector3(0, h * 0.35, d * 0.36) if long_x else Vector3(w * 0.36, h * 0.35, 0)
+				per_room[k].append([Vector3(one, h * 1.4, d * 0.26) if long_x else Vector3(w * 0.26, h * 1.4, one), Transform3D(Basis(), c + off + back)])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z))])
+			continue
+		if look == "rack" or look == "goods":
+			# Uprights and a shelf with boxes of different heights on it.
+			var long_x := w > d
+			var ln := w if long_x else d
+			per_room[k].append([Vector3(w, h * 0.55, d), Transform3D(Basis(), Vector3(c.x, h * 0.275, c.z))])
+			var kb := [int(f[0]), "box"]
+			if not per_room.has(kb):
+				per_room[kb] = []
+			var n := maxi(1, int(ln / 0.55))
+			for j in n:
+				var hh := h * (0.16 + 0.1 * float(absi(hash(rr.position) + j * 7) % 4))
+				var o := ((float(j) + 0.5) / float(n) - 0.5) * ln
+				var off := Vector3(o, 0, 0) if long_x else Vector3(0, 0, o)
+				var one := ln / n * 0.78
+				per_room[kb].append([Vector3(one, hh, d * 0.8) if long_x else Vector3(w * 0.8, hh, one), Transform3D(Basis(), Vector3(c.x, h * 0.55 + hh / 2.0, c.z) + off)])
+			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z))])
+			continue
 		if look in ["round", "tank", "plant"]:
 			per_room[k].append([Vector3(w, h, d), Transform3D(Basis(), c), true])
 			outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(Basis(), Vector3(c.x, 0.006, c.z)), true])
@@ -629,7 +711,7 @@ func _build_floor() -> void:
 		per_room[k].append([Vector3(w, h, d), Transform3D(b, c)])
 		# Dark contact edge under the piece: outlines it on a light floor.
 		outline.append([Vector3(w + 0.16, 0.012, d + 0.16), Transform3D(b, Vector3(c.x, 0.006, c.z))])
-		if look == "bed":
+		if look == "bed" or look == "bunk":
 			# Pillow and blanket fold, so a bed reads as a bed.
 			var long_x := w > d
 			var pil := Vector3(w * 0.22, 0.06, d * 0.8) if long_x else Vector3(w * 0.8, 0.06, d * 0.22)
@@ -672,7 +754,7 @@ func _build_floor() -> void:
 		var look: String = k[1]
 		var col: Color = looks.get(look, looks[""])
 		if _day:
-			col = DAY_LOOKS.get(look, _warm(col))
+			col = MapLook.furniture(look, DAY_LOOKS.get(look, _warm(col)))
 		var m := _room_mat(rug if look == "rug" else grey, col)
 		_rooms[k[0]]["mats"].append(m)
 		_merged(per_room[k], m, _floor_root).layers = room_layer(k[0])
@@ -853,6 +935,8 @@ func _build_decals() -> void:
 		match kind:
 			"paint", "ring":
 				m = _room_mat(null, Color(0.86, 0.86, 0.8))
+			"tactile":
+				m = _room_mat(null, Color(0.86, 0.68, 0.16))
 			"redline":
 				# Second guide line, a cooler grey (no red marks on the floor).
 				m = _room_mat(null, Color(0.55, 0.62, 0.68))
@@ -950,16 +1034,17 @@ var _lamp_mat: StandardMaterial3D
 ## corner), patches of grass and tree tops in the open. All flat quads
 ## in three meshes, no lights.
 func _build_site() -> void:
-	var site := _room_mat(_floor_texture("concrete"), Color("7f7564") if _day else Color("1e1e22"))
+	var site := _room_mat(_floor_texture("concrete"), MapLook.site_color() if _day else Color("1e1e22"))
 	site.emission_energy_multiplier = 0.1
 	var out := Rect2(Vector2.ZERO, FloorMap.SIZE).grow(900.0)
 	_flat([out], -0.03, site, 2.4).layers = room_layer(FloorMap.START)
 	var pave := _room_mat(_floor_texture("tile"), Color("a59d8c") if _day else Color("2c2c31"))
 	pave.emission_energy_multiplier = 0.1
 	var strips: Array = []
-	for r in FloorMap.ROOMS:
-		strips.append(r.grow(44.0))
-	_flat(strips, -0.02, pave, 1.2).layers = room_layer(FloorMap.START)
+	if FloorMap.FRONT != "under":
+		for r in FloorMap.ROOMS:
+			strips.append(r.grow(44.0))
+		_flat(strips, -0.02, pave, 1.2).layers = room_layer(FloorMap.START)
 	# Cut corners show the paving.
 	var cut_st := SurfaceTool.new()
 	cut_st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -977,7 +1062,7 @@ func _build_site() -> void:
 	if any_cut:
 		var mi := MeshInstance3D.new()
 		mi.mesh = cut_st.commit()
-		mi.material_override = pave
+		mi.material_override = pave if FloorMap.FRONT != "under" else site
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.layers = room_layer(FloorMap.START)
 		_floor_root.add_child(mi)
@@ -993,10 +1078,10 @@ func _build_site() -> void:
 	g_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var t_st := SurfaceTool.new()
 	t_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var trees := 0
+	var trees := 0 if MapLook.green() else 99
 	var area := out.grow(-500.0)
 	var street := SiteBuilder.street_band()
-	for k in 110:
+	for k in 110 if MapLook.green() else 0:
 		var p := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
 		var clear := true
 		for r in FloorMap.ROOMS:
@@ -1018,7 +1103,7 @@ func _build_site() -> void:
 				_quad(t_st, Rect2(p - Vector2(cs, cs) / 2.0, Vector2(cs, cs)), rng.randf() * TAU, 2.2, 0.0)
 				_quad(t_st, Rect2(p - Vector2(cs, cs) * 0.3 + Vector2(20, -15), Vector2(cs, cs) * 0.6), rng.randf() * TAU, 2.3, 0.0)
 				trees += 1
-	for pair in [[g_st, grass], [t_st, crown]]:
+	for pair in [[g_st, grass], [t_st, crown]] if MapLook.green() else []:
 		var mi := MeshInstance3D.new()
 		mi.mesh = (pair[0] as SurfaceTool).commit()
 		mi.material_override = pair[1]
@@ -2982,7 +3067,11 @@ func _overview() -> void:
 	camera.size = 8.6 * Battle.AREA_BOTTOM / 720.0 * zoom
 	_ov_frames += 1
 	if _ov_frames == 40:
-		viewport.get_texture().get_image().save_png("/tmp/overview.png")
+		var path := "/tmp/overview.png"
+		for a in args:
+			if a.begins_with("ovout="):
+				path = a.substr(6)
+		viewport.get_texture().get_image().save_png(path)
 
 
 # --- Daylight look (default; "-- night" for the old dark look) --------------------------------------------------
@@ -3009,6 +3098,12 @@ const DAY_LOOKS := {
 	"steps": Color(0.8, 0.77, 0.71), "cheek": Color(0.66, 0.62, 0.56), "tree": Color(0.62, 0.58, 0.52),
 	"fountain": Color(0.72, 0.68, 0.62), "water_f": Color(0.34, 0.46, 0.5), "goal": Color(0.95, 0.95, 0.93),
 	"hoop": Color(0.5, 0.52, 0.55), "ambulance": Color(0.93, 0.93, 0.9), "amb_bar": Color(0.86, 0.5, 0.2),
+	"seat": Color(0.24, 0.42, 0.6), "bunk": Color(0.44, 0.5, 0.42), "gate": Color(0.3, 0.34, 0.38),
+	"belt": Color(0.2, 0.21, 0.22), "goods": Color(0.74, 0.5, 0.3), "picture": Color(0.5, 0.3, 0.16),
+	"plinth": Color(0.86, 0.84, 0.8), "statue": Color(0.5, 0.42, 0.28), "case": Color(0.56, 0.68, 0.72),
+	"pool": Color(0.88, 0.88, 0.84), "pool_w": Color(0.3, 0.56, 0.62), "cine": Color(0.9, 0.9, 0.92),
+	"cineseat": Color(0.52, 0.12, 0.14), "game": Color(0.3, 0.24, 0.5), "rack": Color(0.76, 0.42, 0.16),
+	"crate": Color(0.56, 0.44, 0.28),
 }
 ## Unsearched rooms sit in shade; a cleared room opens up to the light.
 const DAY_SHADE := Color(0.5, 0.52, 0.6)
@@ -3035,11 +3130,28 @@ func _sync_rooms_day(delta: float) -> void:
 			sm.emission_energy_multiplier = 0.0
 
 
+var _dust: CPUParticles3D
+
+
+## The light over this floor: noon, morning, sunset or cloud above ground,
+## lamps below it. The wall shadows and the fill change with it.
+func _apply_light() -> void:
+	if _sun == null:
+		return
+	var l: Array = MapLook.LIGHT.get(FloorMap.LIGHT, MapLook.LIGHT["noon"])
+	_sun.light_color = l[0]
+	_sun.light_energy = l[1]
+	_sun.rotation = Vector3(deg_to_rad(l[2]), deg_to_rad(l[3]), 0.0)
+	_env.ambient_light_color = l[4]
+	_env.ambient_light_energy = l[5]
+	_env.background_color = MapLook.site_color().darkened(0.4)
+
+
 ## Ground around the building (dirt and weeds) and dust drifting in the sun.
 func _build_day_extras() -> void:
 	var dirt := StandardMaterial3D.new()
 	dirt.albedo_texture = _floor_texture("concrete")
-	dirt.albedo_color = Color(0.62, 0.58, 0.46)
+	dirt.albedo_color = MapLook.site_color()
 	dirt.roughness = 1.0
 	_floor_quad(Rect2(-1400, -1400, FloorMap.SIZE.x + 2800, FloorMap.SIZE.y + 2800), dirt, 2.4, _floor_root).position.y = -0.02
 	# Grime over every floor: dark blotches so nothing reads clean.
@@ -3064,7 +3176,14 @@ func _build_day_extras() -> void:
 	var gq := _floor_quad(Rect2(Vector2.ZERO, FloorMap.SIZE), gm, 7.0, _floor_root)
 	gq.position.y = 0.012
 	gq.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# One dust cloud follows the camera for good (it used to be added again
+	# on every floor, piling up over a long run).
+	if _dust:
+		_dust.visible = FloorMap.FRONT != "under"
+		return
 	var dust := CPUParticles3D.new()
+	_dust = dust
+	dust.visible = FloorMap.FRONT != "under"
 	dust.amount = 70
 	dust.lifetime = 7.0
 	dust.preprocess = 7.0
