@@ -1446,6 +1446,94 @@ func _sync_defenses(delta: float) -> void:
 			_mines.erase(id)
 
 
+## The 진지's own patch of ground: trodden earth with spent brass under the
+## survivor and a few supply props (crate, ammo, fuel can, drum) behind, so
+## the camp reads as one dug-in place rather than pieces set on the floor.
+## Props are looks only and keep clear of the deployed pieces.
+const CAMP_PROPS := [
+	["wooden_military_crate", -74.0, 62.0, 14.0],
+	["ammo_box", -44.0, 76.0, -12.0],
+	["metal_jerrycan_green", 58.0, 66.0, 28.0],
+	["barrel_03", 82.0, 40.0, 0.0],
+	["ammo_box", -88.0, 30.0, 70.0],
+	["wooden_military_crate", 44.0, 92.0, -16.0],
+]
+const CAMP_GROUND_R := 150.0
+var _camp_node: Node3D
+var _camp_sig := ""
+
+
+func _sync_camp() -> void:
+	var on := not battle.walls.is_empty() or not battle.turrets.is_empty() or not battle.wires.is_empty()
+	var sig := "%s|%s|%d|%d|%d|%d" % [battle._origin, battle._threat_dir, battle.walls.size(), battle.turrets.size(), battle.wires.size(), battle._mine_spots.size()]
+	if not on:
+		if _camp_node:
+			_camp_node.visible = false
+		return
+	if sig == _camp_sig and _camp_node:
+		_camp_node.visible = true
+		return
+	_camp_sig = sig
+	if _camp_node:
+		_camp_node.queue_free()
+	_camp_node = Node3D.new()
+	world.add_child(_camp_node)
+	var o: Vector2 = battle._origin
+	var rot := Vector2.UP.angle_to(battle._threat_dir)
+	_camp_node.position = ground(o) + Vector3(0, 0.006, 0)
+	_camp_node.rotation.y = -rot
+	var pm := _px_m()
+	var plane := MeshInstance3D.new()
+	var pmesh := PlaneMesh.new()
+	pmesh.size = Vector2.ONE * CAMP_GROUND_R * 2.0 * pm
+	plane.mesh = pmesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = load(DEF + "props/camp_ground.png")
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.roughness = 1.0
+	plane.material_override = mat
+	plane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_camp_node.add_child(plane)
+	# Where the pieces stand, in the camp's own frame (front = -y).
+	var taken: Array[Vector2] = []
+	for arr in [battle.walls, battle.turrets, battle.wires]:
+		for n in arr:
+			taken.append((n.position - o).rotated(-rot))
+	for m in battle._mine_spots:
+		taken.append((m - o).rotated(-rot))
+	var placed := 0
+	for pr in CAMP_PROPS:
+		var at := Vector2(pr[1], pr[2])
+		var clear := true
+		for t in taken:
+			if t.distance_to(at) < 40.0:
+				clear = false
+		if not clear or not battle._clear_spot(o + at.rotated(rot), 10.0):
+			continue
+		var m := _load_model("props/%s.glb" % pr[0])
+		_camp_node.add_child(m)
+		m.position = Vector3(at.x * pm, 0, at.y * pm)
+		m.rotation.y = deg_to_rad(pr[3])
+		m.scale = Vector3.ONE * _m2w() * 1.7
+		_tone(m, Color(0.78, 0.74, 0.68))
+		taken.append(at)
+		placed += 1
+		if placed >= 4:
+			break
+
+
+## Mutes a prop's colours so it sits with the dusty floor.
+func _tone(n: Node3D, c: Color) -> void:
+	for node in n.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var src := mi.get_active_material(i) as BaseMaterial3D
+			if src:
+				var m := src.duplicate() as BaseMaterial3D
+				m.albedo_color = m.albedo_color * c
+				mi.set_surface_override_material(i, m)
+
+
 func _place(root: Node3D, n: Node2D, on: bool, delta: float) -> void:
 	root.position = ground(n.position)
 	root.rotation.y = -n.rotation
@@ -2388,6 +2476,7 @@ func _process(delta: float) -> void:
 	_sync_hero(delta)
 	_sync_zombies(delta)
 	_sync_defenses(delta)
+	_sync_camp()
 	_sync_rooms(delta)
 	_sync_hazards()
 	_sync_blood(delta)
