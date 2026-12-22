@@ -38,6 +38,14 @@ uniform vec4 line_col : source_color = vec4(0.2, 0.9, 1.0, 1.0);
 uniform float line_amount = 0.0;
 uniform float line_scale = 18.0;
 uniform float flash = 0.0;
+// How much a vertex rides the thighs and shins (vertex colour red, set by
+// HeroLook._tag_legs). Gear there (the exo leg struts) takes the trouser
+// camo: in the gear colour the strut by the leg read as a second gun.
+varying float leg_w;
+
+void vertex() {
+	leg_w = COLOR.r;
+}
 
 // Twill weave: 2x2 cells of fibres turning 90 degrees, with a sheen
 // that follows the fibre direction.
@@ -91,7 +99,8 @@ void fragment() {
 	vec3 col = a;
 	float shade = clamp(0.45 + l * 1.4, 0.35, 1.35);
 	float edge_glow = 0.0;
-	if (!is_gear && camo > 0) {
+	bool leg_gear = is_gear && leg_w > 0.5;
+	if ((!is_gear || leg_gear) && camo > 0) {
 		vec2 p = UV * camo_scale;
 		vec3 cc;
 		if (camo == 1) {
@@ -112,17 +121,22 @@ void fragment() {
 			edge_glow = e * step(0.88, hash(floor(hx.xy * 10.0) + 3.0));
 		}
 		col = cc * shade;
+		if (leg_gear) {
+			// The struts are near black in the texture: lift them to the
+			// trouser tone so they read as part of the leg.
+			col = cc * max(shade, 0.75) * 0.85;
+		}
 	} else if (is_gear) {
 		vec3 g = mix(gear_dark.rgb, gear_light.rgb, clamp((l - 0.05) * 2.2, 0.0, 1.0));
 		col = mix(a, g, gear_recolor);
 	}
 	float inlay = 0.0;
-	if (is_gear && gear_mode == 1) {
+	if (is_gear && !leg_gear && gear_mode == 1) {
 		inlay = scroll(UV * inlay_scale) * smoothstep(0.08, 0.2, l);
 		col = mix(col, inlay_col.rgb * (0.85 + l * 0.6), inlay);
 	}
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), rim_power);
-	if (is_gear && irid > 0.0) {
+	if (is_gear && !leg_gear && irid > 0.0) {
 		// Oil-slick colour shift with the viewing angle.
 		float t = fres * 2.2 + UV.x * 1.5 + UV.y;
 		vec3 rb = 0.5 + 0.5 * cos(6.2832 * (t + vec3(0.0, 0.33, 0.67)));

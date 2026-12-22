@@ -1827,13 +1827,15 @@ func _build_gun_mesh() -> void:
 			_box(Vector3(0.12, 0.14, 0.14), Vector3(0, -0.12, tip * 0.45), metal, _gun)
 		else:
 			_box(Vector3(0.045, 0.14 + mt * 0.06, 0.06), Vector3(0, -0.1 - mt * 0.03, tip * 0.45), metal, _gun)
+	# Real models (GunKit) carry their own scope and muzzle per grade: the
+	# old box parts floated beside them as big black plates.
 	var st := Balance.part_tier(GameState.equip["ring"])
-	if st > 0:  # scope on top, red lens at the top tier
+	if st > 0 and not real:  # scope on top, red lens at the top tier
 		_box(Vector3(0.05 + st * 0.01, 0.06, 0.16 + st * 0.05), Vector3(0, 0.1, tip * 0.4), metal, _gun)
 		if st >= 3:
 			_box(Vector3(0.05, 0.05, 0.01), Vector3(0, 0.1, tip * 0.4 - 0.12), red, _gun)
 	var ct := Balance.part_tier(GameState.equip["silencer"])
-	if ct > 0:  # suppressor on the muzzle
+	if ct > 0 and not real:  # suppressor on the muzzle
 		var len := 0.14 + ct * 0.06
 		_box(Vector3(0.06, 0.06, len), Vector3(0, 0.03, tip - len / 2.0), dark, _gun)
 		tip -= len

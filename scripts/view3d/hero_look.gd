@@ -102,6 +102,7 @@ func apply(t: int) -> void:
 func _body(d: Dictionary) -> void:
 	if _mats.is_empty():
 		for mi in ch._meshes:
+			_tag_legs(mi)
 			for s in mi.mesh.get_surface_count():
 				var src := mi.mesh.surface_get_material(s) as BaseMaterial3D
 				var m := ShaderMaterial.new()
@@ -142,6 +143,44 @@ func _body(d: Dictionary) -> void:
 		m.set_shader_parameter("line_col", d["line"])
 		m.set_shader_parameter("line_amount", d["line_amt"])
 		(m.next_pass as ShaderMaterial).set_shader_parameter("col", d["outline"])
+
+
+## Writes into vertex colour red how much each vertex rides the thighs and
+## shins, for the shader (gear there gets the trouser camo). Done once per
+## mesh; the colour channel is unused by the hero's materials.
+func _tag_legs(mi: MeshInstance3D) -> void:
+	var mesh := mi.mesh as ArrayMesh
+	if mesh == null or mi.skin == null or mesh.has_meta("legs_tagged"):
+		return
+	var leg := {}
+	for i in mi.skin.get_bind_count():
+		var n := String(mi.skin.get_bind_name(i))
+		if n.ends_with("UpLeg") or n.ends_with("Leg"):
+			leg[i] = true
+	var out := ArrayMesh.new()
+	for s in mesh.get_surface_count():
+		var arr := mesh.surface_get_arrays(s)
+		var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+		var w: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+		var nv: int = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+		var per := bones.size() / maxi(nv, 1)
+		var cols := PackedColorArray()
+		cols.resize(nv)
+		for v in nv:
+			var lw := 0.0
+			for k in per:
+				if leg.has(bones[v * per + k]):
+					lw += w[v * per + k]
+			cols[v] = Color(lw, 0, 0, 1)
+		arr[Mesh.ARRAY_COLOR] = cols
+		var flags := mesh.surface_get_format(s) & ~Mesh.ARRAY_FORMAT_COLOR
+		flags &= ~(Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_BONES | Mesh.ARRAY_FORMAT_WEIGHTS | Mesh.ARRAY_FORMAT_INDEX)
+		if per == 8:
+			flags |= Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
+		out.surface_set_material(s, mesh.surface_get_material(s))
+	out.set_meta("legs_tagged", true)
+	mi.mesh = out
 
 
 ## Hit flash for the shader body (Character3D.set_flash uses an overlay).
