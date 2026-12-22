@@ -34,7 +34,11 @@ func _init(it: Dictionary, selected: bool, worn: bool, same := 0, sz := SIZE) ->
 	letter.position = Vector2(8, 1)
 	letter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(letter)
-	var lv := UiKit.label("Lv.%d" % int(it["level"]), int(sz * 0.155), UiKit.DIM)
+	# A bag gun shows the level it would carry over to (강화 계승) in green.
+	var lv_n := int(it["level"])
+	if it["kind"] == "gun" and not worn:
+		lv_n = maxi(lv_n, int(GameState.carried(it)["level"]))
+	var lv := UiKit.label("Lv.%d" % lv_n, int(sz * 0.155), Color("7ee08a") if lv_n > int(it["level"]) else UiKit.DIM)
 	lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	lv.size = Vector2(sz - 10, 20)
 	lv.position = Vector2(2, sz - 26)
