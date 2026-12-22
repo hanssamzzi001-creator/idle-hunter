@@ -251,12 +251,18 @@ func _build_card(it: Dictionary) -> void:
 	_body.add_child(title)
 	if it["kind"] != "gun":
 		title.add_theme_color_override("font_color", UiKit.set_color(str(it["type"])).lerp(Color.WHITE, 0.35))
-	var lv_txt := "Lv.%d" % int(it["level"])
+	# A bag gun's own level, then (green) the level it gets if worn (강화 계승).
+	var carry_txt := ""
 	if it["kind"] == "gun" and not worn:
 		var carry := int(gs.carried(it)["level"])
 		if carry > int(it["level"]):
-			lv_txt = "Lv.%d→%d" % [int(it["level"]), carry]
-	var sub := UiKit.label("%s등급 · %s / %d · %s" % [Balance.GRADE_LETTERS[g], lv_txt, gs.item_cap(it), "장착 중" if worn else "가방"], 20, UiKit.ACCENT if worn else UiKit.DIM)
+			carry_txt = " · 들면 Lv.%d" % carry
+	var where := " · 장착 중" if worn else ("" if carry_txt != "" else " · 가방")
+	var sub := UiKit.label("%s등급 · Lv.%d / %d%s" % [Balance.GRADE_LETTERS[g], int(it["level"]), gs.item_cap(it), where], 20, UiKit.ACCENT if worn else UiKit.DIM)
+	if carry_txt != "":
+		var ct := UiKit.label(carry_txt, 20, Color("7ee08a"))
+		ct.position = Vector2(92 + sub.get_theme_font("font").get_string_size(sub.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x, 54)
+		_body.add_child(ct)
 	sub.position = Vector2(92, 54)
 	_body.add_child(sub)
 	# Merge (and scrap for bag items) on the card's top right.
