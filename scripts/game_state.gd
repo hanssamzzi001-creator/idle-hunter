@@ -143,11 +143,11 @@ func trait_scale() -> float:
 
 ## Damage per second this gun would give, for picking the best one.
 func weapon_rating(key: String) -> float:
-	return Balance.weapon_dps_mult(key) * gun_power(key)
+	return Balance.weapon_pick_mult(key) * gun_power(key)
 
 
 func item_rating(it: Dictionary) -> float:
-	return Balance.weapon_dps_mult(str(it["type"])) * Balance.gun_mult(int(it["grade"]), int(it["level"]))
+	return Balance.weapon_pick_mult(str(it["type"])) * Balance.gun_mult(int(it["grade"]), int(it["level"]))
 
 
 ## Relative firepower of a gun item with its own parts and damage
@@ -755,8 +755,13 @@ func random_drop(at_stage: int, boss: bool) -> Dictionary:
 		# Half the guns are the type in hand, so merging it stays in reach
 		# even with eight types out.
 		var held := worn_item("gun")
-		if not held.is_empty() and randf() < Balance.GUN_DROP_HELD_SHARE:
+		var r := randf()
+		if not held.is_empty() and r < Balance.GUN_DROP_HELD_SHARE:
 			return new_item("gun", str(held["type"]), g)
+		# 층 상성: the floor's counter gun also drops more, so the guns
+		# that take turns all grow (not only the one in hand).
+		if floor_counter != "" and r < Balance.GUN_DROP_HELD_SHARE + Balance.GUN_DROP_COUNTER_SHARE:
+			return new_item("gun", floor_counter, g)
 		return new_item("gun", owned[randi() % owned.size()], g)
 	return new_item(Balance.ARMOR_PARTS[randi() % Balance.ARMOR_PARTS.size()], "", g)
 
