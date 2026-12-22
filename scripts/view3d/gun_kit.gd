@@ -152,6 +152,14 @@ static func build(kind: String, grade: int) -> Node3D:
 			return _smg(grade)
 		"shotgun":
 			return _shotgun(grade)
+		"lmg":
+			return _lmg(grade)
+		"sniper":
+			return _sniper(grade)
+		"flame":
+			return _flame(grade)
+		"gl":
+			return _gl(grade)
 	return _rifle(grade)
 
 
@@ -200,7 +208,7 @@ static func _rifle(grade: int) -> Node3D:
 			vg.bottom_radius = 0.014
 			vg.height = 0.1
 			vg.radial_segments = 10
-			_add(root, vg, poly, Vector3(0, -0.07, -0.22))
+			_add(root, vg, poly, Vector3(0, -0.065, -0.22))
 			tube(root, 0.016, 0.018, 0.09, steel, -0.2, 0.01, 0.04)
 			_add(root, _disc(0.016), _mat(Color("fff6d0"), 0.1), Vector3(0.04, 0.01, -0.291))
 		5:
@@ -530,7 +538,7 @@ static func _shotgun(grade: int) -> Node3D:
 		4:
 			# Tactical: light, dot, shell carrier.
 			_base(root, "pump", 4)
-			_dot(root, poly, 0.2, 0.065)
+			_dot(root, poly, 0.2, 0.046)
 			_light(root, poly, -0.25, 0.0, 0.035)
 			for i in 5:
 				tube(root, 0.01, 0.01, 0.05, shells, 0.3 - i * 0.022, 0.03, 0.032)
@@ -573,4 +581,519 @@ static func _shotgun(grade: int) -> Node3D:
 			box(root, Vector3(0.072, 0.008, 0.5), gold, Vector3(0, 0.088, 0.05))
 			muzzle = -0.52
 	root.set_meta("muzzle", muzzle)
+	return root
+
+
+# --- shared parts for the built guns (LMG, sniper, flamer, launcher) -----
+# Long guns: butt at z 0.30, pistol grip at z ~0.04, bore at y ~0.02, so
+# the stock sits in the shoulder and the hands meet the grips.
+
+const WOOD := "6b4423"
+
+
+static func _pgrip(root: Node3D, m: Material, z: float, y := -0.02, h := 0.1, w := 0.028) -> void:
+	slab(root, PackedVector2Array([Vector2(z + 0.022, y), Vector2(z - 0.02, y), Vector2(z - 0.004, y - h), Vector2(z + 0.04, y - h)]), w, m)
+
+
+static func _bipod(root: Node3D, m: Material, z: float, y: float, open := true, h := 0.2) -> void:
+	for side in [-1.0, 1.0]:
+		var leg := box(root, Vector3(0.012, h, 0.012), m, Vector3(0.02 * side, y - h * 0.45, z))
+		leg.rotation = Vector3(0.25, 0, 0.22 * side) if open else Vector3(-1.45, 0, 0)
+		if not open:
+			leg.position = Vector3(0.02 * side, y - 0.015, z + h * 0.45)
+
+
+## Solid butt stock: a slab from the receiver to the butt at z 0.30.
+static func _butt(root: Node3D, m: Material, top := 0.05, low := -0.1, w := 0.04, front := 0.12) -> void:
+	slab(root, PackedVector2Array([Vector2(front, top), Vector2(0.3, top + 0.005), Vector2(0.3, low), Vector2(0.24, low), Vector2(front, -0.02)]), w, m)
+
+
+static func _brake(root: Node3D, m: Material, z: float, y: float, r := 0.022, l := 0.06) -> void:
+	box(root, Vector3(r * 2.6, r * 1.8, l), m, Vector3(0, y, z - l / 2.0))
+	for k in 2:
+		box(root, Vector3(r * 2.9, r * 0.5, 0.008), m, Vector3(0, y, z - 0.015 - k * 0.025))
+
+
+static func _strap(root: Node3D, m: Material, z: float, y: float, r: float) -> void:
+	tube(root, r + 0.004, r + 0.004, 0.025, m, z + 0.012, y)
+
+
+# --- LMG: RPK -> PKM -> M249 -> MG4 -> saddle-drum -> bullpup -> rotary ---
+
+static func _lmg(grade: int) -> Node3D:
+	var root := Node3D.new()
+	var body := paint(grade)
+	var poly := _mat(Color("1d1e21"), 0.75)
+	var steel := _mat(Color("2c2e33"), 0.35, 0.5)
+	var glass := _mat(Color("1a2a33"), 0.05, 0.3)
+	var wood := _mat(Color(WOOD), 0.7)
+	var olive := _mat(Color("4b5232"), 0.75)
+	var muzzle := -0.8
+	match grade:
+		0, 1:
+			# RPK: an AK with a long heavy barrel and a bipod; scrap one
+			# has a taped bundle of mags, the issued one a 75 drum.
+			var ak := _base(root, "ak47" if grade == 0 else "ak47_nomag", grade)
+			ak.position.z -= 0.26
+			tube(root, 0.014, 0.012, 0.3, steel, -0.5, 0.006)
+			muzzle = -0.8
+			_bipod(root, steel, -0.66, -0.005, false, 0.18)
+			if grade == 0:
+				var tape := _mat(Color("8c8a7a"), 0.95)
+				for z in [-0.56, -0.66]:
+					_strap(root, tape, z, 0.006, 0.014)
+				box(root, Vector3(0.05, 0.04, 0.03), tape, Vector3(0.015, -0.1, -0.14))
+			else:
+				_drum(root, wood, -0.2, -0.1, 0.07, 0.07)
+		2:
+			# PKM: skeleton stock, long receiver, fluted barrel with a carry
+			# handle, belt box hanging under.
+			_frame(root, PackedVector2Array([Vector2(0.1, 0.05), Vector2(0.3, 0.04), Vector2(0.3, -0.09), Vector2(0.24, -0.09), Vector2(0.1, -0.02)]), 0.03, 0.018, body)
+			box(root, Vector3(0.05, 0.08, 0.34), body, Vector3(0, 0.025, -0.07))
+			_pgrip(root, poly, 0.04, -0.015)
+			tube(root, 0.016, 0.014, 0.5, steel, -0.24, 0.025)
+			box(root, Vector3(0.012, 0.06, 0.08), steel, Vector3(0, 0.07, -0.3))
+			box(root, Vector3(0.07, 0.08, 0.1), olive, Vector3(-0.01, -0.05, -0.17))
+			_bipod(root, steel, -0.6, 0.02, false, 0.18)
+			_brake(root, steel, -0.74, 0.025, 0.016, 0.05)
+			muzzle = -0.79
+		3:
+			# M249 SAW: solid stock, box receiver with a top rail and carry
+			# handle, heat shield over the barrel, plastic ammo box.
+			_butt(root, body, 0.04, -0.09, 0.045)
+			box(root, Vector3(0.07, 0.1, 0.3), body, Vector3(0, 0.025, -0.03))
+			_pgrip(root, poly, 0.04, -0.025)
+			box(root, Vector3(0.03, 0.012, 0.26), steel, Vector3(0, 0.081, -0.03))
+			tube(root, 0.017, 0.017, 0.42, steel, -0.18, 0.02)
+			box(root, Vector3(0.05, 0.02, 0.22), body, Vector3(0, 0.045, -0.3))
+			box(root, Vector3(0.015, 0.06, 0.1), steel, Vector3(0.03, 0.06, -0.24))
+			box(root, Vector3(0.07, 0.085, 0.11), olive, Vector3(-0.005, -0.055, -0.14))
+			_bipod(root, steel, -0.4, 0.0, false, 0.2)
+			_brake(root, steel, -0.6, 0.02, 0.016, 0.04)
+			muzzle = -0.64
+		4:
+			# Para tactical: collapsing tube stock, soft 100 pouch, holo,
+			# fore grip, short barrel.
+			tube(root, 0.016, 0.016, 0.2, steel, 0.3, 0.02)
+			slab(root, PackedVector2Array([Vector2(0.3, 0.04), Vector2(0.27, 0.04), Vector2(0.27, -0.09), Vector2(0.3, -0.09)]), 0.045, poly)
+			box(root, Vector3(0.07, 0.1, 0.3), body, Vector3(0, 0.025, -0.03))
+			_pgrip(root, poly, 0.04, -0.025)
+			box(root, Vector3(0.03, 0.012, 0.3), steel, Vector3(0, 0.081, -0.06))
+			_holo(root, poly, glass, 0.0, 0.087)
+			box(root, Vector3(0.07, 0.07, 0.2), poly, Vector3(0, 0.02, -0.28))
+			tube(root, 0.015, 0.015, 0.16, steel, -0.38, 0.02)
+			_vgrip(root, poly, -0.3, -0.015)
+			var pouch := box(root, Vector3(0.075, 0.09, 0.11), _mat(Color("8a7552"), 0.95), Vector3(-0.005, -0.06, -0.13))
+			pouch.rotation.x = 0.08
+			muzzle = -0.56
+		5:
+			# MG4 elite: skeleton stock, long top cover rail with a scope,
+			# deployed bipod, flash hider.
+			_frame(root, PackedVector2Array([Vector2(0.12, 0.05), Vector2(0.3, 0.05), Vector2(0.3, -0.1), Vector2(0.25, -0.1), Vector2(0.12, -0.03)]), 0.035, 0.02, body)
+			box(root, Vector3(0.072, 0.1, 0.36), body, Vector3(0, 0.03, -0.06))
+			_pgrip(root, poly, 0.04, -0.02)
+			box(root, Vector3(0.035, 0.014, 0.4), steel, Vector3(0, 0.087, -0.09))
+			_scope(root, steel, glass, 0.12, 0.22, 0.02, 0.026, 0.06, 0.094)
+			tube(root, 0.018, 0.016, 0.42, steel, -0.24, 0.02)
+			box(root, Vector3(0.075, 0.085, 0.11), _mat(Color("4a4f3a"), 0.9), Vector3(-0.005, -0.055, -0.15))
+			_bipod(root, steel, -0.55, 0.0, false, 0.2)
+			tube(root, 0.02, 0.024, 0.07, poly, -0.66, 0.02)
+			muzzle = -0.73
+		6:
+			# Saddle-drum heavy: crimson receiver, perforated cooling jacket,
+			# twin drums either side, big scope, square brake.
+			_butt(root, body, 0.05, -0.1, 0.05)
+			box(root, Vector3(0.08, 0.11, 0.32), body, Vector3(0, 0.03, -0.04))
+			_pgrip(root, poly, 0.04, -0.025)
+			tube(root, 0.032, 0.032, 0.36, _mat(Color("141518"), 0.4, 0.5), -0.2, 0.02, 0.0, 12)
+			for z in [-0.26, -0.32, -0.38, -0.44, -0.5]:
+				_strap(root, _mat(Color("b0141f"), 0.2), z, 0.02, 0.032)
+			for side in [-1.0, 1.0]:
+				var d := CylinderMesh.new()
+				d.top_radius = 0.06
+				d.bottom_radius = 0.06
+				d.height = 0.05
+				d.radial_segments = 16
+				_add(root, d, poly, Vector3(0.065 * side, -0.02, -0.12), Vector3(0, 0, PI / 2))
+			_scope(root, steel, glass, 0.13, 0.28, 0.022, 0.032, 0.1, 0.085)
+			_bipod(root, steel, -0.5, 0.0, false, 0.2)
+			_brake(root, steel, -0.56, 0.02, 0.026, 0.08)
+			muzzle = -0.64
+		7:
+			# Bullpup LMG: one long hull, box magazine behind the grip,
+			# integrated optic, vented shroud.
+			var shell := paint(7, null, 0.27, -1.0)
+			hull(root, PackedVector2Array([
+				Vector2(0.3, 0.07), Vector2(0.3, -0.1), Vector2(0.24, -0.1), Vector2(0.2, -0.04),
+				Vector2(-0.1, -0.04), Vector2(-0.16, -0.06), Vector2(-0.46, -0.05), Vector2(-0.5, 0.0),
+				Vector2(-0.47, 0.06), Vector2(-0.12, 0.075), Vector2(0.06, 0.085), Vector2(0.24, 0.08)]), 0.08, shell, 0.012)
+			box(root, Vector3(0.08, 0.09, 0.12), _mat(Color("3e1f10"), 0.5), Vector3(0, -0.08, 0.18))
+			slab(root, PackedVector2Array([Vector2(-0.04, -0.04), Vector2(0.02, -0.04), Vector2(0.0, -0.15), Vector2(-0.05, -0.15)]), 0.032, _mat(Color("7a4524"), 0.4))
+			for z in [-0.24, -0.29, -0.34, -0.39]:
+				box(root, Vector3(0.084, 0.035, 0.016), poly, Vector3(0, 0.0, z))
+			box(root, Vector3(0.05, 0.05, 0.16), shell, Vector3(0, 0.115, 0.0))
+			_add(root, _disc(0.02), glass, Vector3(0, 0.115, -0.081), Vector3(PI / 2, 0, 0))
+			tube(root, 0.016, 0.016, 0.12, steel, -0.5, 0.02)
+			_bipod(root, steel, -0.42, -0.03, false, 0.18)
+			muzzle = -0.62
+		8:
+			# Rotary prototype: three barrels in a gold-ringed cluster, a
+			# power cell under the body, skeleton stock.
+			var black := _mat(Color("0c0c0f"), 0.15, 0.5)
+			var gold := _mat(Color("c49a45"), 0.25, 0.45)
+			_frame(root, PackedVector2Array([Vector2(0.12, 0.05), Vector2(0.3, 0.05), Vector2(0.3, -0.1), Vector2(0.24, -0.1), Vector2(0.12, -0.03)]), 0.032, 0.018, black)
+			box(root, Vector3(0.034, 0.16, 0.02), gold, Vector3(0, -0.025, 0.305))
+			hull(root, PackedVector2Array([Vector2(0.12, 0.08), Vector2(0.1, -0.04), Vector2(-0.2, -0.04), Vector2(-0.24, 0.02), Vector2(-0.2, 0.09)]), 0.085, paint(8), 0.01)
+			_pgrip(root, black, 0.04, -0.03)
+			for a in 3:
+				var ang: float = a * TAU / 3.0
+				tube(root, 0.012, 0.012, 0.44, black, -0.2, 0.025 + 0.026 * cos(ang), 0.026 * sin(ang))
+			for z in [-0.26, -0.44, -0.62]:
+				_strap(root, gold, z, 0.025, 0.04)
+			box(root, Vector3(0.07, 0.08, 0.16), black, Vector3(0, -0.09, -0.1))
+			box(root, Vector3(0.072, 0.012, 0.16), gold, Vector3(0, -0.05, -0.1))
+			_scope(root, black, glass, 0.13, 0.18, 0.02, 0.026, 0.02, 0.09)
+			muzzle = -0.65
+	root.set_meta("muzzle", muzzle)
+	return root
+
+
+# --- sniper: hunting rifle -> Mosin -> bolt rifle -> chassis -> AWM ->
+#     anti-materiel -> bullpup -> gauss --------------------------------------
+
+static func _sniper(grade: int) -> Node3D:
+	var root := Node3D.new()
+	var body := paint(grade)
+	var poly := _mat(Color("1d1e21"), 0.75)
+	var steel := _mat(Color("2c2e33"), 0.35, 0.5)
+	var glass := _mat(Color("1a2a33"), 0.05, 0.3)
+	var wood := _mat(Color(WOOD), 0.7)
+	var muzzle := -0.9
+	match grade:
+		0, 1:
+			# One-piece wooden stock, thin long barrel, bolt; the scrap one
+			# has a cheap scope taped on, the Mosin a long fore-end and
+			# iron sights.
+			var st: Material = body if grade == 0 else wood
+			slab(root, PackedVector2Array([Vector2(0.3, 0.04), Vector2(0.12, 0.02), Vector2(0.06, -0.01),
+				Vector2(-0.3 if grade == 0 else -0.6, 0.005), Vector2(-0.3 if grade == 0 else -0.6, -0.03),
+				Vector2(-0.06, -0.035), Vector2(0.06, -0.06), Vector2(0.2, -0.1), Vector2(0.3, -0.11)]), 0.04, st)
+			tube(root, 0.012, 0.01, 0.62, steel, -0.18, 0.02)
+			box(root, Vector3(0.03, 0.035, 0.18), steel, Vector3(0, 0.02, -0.09))
+			box(root, Vector3(0.05, 0.008, 0.008), steel, Vector3(0.03, 0.025, -0.02), Vector3(0, 0, -0.5))
+			if grade == 0:
+				_scope(root, body, glass, 0.075, 0.24, 0.016, 0.021, 0.04, 0.035)
+				var tape := _mat(Color("8c8a7a"), 0.95)
+				for z in [0.0, -0.14]:
+					box(root, Vector3(0.045, 0.07, 0.025), tape, Vector3(0, 0.055, z))
+			else:
+				box(root, Vector3(0.01, 0.03, 0.012), steel, Vector3(0, 0.04, -0.78))
+				box(root, Vector3(0.02, 0.02, 0.05), steel, Vector3(0, 0.04, -0.2))
+				for z in [-0.3, -0.5]:
+					_strap(root, steel, z, 0.01, 0.022)
+			muzzle = -0.8
+		2, 3:
+			# Bolt rifle (CC0 model): black polymer; the service one adds a
+			# bipod and a sling.
+			var b := _base(root, "sniper", grade)
+			b.position.z -= 0.31
+			muzzle = -0.82
+			if grade == 3:
+				_bipod(root, steel, -0.4, -0.04, false, 0.2)
+		4:
+			# Chassis rifle: skeleton stock with cheek riser, flat aluminium
+			# chassis, free-float tube, big scope, bipod.
+			_frame(root, PackedVector2Array([Vector2(0.1, 0.03), Vector2(0.3, 0.03), Vector2(0.3, -0.11), Vector2(0.24, -0.11), Vector2(0.1, -0.03)]), 0.035, 0.02, body)
+			box(root, Vector3(0.03, 0.03, 0.14), poly, Vector3(0, 0.06, 0.2))
+			box(root, Vector3(0.05, 0.06, 0.34), body, Vector3(0, 0.0, -0.1))
+			_pgrip(root, poly, 0.04, -0.03)
+			box(root, Vector3(0.04, 0.09, 0.07), poly, Vector3(0, -0.07, -0.03))
+			tube(root, 0.026, 0.026, 0.3, body, -0.26, 0.02, 0.0, 8)
+			tube(root, 0.012, 0.012, 0.3, steel, -0.5, 0.02)
+			_scope(root, steel, glass, 0.09, 0.36, 0.02, 0.03, 0.12, 0.035)
+			_bipod(root, steel, -0.46, 0.0, false, 0.2)
+			muzzle = -0.82
+		5:
+			# AWM: thumbhole stock, long suppressor, big scope.
+			_frame(root, PackedVector2Array([Vector2(0.06, 0.03), Vector2(0.3, 0.04), Vector2(0.3, -0.11), Vector2(0.18, -0.1), Vector2(0.1, -0.05)]), 0.045, 0.03, body)
+			slab(root, PackedVector2Array([Vector2(0.06, 0.03), Vector2(-0.3, 0.01), Vector2(-0.3, -0.03), Vector2(0.06, -0.05)]), 0.05, body)
+			box(root, Vector3(0.035, 0.04, 0.2), steel, Vector3(0, 0.025, -0.05))
+			box(root, Vector3(0.035, 0.08, 0.06), poly, Vector3(0, -0.07, -0.05))
+			tube(root, 0.012, 0.012, 0.25, steel, -0.25, 0.02)
+			tube(root, 0.024, 0.024, 0.24, poly, -0.48, 0.02, 0.0, 12)
+			_scope(root, steel, glass, 0.09, 0.38, 0.021, 0.032, 0.12, 0.045)
+			_bipod(root, steel, -0.28, -0.03, false, 0.2)
+			muzzle = -0.72
+		6:
+			# Anti-materiel: big box upper, carry handle, huge double brake,
+			# box magazine, monopod under the stock.
+			_butt(root, body, 0.04, -0.08, 0.05, 0.1)
+			box(root, Vector3(0.06, 0.075, 0.46), body, Vector3(0, 0.025, -0.11))
+			_pgrip(root, poly, 0.04, -0.012)
+			box(root, Vector3(0.045, 0.08, 0.07), poly, Vector3(0, -0.05, -0.08))
+			box(root, Vector3(0.012, 0.03, 0.05), steel, Vector3(0, -0.09, 0.24))
+			tube(root, 0.02, 0.018, 0.38, steel, -0.38, 0.03)
+			_brake(root, steel, -0.74, 0.03, 0.032, 0.1)
+			_scope(root, steel, glass, 0.14, 0.34, 0.024, 0.034, 0.06, 0.075)
+			box(root, Vector3(0.014, 0.05, 0.12), steel, Vector3(0, 0.1, -0.3))
+			muzzle = -0.86
+		7:
+			# Bullpup marksman: long walnut-and-damascus hull, the action
+			# behind the grip, a high scope on a full top rail.
+			var shell := paint(7, null, 0.27, -1.0)
+			hull(root, PackedVector2Array([
+				Vector2(0.3, 0.05), Vector2(0.3, -0.1), Vector2(0.22, -0.1), Vector2(0.18, -0.04),
+				Vector2(-0.12, -0.04), Vector2(-0.16, -0.06), Vector2(-0.34, -0.04), Vector2(-0.36, 0.01),
+				Vector2(-0.12, 0.05), Vector2(0.1, 0.06)]), 0.07, shell, 0.01)
+			slab(root, PackedVector2Array([Vector2(-0.03, -0.04), Vector2(0.03, -0.04), Vector2(0.01, -0.15), Vector2(-0.04, -0.15)]), 0.03, _mat(Color("7a4524"), 0.4))
+			box(root, Vector3(0.04, 0.1, 0.07), _mat(Color("3e1f10"), 0.5), Vector3(0, -0.08, 0.14))
+			box(root, Vector3(0.03, 0.012, 0.6), steel, Vector3(0, 0.07, -0.07))
+			tube(root, 0.013, 0.013, 0.44, steel, -0.34, 0.02)
+			_scope(root, steel, glass, 0.12, 0.34, 0.021, 0.032, 0.14, 0.076)
+			muzzle = -0.8
+		8:
+			# Gauss rifle: long black hull, twin rails past the muzzle with
+			# coils, skeleton stock, gold trim.
+			var black := _mat(Color("0c0c0f"), 0.15, 0.5)
+			var gold := _mat(Color("c49a45"), 0.25, 0.45)
+			_frame(root, PackedVector2Array([Vector2(0.1, 0.05), Vector2(0.3, 0.05), Vector2(0.3, -0.1), Vector2(0.24, -0.1), Vector2(0.1, -0.02)]), 0.03, 0.016, black)
+			box(root, Vector3(0.034, 0.16, 0.02), gold, Vector3(0, -0.025, 0.305))
+			hull(root, PackedVector2Array([Vector2(0.1, 0.07), Vector2(0.08, -0.04), Vector2(-0.34, -0.04), Vector2(-0.38, 0.01), Vector2(-0.34, 0.075), Vector2(-0.02, 0.085)]), 0.06, paint(8))
+			_pgrip(root, black, 0.04, -0.035)
+			box(root, Vector3(0.062, 0.008, 0.4), gold, Vector3(0, 0.08, -0.13))
+			for y in [0.055, -0.02]:
+				box(root, Vector3(0.026, 0.012, 0.5), black, Vector3(0, y, -0.6))
+				box(root, Vector3(0.028, 0.004, 0.5), gold, Vector3(0, y + 0.008, -0.6))
+			_coils(root, gold, 0.018, [-0.44, -0.54, -0.64, -0.74], 0.048)
+			_scope(root, black, glass, 0.12, 0.3, 0.02, 0.03, 0.08, 0.085)
+			muzzle = -0.86
+	root.set_meta("muzzle", muzzle)
+	return root
+
+
+# --- flamer: pipe sprayer -> M2 wand -> M9 -> ROKS -> incinerator ->
+#     bullpup -> plasma torch -------------------------------------------------
+
+static func _flame(grade: int) -> Node3D:
+	var root := Node3D.new()
+	var body := paint(grade)
+	var poly := _mat(Color("1d1e21"), 0.75)
+	var steel := _mat(Color("2c2e33"), 0.35, 0.5)
+	var wood := _mat(Color(WOOD), 0.7)
+	var fuel := _mat(Color("8a2a1e"), 0.6)
+	var hose := _mat(Color("151515"), 0.9)
+	var muzzle := -0.7
+	match grade:
+		0:
+			# Improvised: a pipe with a tap, a jerry can lashed under it,
+			# a hose loop, tape.
+			tube(root, 0.015, 0.015, 0.9, body, 0.2, 0.02)
+			_pgrip(root, wood, 0.04, 0.005)
+			box(root, Vector3(0.05, 0.1, 0.15), _mat(Color("6e2a1e"), 0.85, 0.2), Vector3(0, -0.045, -0.2))
+			box(root, Vector3(0.02, 0.03, 0.05), body, Vector3(0, 0.02, -0.06))
+			var t := TorusMesh.new()
+			t.inner_radius = 0.05
+			t.outer_radius = 0.062
+			_add(root, t, hose, Vector3(0.05, -0.04, -0.02), Vector3(0, 0, PI / 2))
+			for z in [-0.12, -0.3]:
+				box(root, Vector3(0.08, 0.04, 0.03), _mat(Color("8c8a7a"), 0.95), Vector3(0, 0.0, z))
+			muzzle = -0.7
+		1:
+			# M2 wand: wooden rear and front grips, long tube, ignition
+			# cylinder at the nozzle.
+			tube(root, 0.016, 0.016, 0.8, steel, 0.16, 0.02)
+			_pgrip(root, wood, 0.04, 0.0)
+			_pgrip(root, wood, -0.3, 0.0)
+			tube(root, 0.03, 0.03, 0.1, steel, -0.52, 0.04)
+			box(root, Vector3(0.03, 0.03, 0.06), steel, Vector3(0, 0.0, 0.18))
+			tube(root, 0.016, 0.02, 0.06, steel, -0.64, 0.02)
+			muzzle = -0.7
+		2:
+			# M9 polymer wand: front fuel canister, pilot light box.
+			tube(root, 0.02, 0.02, 0.76, body, 0.14, 0.02)
+			slab(root, PackedVector2Array([Vector2(0.18, 0.04), Vector2(0.06, 0.04), Vector2(0.06, -0.02), Vector2(0.18, -0.05)]), 0.04, body)
+			_pgrip(root, poly, 0.04, 0.0)
+			tube(root, 0.045, 0.045, 0.22, fuel, -0.12, -0.045, 0.0, 12)
+			box(root, Vector3(0.04, 0.04, 0.08), poly, Vector3(0, 0.06, -0.5))
+			tube(root, 0.024, 0.03, 0.06, steel, -0.6, 0.02)
+			muzzle = -0.67
+		3:
+			# Service flamer: stock, olive body, a long fuel cylinder under
+			# the wand, sling loops.
+			_butt(root, body, 0.04, -0.08, 0.04)
+			box(root, Vector3(0.06, 0.08, 0.2), body, Vector3(0, 0.02, -0.02))
+			_pgrip(root, poly, 0.04, -0.02)
+			tube(root, 0.018, 0.018, 0.5, steel, -0.12, 0.03)
+			tube(root, 0.05, 0.05, 0.36, _mat(Color("4b5232"), 0.75), -0.1, -0.06, 0.0, 14)
+			for z in [-0.14, -0.4]:
+				_strap(root, steel, z, -0.06, 0.05)
+			tube(root, 0.026, 0.034, 0.08, steel, -0.62, 0.03)
+			muzzle = -0.7
+		4:
+			# Tactical: vented handguard, vertical grip, top rail with a
+			# light, camo canister.
+			tube(root, 0.016, 0.016, 0.2, steel, 0.3, 0.02)
+			slab(root, PackedVector2Array([Vector2(0.3, 0.04), Vector2(0.27, 0.04), Vector2(0.27, -0.09), Vector2(0.3, -0.09)]), 0.045, poly)
+			box(root, Vector3(0.06, 0.08, 0.22), poly, Vector3(0, 0.02, -0.02))
+			_pgrip(root, poly, 0.04, -0.02)
+			box(root, Vector3(0.07, 0.07, 0.3), body, Vector3(0, 0.025, -0.28))
+			for z in [-0.18, -0.24, -0.3, -0.36]:
+				box(root, Vector3(0.074, 0.02, 0.014), poly, Vector3(0, 0.03, z))
+			_vgrip(root, poly, -0.3, -0.01)
+			tube(root, 0.048, 0.048, 0.24, body, -0.04, -0.075, 0.0, 14)
+			_light(root, poly, -0.3, 0.075)
+			tube(root, 0.03, 0.04, 0.1, steel, -0.43, 0.025)
+			muzzle = -0.55
+		5:
+			# ROKS style: full stock, round tank under the barrel, shrouded
+			# nozzle, igniter box.
+			_butt(root, body, 0.05, -0.1, 0.045)
+			box(root, Vector3(0.065, 0.09, 0.26), body, Vector3(0, 0.025, -0.03))
+			_pgrip(root, poly, 0.04, -0.02)
+			_drum(root, _mat(Color("1d1e21"), 0.5, 0.3), -0.25, -0.06, 0.075, 0.08)
+			tube(root, 0.022, 0.022, 0.36, steel, -0.16, 0.03)
+			tube(root, 0.036, 0.036, 0.14, poly, -0.5, 0.03, 0.0, 12)
+			box(root, Vector3(0.03, 0.04, 0.06), _mat(Color("ff9a2e"), 0.4), Vector3(0.03, 0.06, -0.52))
+			muzzle = -0.66
+		6:
+			# Incinerator: crimson body, twin fuel tanks, wide flared
+			# nozzle, heat-sink fins.
+			_butt(root, body, 0.05, -0.1, 0.05)
+			box(root, Vector3(0.075, 0.1, 0.3), body, Vector3(0, 0.025, -0.05))
+			_pgrip(root, poly, 0.04, -0.025)
+			for side in [-1.0, 1.0]:
+				tube(root, 0.035, 0.035, 0.3, _mat(Color("141518"), 0.4, 0.5), -0.06, -0.06, 0.036 * side, 12)
+			tube(root, 0.025, 0.025, 0.24, steel, -0.2, 0.03)
+			for z in [-0.26, -0.31, -0.36, -0.41]:
+				box(root, Vector3(0.09, 0.09, 0.012), _mat(Color("b0141f"), 0.3), Vector3(0, 0.03, z))
+			tube(root, 0.03, 0.07, 0.14, steel, -0.44, 0.03, 0.0, 14)
+			muzzle = -0.6
+		7:
+			# Bullpup flamer: one angular hull with vent slots, the tank
+			# built in behind the grip.
+			var shell := paint(7, null, 0.27, -1.0)
+			hull(root, PackedVector2Array([
+				Vector2(0.3, 0.08), Vector2(0.3, -0.11), Vector2(0.14, -0.11), Vector2(0.1, -0.04),
+				Vector2(-0.1, -0.04), Vector2(-0.14, -0.07), Vector2(-0.38, -0.06), Vector2(-0.42, 0.0),
+				Vector2(-0.38, 0.07), Vector2(0.06, 0.09)]), 0.09, shell, 0.012)
+			slab(root, PackedVector2Array([Vector2(-0.03, -0.04), Vector2(0.03, -0.04), Vector2(0.01, -0.15), Vector2(-0.04, -0.15)]), 0.032, _mat(Color("7a4524"), 0.4))
+			for z in [-0.18, -0.23, -0.28, -0.33]:
+				box(root, Vector3(0.094, 0.04, 0.014), poly, Vector3(0, 0.0, z))
+			tube(root, 0.03, 0.05, 0.1, steel, -0.42, 0.02, 0.0, 14)
+			muzzle = -0.54
+		8:
+			# Plasma torch: black hull, gold coils down a long emitter,
+			# glowing cell, skeleton stock.
+			var black := _mat(Color("0c0c0f"), 0.15, 0.5)
+			var gold := _mat(Color("c49a45"), 0.25, 0.45)
+			var cell := _mat(Color("ff7a2e"), 0.3)
+			cell.emission_enabled = true
+			cell.emission = Color("ff5a10")
+			cell.emission_energy_multiplier = 0.6
+			_frame(root, PackedVector2Array([Vector2(0.1, 0.05), Vector2(0.3, 0.05), Vector2(0.3, -0.1), Vector2(0.24, -0.1), Vector2(0.1, -0.02)]), 0.03, 0.016, black)
+			hull(root, PackedVector2Array([Vector2(0.1, 0.08), Vector2(0.08, -0.04), Vector2(-0.2, -0.04), Vector2(-0.24, 0.02), Vector2(-0.2, 0.09)]), 0.08, paint(8), 0.01)
+			_pgrip(root, black, 0.04, -0.03)
+			tube(root, 0.03, 0.03, 0.12, cell, -0.04, -0.07, 0.0, 12)
+			tube(root, 0.02, 0.02, 0.36, black, -0.2, 0.03)
+			_coils(root, gold, 0.03, [-0.26, -0.34, -0.42, -0.5], 0.045)
+			tube(root, 0.03, 0.055, 0.08, gold, -0.54, 0.03, 0.0, 14)
+			muzzle = -0.64
+	root.set_meta("muzzle", muzzle)
+	return root
+
+
+# --- grenade launcher, held like a pistol (grip at z 0, bore y ~0.03):
+#     flare gun -> sawed-off M79 -> compact -> M79 -> tactical -> revolver
+#     -> drum -> bullpup pump -> coil mortar -----------------------------------
+
+static func _gl(grade: int) -> Node3D:
+	var root := Node3D.new()
+	var body := paint(grade)
+	var poly := _mat(Color("1d1e21"), 0.75)
+	var steel := _mat(Color("2c2e33"), 0.35, 0.5)
+	var glass := _mat(Color("1a2a33"), 0.05, 0.3)
+	var wood := _mat(Color(WOOD), 0.7)
+	var muzzle := -0.3
+	match grade:
+		0:
+			# Rusty flare pistol: short fat barrel, plain grip.
+			tube(root, 0.026, 0.026, 0.2, body, -0.01, 0.03, 0.0, 12)
+			box(root, Vector3(0.03, 0.04, 0.06), body, Vector3(0, 0.025, 0.02))
+			_pgrip(root, _mat(Color("6e2a1e"), 0.85), 0.01, 0.0, 0.1, 0.03)
+			box(root, Vector3(0.03, 0.02, 0.04), _mat(Color("8c8a7a"), 0.95), Vector3(0, -0.04, 0.02))
+			muzzle = -0.21
+		1:
+			# Sawed-off M79: wooden pistol stock stub, fat barrel, ladder
+			# sight.
+			tube(root, 0.03, 0.03, 0.28, steel, -0.02, 0.03, 0.0, 12)
+			slab(root, PackedVector2Array([Vector2(0.06, 0.04), Vector2(-0.02, 0.04), Vector2(-0.01, 0.0), Vector2(0.06, -0.12), Vector2(0.1, -0.1), Vector2(0.06, 0.0)]), 0.032, wood)
+			slab(root, PackedVector2Array([Vector2(-0.06, 0.0), Vector2(-0.22, 0.0), Vector2(-0.22, -0.02), Vector2(-0.06, -0.03)]), 0.05, wood)
+			box(root, Vector3(0.02, 0.05, 0.01), steel, Vector3(0, 0.08, -0.04))
+			muzzle = -0.3
+		2:
+			# Compact polymer launcher: fat barrel, front vertical grip,
+			# folding sight.
+			tube(root, 0.03, 0.03, 0.26, body, -0.03, 0.03, 0.0, 12)
+			box(root, Vector3(0.05, 0.06, 0.08), body, Vector3(0, 0.02, 0.0))
+			_pgrip(root, poly, 0.01, -0.01)
+			_vgrip(root, poly, -0.16, 0.0, 0.08)
+			box(root, Vector3(0.012, 0.03, 0.02), poly, Vector3(0, 0.07, -0.02))
+			muzzle = -0.29
+		3:
+			# M79 olive: longer barrel, wooden fore-end, leaf sight.
+			tube(root, 0.031, 0.031, 0.32, body, -0.03, 0.03, 0.0, 12)
+			box(root, Vector3(0.05, 0.06, 0.08), body, Vector3(0, 0.02, 0.0))
+			_pgrip(root, wood, 0.01, -0.01)
+			slab(root, PackedVector2Array([Vector2(-0.08, 0.0), Vector2(-0.28, 0.0), Vector2(-0.28, -0.025), Vector2(-0.08, -0.035)]), 0.055, wood)
+			box(root, Vector3(0.03, 0.05, 0.012), steel, Vector3(0, 0.08, -0.06))
+			muzzle = -0.35
+		4:
+			# Tactical: top rail with holo, light, vertical grip, camo.
+			tube(root, 0.031, 0.031, 0.28, body, -0.03, 0.03, 0.0, 12)
+			box(root, Vector3(0.05, 0.06, 0.09), poly, Vector3(0, 0.02, 0.0))
+			_pgrip(root, poly, 0.01, -0.01)
+			box(root, Vector3(0.025, 0.01, 0.2), steel, Vector3(0, 0.066, -0.06))
+			_holo(root, poly, glass, -0.02, 0.07)
+			_vgrip(root, poly, -0.17, 0.0, 0.08)
+			_light(root, poly, -0.2, 0.03, 0.045)
+			muzzle = -0.31
+		5:
+			# Six-shot revolver launcher: big cylinder, barrel ahead, dot.
+			tube(root, 0.065, 0.065, 0.12, body, -0.02, 0.01, 0.0, 6)
+			tube(root, 0.028, 0.028, 0.2, steel, -0.14, 0.03, 0.0, 12)
+			_pgrip(root, poly, 0.01, -0.03)
+			box(root, Vector3(0.02, 0.02, 0.2), steel, Vector3(0, 0.08, -0.1))
+			_dot(root, poly, -0.06, 0.09)
+			_vgrip(root, poly, -0.24, 0.0, 0.07)
+			muzzle = -0.34
+		6:
+			# Crimson drum launcher: twelve-shot drum, long barrel, scope.
+			tube(root, 0.075, 0.075, 0.14, _mat(Color("b0141f"), 0.2), -0.02, 0.0, 0.0, 10)
+			tube(root, 0.03, 0.03, 0.26, steel, -0.16, 0.03, 0.0, 12)
+			box(root, Vector3(0.05, 0.05, 0.08), poly, Vector3(0, 0.02, 0.03))
+			_pgrip(root, poly, 0.01, -0.01)
+			_scope(root, steel, glass, 0.12, 0.16, 0.016, 0.022, 0.0, 0.075)
+			_brake(root, steel, -0.42, 0.03, 0.032, 0.05)
+			_vgrip(root, poly, -0.26, 0.0, 0.07)
+			muzzle = -0.47
+		7:
+			# Bullpup pump launcher: angular hull over a tube magazine.
+			var shell := paint(7, null, 0.4, -1.0)
+			hull(root, PackedVector2Array([Vector2(0.06, 0.08), Vector2(0.06, -0.04), Vector2(-0.34, -0.04), Vector2(-0.37, 0.02), Vector2(-0.34, 0.085), Vector2(-0.04, 0.095)]), 0.085, shell, 0.012)
+			slab(root, PackedVector2Array([Vector2(-0.02, -0.04), Vector2(0.03, -0.04), Vector2(0.02, -0.14), Vector2(-0.03, -0.14)]), 0.032, _mat(Color("7a4524"), 0.4))
+			tube(root, 0.024, 0.024, 0.2, _mat(Color("7a4524"), 0.4), -0.12, -0.06)
+			box(root, Vector3(0.05, 0.045, 0.1), shell, Vector3(0, 0.12, -0.08))
+			muzzle = -0.38
+		8:
+			# Coil mortar: black body, gold coils on a fat barrel.
+			var black := _mat(Color("0c0c0f"), 0.15, 0.5)
+			var gold := _mat(Color("c49a45"), 0.25, 0.45)
+			hull(root, PackedVector2Array([Vector2(0.06, 0.08), Vector2(0.06, -0.03), Vector2(-0.12, -0.03), Vector2(-0.14, 0.02), Vector2(-0.12, 0.09)]), 0.07, paint(8), 0.01)
+			_pgrip(root, black, 0.01, -0.03)
+			tube(root, 0.034, 0.034, 0.26, black, -0.1, 0.03, 0.0, 12)
+			_coils(root, gold, 0.03, [-0.16, -0.23, -0.3], 0.05)
+			box(root, Vector3(0.072, 0.008, 0.18), gold, Vector3(0, 0.092, -0.03))
+			muzzle = -0.37
+	root.set_meta("muzzle", muzzle)
+	root.set_meta("grip_z", 0.01)
 	return root

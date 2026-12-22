@@ -41,7 +41,7 @@ var _arm_aim: ArmAim
 ## Debug "-- standidle": keep the standing idle pose (to check the gun).
 ## 0 kneeling/aiming .. 1 standing idle (gun carried low-ready).
 var _stand := 0.0
-const AIM_PITCH_DOWN := 0.3
+const AIM_PITCH_DOWN := 0.5
 const AIM_PITCH_UP := 0.3
 const AIM_SWING := 0.7  # rad the muzzle may point off the body's facing
 const STAND_TURN := 0.9  # rad the muzzle turns toward the left hand when standing
@@ -243,6 +243,10 @@ func _sync_laser(end3d: Vector3) -> void:
 		hero3d.get_parent().add_child(_laser_dot)
 	var from := _gun_tip.global_position
 	var v := end3d - from
+	# Straight out of the barrel: the gun's aim is clamped (butt in the
+	# shoulder), and a beam drawn to the target bent at the muzzle.
+	v = -_gun.global_basis.z.normalized() * v.length()
+	end3d = from + v
 	# Only while the gun is on a zombie it can see (not into empty rooms).
 	# Only while the gun is on a live zombie: on a dying one the dot stayed
 	# on its chest as a glowing red patch (이드 2026-12-22).
@@ -1759,18 +1763,24 @@ var _suit := ""
 
 ## Real CC0 gun models (tools/pack_guns.gd) per type: [back end z, muzzle
 ## z] in meters on a 1.85 m person for the type's reference model. Rifle,
-## pistol, SMG and shotgun use GunKit (a different design per grade); the
-## sniper keeps its one model. Other types keep the built shapes below.
+## every type uses GunKit (a different design per grade); the reference
+## model only sets the scale. Optional 4th value: longest gun allowed, as
+## a multiple of the reference length (default 1.2).
 ## Seen from the top camera a true-size gun is a hairline, so it is drawn
 ## thicker; its LENGTH stays real (it was 1.37x, which pushed the stock
 ## through the body).
 const GUN_READ_SCALE := Vector3(1.95, 1.7, 1.0)
+const BULKY_GUNS := ["lmg", "flame", "gl"]
+const BULKY_READ_SCALE := Vector3(1.5, 1.3, 1.0)
 const REAL_GUNS := {
 	"rifle": ["m4a1", 0.33, -0.68],
 	"pistol": ["makarov", -0.27, -0.42],
 	"smg": ["grease", 0.13, -0.51],
 	"shotgun": ["pump", 0.32, -0.7],
 	"sniper": ["sniper", 0.38, -0.84],
+	"lmg": ["m4a1", 0.33, -0.68],
+	"flame": ["m4a1", 0.33, -0.68],
+	"gl": ["makarov", -0.27, -0.42, 2.6],
 }
 
 
@@ -1790,29 +1800,31 @@ func _real_gun() -> float:
 	var gg := clampi(GameState.gun_grade(GameState.weapon), 0, 8)
 	var node: Node3D
 	var muzzle := rb.position.z
-	if GameState.weapon == "sniper":
-		var mi := MeshInstance3D.new()
-		mi.mesh = ref
-		mi.position.x = -rb.get_center().x
-		node = Node3D.new()
-		node.add_child(mi)
-	else:
-		node = GunKit.build(GameState.weapon, gg)
-		muzzle = float(node.get_meta("muzzle", muzzle))
+	node = GunKit.build(GameState.weapon, gg)
+	muzzle = float(node.get_meta("muzzle", muzzle))
 	# Back end at the shoulder, receiver top at 8 cm.
-	var back := rb.end.z
+	var back := -INF
 	for c in node.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		back = maxf(back, (mi.transform * mi.get_aabb()).end.z)
 	# Long builds (marksman barrel, suppressor) shrink a little so the gun
 	# stays at most 1.2x the reference length in the hands.
-	sc = minf(sc, (float(r[1]) - float(r[2])) * 1.2 / maxf(back - muzzle, 0.01))
+	var cap: float = r[3] if r.size() > 3 else 1.2
+	sc = minf(sc, (float(r[1]) - float(r[2])) * cap / maxf(back - muzzle, 0.01))
 	# Seen from above a true-to-scale gun is a hairline that seems to grow
 	# out of the head (이드 2026-12-22): fatten it for reading, length almost
 	# real so the hands still meet the grips.
 	var fat := GUN_READ_SCALE
+	if GameState.weapon in BULKY_GUNS:
+		# Drums, tanks and ammo boxes are already wide: drawn as thick as a
+		# rifle they turned into blocks bigger than the chest.
+		fat = BULKY_READ_SCALE
 	node.scale = Vector3(sc * fat.x, sc * fat.y, sc * fat.z)
 	node.position = Vector3(0, 0.08 - rb.end.y * sc * fat.y, float(r[1]) - back * sc * fat.z)
+	if node.has_meta("grip_z"):
+		# Held like a pistol: the model's grip lands on the hand's grip.
+		var g: Array = GRIPS[GameState.weapon]
+		node.position.z = (g[0] as Vector3).z - float(node.get_meta("grip_z")) * sc * fat.z
 	_gun.add_child(node)
 	return node.position.z + muzzle * sc * fat.z
 
