@@ -208,7 +208,7 @@ static func _rifle(grade: int) -> Node3D:
 			tube(root, 0.021, 0.021, 0.18, steel, -0.52, 0.022, 0.0, 12)
 			muzzle = -0.7
 			slab(root, PackedVector2Array([Vector2(-0.16, -0.035), Vector2(-0.24, -0.035), Vector2(-0.21, -0.07)]), 0.028, poly)
-			box(root, Vector3(0.035, 0.03, 0.08), _mat(Color("a48a64"), 0.6), Vector3(0.0, 0.07, -0.25))
+			box(root, Vector3(0.024, 0.02, 0.06), poly, Vector3(0.026, 0.03, -0.26))  # side laser
 		6:
 			# Marksman: long fluted barrel with a big brake, drum magazine,
 			# bipod, long-range scope with sunshade.

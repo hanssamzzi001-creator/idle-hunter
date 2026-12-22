@@ -617,7 +617,9 @@ func _process_grace(delta: float) -> void:
 	var n := ceili(start_grace)
 	if n != _grace_shown and n > 0 and n <= 3:
 		_grace_shown = n
-		announce(str(n), Color("e8e8e8"))
+		# A whole line, not a bare digit: a lone "3" in its dark box sat
+		# over the zombies like a square stuck on a body (이드 2026-12-22).
+		announce("%d초 뒤 좀비가 깨어난다" % n, Color("e8e8e8"))
 	elif n == 0 and _grace_shown != 0:
 		_grace_shown = 0
 		announce("좀비가 깨어난다", Color("ff3a40"))

@@ -236,13 +236,10 @@ func _build_parts(d: Dictionary) -> void:
 	var glow := _glow(accent, d["glow"])
 	match tier:
 		0:
-			# Survivor: scavenged kit. One tyre-rubber pad strapped to the
-			# left shoulder, a rolled blanket on the back, a cloth satchel.
+			# Survivor: scavenged kit. A rolled blanket on the back and a
+			# cloth satchel. (No arm pad: in the aiming pose the raised arm
+			# put it flat on the chest as a black square.)
 			var leather := _mat(Color("4a3222"), 0.95)
-			var a := _part("mixamorig_LeftArm", Vector3(0, 0.05, 0))
-			if a:
-				_box(Vector3(0.12, 0.03, 0.12), _mat(Color("1c1c1c"), 0.95), Vector3.ZERO, a, Vector3(0, 0, 0.25))
-				_box(Vector3(0.125, 0.012, 0.02), leather, Vector3(0, 0.012, 0.0), a, Vector3(0, 0, 0.25))
 			var back := _part("mixamorig_Spine2", Vector3(0, 0.12, -0.17))
 			if back:
 				_cyl(0.06, 0.34, _mat(Color("6b5a3e"), 0.95), Vector3.ZERO, back, Vector3(0, 0, PI / 2))
@@ -309,15 +306,20 @@ func _build_parts(d: Dictionary) -> void:
 			if h:
 				_box(Vector3(0.14, 0.018, 0.02), glow, Vector3(0, 0.0, 0.125), h)
 				_box(Vector3(0.03, 0.025, 0.2), ceramic, Vector3(0, 0.11, -0.01), h)
-			for arm in ["mixamorig_LeftArm", "mixamorig_RightArm"]:
-				var a := _part(arm, Vector3(0, 0.05, 0))
+			# Shoulder guards ride the chest, not the arms: on the arms the
+			# aiming pose swung them onto the chest as flat squares.
+			for sx in [-1.0, 1.0]:
+				var a := _part("mixamorig_Spine2", Vector3(0.2 * sx, 0.13, -0.01))
 				if a:
-					_box(Vector3(0.13, 0.04, 0.14), ceramic, Vector3.ZERO, a, Vector3(0, 0, 0.2))
-					_box(Vector3(0.135, 0.02, 0.02), carbon, Vector3(0, 0.0, 0.075), a, Vector3(0, 0, 0.2))
+					_box(Vector3(0.13, 0.04, 0.15), ceramic, Vector3.ZERO, a, Vector3(0, 0, -0.35 * sx))
+					_box(Vector3(0.135, 0.02, 0.02), carbon, Vector3(0, 0.0, 0.08), a, Vector3(0, 0, -0.35 * sx))
 			var back := _part("mixamorig_Spine2", Vector3(0, 0.02, -0.2))
 			if back:
+				# Carbon pack with two thin ceramic ribs (a solid red panel
+				# here read as a red square from the top-down camera).
 				_box(Vector3(0.24, 0.3, 0.06), carbon, Vector3.ZERO, back)
-				_box(Vector3(0.18, 0.2, 0.02), ceramic, Vector3(0, 0.02, -0.04), back)
+				for x in [-0.07, 0.07]:
+					_box(Vector3(0.025, 0.24, 0.02), ceramic, Vector3(x, 0.0, -0.04), back)
 			# Angular ceramic chest plate with a carbon spine, ceramic
 			# forearm guards and a jaw guard under the visor.
 			var chest := _part("mixamorig_Spine2", Vector3(0, -0.01, 0.215))
@@ -345,8 +347,8 @@ func _build_parts(d: Dictionary) -> void:
 			if h:
 				_box(Vector3(0.12, 0.016, 0.02), glow, Vector3(0, 0.0, 0.125), h)
 				_box(Vector3(0.022, 0.03, 0.22), gold, Vector3(0, 0.115, -0.01), h)
-			for arm in ["mixamorig_LeftArm", "mixamorig_RightArm"]:
-				var a := _part(arm, Vector3(0, 0.05, 0))
+			for sx in [-1.0, 1.0]:
+				var a := _part("mixamorig_Spine2", Vector3(0.2 * sx, 0.12, -0.01))
 				if a:
 					_sphere(0.085, 0.07, chrome, Vector3.ZERO, a, Vector3(1.0, 0.7, 1.1))
 					var trim := TorusMesh.new()

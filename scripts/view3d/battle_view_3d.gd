@@ -1693,6 +1693,7 @@ var _suit := ""
 ## z] in meters on a 1.85 m person for the type's reference model. Rifle,
 ## pistol, SMG and shotgun use GunKit (a different design per grade); the
 ## sniper keeps its one model. Other types keep the built shapes below.
+const GUN_READ_SCALE := Vector3(1.5, 1.3, 1.05)
 const REAL_GUNS := {
 	"rifle": ["m4a1", 0.33, -0.68],
 	"pistol": ["makarov", -0.25, -0.47],
@@ -1735,10 +1736,14 @@ func _real_gun() -> float:
 	# Long builds (marksman barrel, suppressor) shrink a little so the gun
 	# stays at most 1.2x the reference length in the hands.
 	sc = minf(sc, (float(r[1]) - float(r[2])) * 1.2 / maxf(back - muzzle, 0.01))
-	node.scale = Vector3.ONE * sc
-	node.position = Vector3(0, 0.08 - rb.end.y * sc, float(r[1]) - back * sc)
+	# Seen from above a true-to-scale gun is a hairline that seems to grow
+	# out of the head (이드 2026-12-22): fatten it for reading, length almost
+	# real so the hands still meet the grips.
+	var fat := GUN_READ_SCALE
+	node.scale = Vector3(sc * fat.x, sc * fat.y, sc * fat.z)
+	node.position = Vector3(0, 0.08 - rb.end.y * sc * fat.y, float(r[1]) - back * sc * fat.z)
 	_gun.add_child(node)
-	return node.position.z + muzzle * sc
+	return node.position.z + muzzle * sc * fat.z
 
 
 ## Gun shape follows the equipped weapon (meters on a 1.85 m person;
