@@ -128,6 +128,7 @@ func _ready() -> void:
 	battle.hero.shot_fired.connect(_on_hero_shot)
 	battle.hero_down.connect(_on_hero_down)
 	battle.mine_exploded.connect(_on_mine_exploded)
+	battle.zombie_hit.connect(_on_zombie_hit)
 
 
 ## The point on the 3D ground under a world pixel. The camera is
@@ -512,6 +513,12 @@ func _build_floor() -> void:
 		ssc.set_meta("shadow_only", true)
 	_build_polys()
 	_build_decals()
+	# Make the effect textures now, not on the first kill (a hitch in the web build).
+	for i in FxKit.SPLATS:
+		FxKit.splat(i)
+	FxKit.star()
+	FxKit.puff()
+	FxKit.drop()
 	# Furniture, grey, part of its room's light: one mesh per room and look.
 	var grey := _floor_texture("concrete")
 	var rug := _floor_texture("check")
@@ -2003,7 +2010,7 @@ func _make_muzzle_flash() -> MeshInstance3D:
 	outer.height = 1.0
 	outer.radial_segments = 8
 	outer.rings = 4
-	root.mesh = outer
+	root.mesh = null  # the camera-facing star below is the flash
 	root.material_override = m
 	root.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var body := MeshInstance3D.new()
@@ -2012,6 +2019,7 @@ func _make_muzzle_flash() -> MeshInstance3D:
 	body.scale = Vector3(0.16, 0.1, 0.42)
 	body.position = Vector3(0, 0, -0.2)
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.visible = false  # blobby seen from the top camera; kept for a side view
 	root.add_child(body)
 	var side := MeshInstance3D.new()
 	side.mesh = outer
@@ -2019,6 +2027,7 @@ func _make_muzzle_flash() -> MeshInstance3D:
 	side.scale = Vector3(0.36, 0.06, 0.1)
 	side.position = Vector3(0, 0, -0.08)
 	side.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	side.visible = false  # blobby seen from the top camera; kept for a side view
 	root.add_child(side)
 	var hot := MeshInstance3D.new()
 	hot.mesh = outer
@@ -2026,7 +2035,18 @@ func _make_muzzle_flash() -> MeshInstance3D:
 	hot.scale = Vector3(0.08, 0.11, 0.2)
 	hot.position = Vector3(0, 0.01, -0.12)
 	hot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hot.visible = false  # blobby seen from the top camera; kept for a side view
 	root.add_child(hot)
+	# The star facing the camera reads from the top view, where the flame
+	# shapes above are seen end-on.
+	var star := MeshInstance3D.new()
+	star.name = "Star"
+	star.mesh = FxKit.quad(1.0)
+	star.material_override = FxKit.billboard_mat(FxKit.star(), Color(1, 1, 1, 1), true)
+	star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	star.position = Vector3(0, 0, -0.06)
+	star.scale = Vector3.ONE * 0.22
+	root.add_child(star)
 	root.scale = Vector3.ONE
 	root.mesh = null
 	root.visible = false
@@ -2107,6 +2127,14 @@ func _on_hero_shot(_muzzle: Vector2) -> void:
 	if _muzzle_fx:
 		_muzzle_fx.rotation.z = randf() * TAU
 		_muzzle_fx.scale = Vector3.ONE * randf_range(1.6, 2.2)
+		var st := _muzzle_fx.get_node_or_null("Star") as Node3D
+		if st:
+			st.scale = Vector3(randf_range(0.15, 0.21) * (1.0 if randf() < 0.5 else -1.0), randf_range(0.15, 0.21), 1.0)
+		if _smoke_mat == null:
+			_smoke_mat = FxKit.billboard_mat(FxKit.puff(), Color(0.78, 0.77, 0.75, 0.4), false)
+		if _gun_tip and randf() < 0.6:
+			var fwd := -_gun_tip.global_basis.z.normalized()
+			_spawn_fx(_gun_tip.global_position + fwd * 0.08, _smoke_mat, 0.16, 2.2, 0.5, fwd * 0.5 + Vector3(0, 0.35, 0), -0.3)
 	if _gun_tip == null:
 		return
 	if _shell_mesh == null:
@@ -2226,7 +2254,6 @@ func _sync_hero(delta: float) -> void:
 var _shade_mat: StandardMaterial3D
 var _boss_mat: StandardMaterial3D
 var _eye_mat: StandardMaterial3D
-var _blood_mat: StandardMaterial3D
 
 
 ## Zombies are black silhouettes with glowing red eyes.
@@ -2347,45 +2374,106 @@ func _add_eyes(c: Character3D, big: bool, color := Color("ff2a30")) -> void:
 		eyes.append(e)
 
 
-func _splatter(at: Vector3, big: bool) -> void:
-	if _blood_mat == null:
-		_blood_mat = StandardMaterial3D.new()
-		_blood_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_blood_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_blood_mat.albedo_color = Color("b0141c")
-	var node := Node3D.new()
-	world.add_child(node)
-	node.position = at
-	var mat := _blood_mat.duplicate() as StandardMaterial3D
-	var count := 7 if big else 5
-	for i in count:
-		var d := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		var r := randf_range(0.04, 0.14) * (1.6 if big else 1.0)
-		cm.top_radius = r
-		cm.bottom_radius = r
-		cm.height = 0.004
-		cm.radial_segments = 10
-		cm.rings = 1
-		d.mesh = cm
-		d.material_override = mat
-		d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		d.position = Vector3(randf_range(-0.3, 0.3), 0.012 + i * 0.0005, randf_range(-0.35, 0.15))
-		d.scale = Vector3(randf_range(0.8, 1.4), 1, randf_range(0.7, 1.2))
-		node.add_child(d)
-	_blood.append({"n": node, "m": mat, "t": 0.0})
-	while _blood.size() > 14:
+## Blood on the floor: an irregular splat thrown along dir (a death pool,
+## or a small one behind a zombie that was hit). Lit by the room light and
+## darkening as it dries, then fading out.
+func _splatter(at: Vector3, big: bool, dir := Vector3.ZERO, size := 0.0) -> void:
+	var tex := FxKit.splat(randi())
+	var mat := FxKit.floor_mat(tex)
+	var q := MeshInstance3D.new()
+	var sz := size if size > 0.0 else (randf_range(1.6, 2.0) if big else randf_range(1.0, 1.3))
+	q.mesh = FxKit.quad(sz)
+	q.material_override = mat
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(q)
+	_blood_y = fmod(_blood_y + 0.0004, 0.01)
+	q.position = Vector3(at.x, 0.014 + _blood_y, at.z)
+	var yaw := atan2(-dir.z, dir.x) if dir.length() > 0.01 else randf() * TAU
+	# The splat's thrown drops point along +x in the texture.
+	q.rotation = Vector3(-PI / 2.0, 0.0, 0.0)
+	q.rotate_y(yaw)
+	q.position += (dir.normalized() if dir.length() > 0.01 else Vector3.ZERO) * sz * 0.08
+	_blood.append({"n": q, "m": mat, "t": 0.0})
+	while _blood.size() > 40:
 		(_blood.pop_front()["n"] as Node3D).queue_free()
+
+
+var _blood_y := 0.0
 
 
 func _sync_blood(delta: float) -> void:
 	for b in _blood.duplicate():
 		b["t"] += delta
-		if b["t"] > 7.0:
-			(b["m"] as StandardMaterial3D).albedo_color.a = clampf(1.0 - (b["t"] - 7.0) / 2.0, 0.0, 1.0)
-		if b["t"] > 9.0:
+		var m := b["m"] as StandardMaterial3D
+		# Fresh blood is wet and bright for a moment, then soaks in.
+		var wet := clampf(1.0 - b["t"] / 1.5, 0.0, 1.0)
+		m.roughness = lerpf(0.75, 0.25, wet)
+		var a := 1.0
+		if b["t"] > 14.0:
+			a = clampf(1.0 - (b["t"] - 14.0) / 3.0, 0.0, 1.0)
+		m.albedo_color = Color(lerpf(0.8, 1.0, wet), lerpf(0.8, 1.0, wet), lerpf(0.8, 1.0, wet), a)
+		if b["t"] > 17.0:
 			(b["n"] as Node3D).queue_free()
 			_blood.erase(b)
+
+
+var _sprays: Array[Dictionary] = []
+var _mist_mat: StandardMaterial3D
+var _drop_mat: StandardMaterial3D
+var _smoke_mat: StandardMaterial3D
+
+
+## A bullet hit: red mist out of the body and a few drops thrown on through
+## it, and now and then a small splat on the floor behind.
+func _on_zombie_hit(z: Zombie, crit: bool, from: Vector2) -> void:
+	var c: Character3D = _zombies.get(z.get_instance_id())
+	if c == null or not is_instance_valid(c):
+		return
+	if _mist_mat == null:
+		_mist_mat = FxKit.billboard_mat(FxKit.puff(), Color(0.6, 0.05, 0.05, 0.5), false)
+		_drop_mat = FxKit.billboard_mat(FxKit.drop(), Color(0.45, 0.02, 0.03, 1.0), false)
+	var dir := ground(z.position) - ground(from)
+	dir.y = 0.0
+	dir = dir.normalized() if dir.length() > 0.01 else Vector3.FORWARD
+	var at := c.global_position + Vector3(0, c.height * (0.55 if z.kind != "crawler" else 0.2), 0)
+	# Mist comes out of the far side (exit wound), so it never sits on
+	# the chest as a patch.
+	_spawn_fx(at + dir * 0.3, _mist_mat, 0.26 if not crit else 0.4, 0.9, 0.18, Vector3(dir * 1.2), 0.0)
+	for i in (7 if crit else 4):
+		var v := dir * randf_range(1.6, 3.2) + Vector3(randf_range(-0.8, 0.8), randf_range(0.4, 1.8), randf_range(-0.8, 0.8))
+		_spawn_fx(at + dir * 0.2, _drop_mat, randf_range(0.05, 0.09), 0.0, randf_range(0.4, 0.6), v, 9.8)
+	if crit or randf() < 0.3:
+		_splatter(c.position + dir * randf_range(0.3, 0.7), false, dir, randf_range(0.45, 0.75))
+
+
+## One short-lived camera-facing quad: grows by grow over its life, fades,
+## moves at v under gravity g.
+func _spawn_fx(at: Vector3, mat: Material, size: float, grow: float, life: float, v: Vector3, g: float) -> void:
+	var n := MeshInstance3D.new()
+	n.mesh = FxKit.quad(1.0)
+	n.material_override = mat
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.scale = Vector3.ONE * size
+	world.add_child(n)
+	n.global_position = at
+	_sprays.append({"n": n, "t": 0.0, "life": life, "v": v, "g": g, "s": size, "grow": grow})
+	while _sprays.size() > 60:
+		(_sprays.pop_front()["n"] as Node3D).queue_free()
+
+
+func _sync_sprays(delta: float) -> void:
+	for f in _sprays.duplicate():
+		f["t"] += delta
+		var n: MeshInstance3D = f["n"]
+		var k: float = f["t"] / f["life"]
+		if k >= 1.0:
+			n.queue_free()
+			_sprays.erase(f)
+			continue
+		f["v"] += Vector3(0, -f["g"], 0) * delta
+		n.position += f["v"] * delta
+		n.scale = Vector3.ONE * f["s"] * (1.0 + f["grow"] * k)
+		n.transparency = k * k
 
 
 func _is_charger(z: Zombie) -> bool:
@@ -2456,7 +2544,7 @@ func _sync_zombies(delta: float) -> void:
 			c.set_flash(0.0)
 			_drop_parts(c)
 			c.play("death" if randf() < 0.5 else "death2", 0.12, 1.3)
-			_splatter(c.position, z.is_boss)
+			_splatter(c.position, z.is_boss, c.position - hero3d.position)
 			_dying.append({"c": c, "t": 0.0})
 		else:
 			# Leaving (the boss fight was lost or the survivor fell).
@@ -2495,6 +2583,7 @@ func _process(delta: float) -> void:
 	_sync_rooms(delta)
 	_sync_hazards()
 	_sync_blood(delta)
+	_sync_sprays(delta)
 	_sync_acid()
 	_sync_marks()
 

@@ -15,6 +15,8 @@ signal boss_updated(boss_ratio: float, hero_ratio: float, time_left: float)
 signal boss_ended(cleared: bool)
 signal hero_down
 signal mine_exploded(at: Vector2)
+## A bullet hit a living zombie (for the 3D view's blood spray).
+signal zombie_hit(z: Zombie, crit: bool, from: Vector2)
 
 ## Draw bodies and props in 3D (BattleView3D); the 2D field keeps the
 ## logic and overlays (bars, numbers, tracers). Set before adding a Battle.
@@ -2436,6 +2438,7 @@ func _on_bullet_hit(z: Zombie, dmg: float, crit: bool, from_hero: bool, through_
 	else:
 		DamagePopup.spawn(_fx_layer, at, Balance.format_num(dmg), Color.WHITE if from_hero else Color("c8c8cc"))
 	_spark(_aim_point(z))
+	zombie_hit.emit(z, crit, hero.position if from_hero else turret.position)
 	var was_boss := z.is_boss
 	if z.kind == "riot" and not through_shield and _shield_faces(z, hero.position if from_hero else turret.position):
 		dmg *= 1.0 - float(Balance.ZOMBIE_KINDS["riot"]["shield"])
