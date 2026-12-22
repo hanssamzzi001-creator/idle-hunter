@@ -700,7 +700,7 @@ func _test_curve_shape() -> void:
 	check(Balance.early_hump(22) > Balance.early_hump(10) and Balance.early_hump(22) <= Balance.EARLY_HUMP, "고비 구간 peaks in the middle")
 	check(Balance.late_ease(80) == 1.0 and Balance.late_ease(90) < 1.0, "late ease starts after stage 80")
 	check(Balance.late_ease(110) > Balance.late_ease(Balance.FINAL_STAGE) and Balance.late_ease(150) == 1.0, "late ease winds back after the ending")
-	check(Balance.weapon_dps_mult("gl") < Balance.weapon_dps_mult("sniper") * Balance.COUNTER_MULT, "a counter sniper out-rates the grenade launcher")
+	check(Balance.weapon_pick_mult("gl") < Balance.weapon_pick_mult("sniper") * Balance.COUNTER_MULT and is_equal_approx(Balance.weapon_pick_mult("pistol"), Balance.weapon_dps_mult("pistol")), "a counter sniper out-rates the grenade launcher in gun picks")
 	check(Balance.monster_hp(Balance.FINAL_STAGE + 1) > Balance.monster_hp(Balance.FINAL_STAGE), "enemies still grow past the ending")
 
 

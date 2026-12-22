@@ -100,9 +100,9 @@ const WEAPONS := {
 	"sniper": {"name": "저격소총", "dmg": 3.3, "interval": 1.7, "shot": 3.8, "pellets": 1, "unlock": 50, "range": 640, "desc": "느리지만 멀리서 크게, 줄 선 좀비를 관통",
 		"trait": "관통: 뒤 좀비 2마리까지 70% · 방패 무시", "pierce": 2, "pierce_mult": 0.7},
 	"flame": {"name": "화염방사기", "dmg": 0.197, "interval": 0.15, "shot": 0.26, "pellets": 1, "unlock": 65, "range": 200, "desc": "앞쪽 부채꼴을 한꺼번에 태운다",
-		"trait": "60° 부채꼴 전부 + 불붙음 3초 · 불 좀비에겐 안 통함", "cone": 30.0, "crowd": 1.48, "burn_time": 3.0, "burn_dps": 0.4},
+		"trait": "60° 부채꼴 전부 + 불붙음 3초 · 불 좀비에겐 안 통함", "cone": 30.0, "crowd": 1.8, "pick_crowd": 1.48, "burn_time": 3.0, "burn_dps": 0.4},
 	"gl": {"name": "유탄 권총", "dmg": 0.44, "interval": 0.3, "shot": 2.8, "pellets": 1, "unlock": 80, "range": 390, "desc": "포물선으로 날아가 범위 폭발",
-		"trait": "반경 90 폭발 · 방패 위로 넘어감 · 80 안쪽은 피해 절반", "blast": 90.0, "crowd": 1.34, "min_range": 80.0},
+		"trait": "반경 90 폭발 · 방패 위로 넘어감 · 80 안쪽은 피해 절반", "blast": 90.0, "crowd": 1.8, "pick_crowd": 1.34, "min_range": 80.0},
 }
 
 ## Gun parts that do something else on some guns (the slot keeps its
@@ -241,10 +241,12 @@ const START_GRACE := 6.0
 const LOOT_PICKUP := 36.0
 const SCRAP_DROP_CHANCE := 0.35
 const GUN_DROP_SHARE := 0.4
-## Of the dropped guns, this share is the type in hand (merges stay in
-## reach). 0.5 snowballed one type (the grenade launcher ended two grades
-## ahead of every counter gun), so other types get more of the drops.
+## Of the dropped guns, this share is the type in hand and the next share
+## the floor's counter gun (merges stay in reach). Held 0.5 alone
+## snowballed one type (the grenade launcher ended two grades ahead of
+## every counter gun); held 0.25 alone slowed the run by ~2 h at stage 70.
 const GUN_DROP_HELD_SHARE := 0.25
+const GUN_DROP_COUNTER_SHARE := 0.25
 ## A newly unlocked gun type arrives this many grades below the gun in hand.
 const NEW_GUN_GRADE_BEHIND := 1
 ## 강화 계승 (이드 chose A, 2026-12-22): share of the old gun's level and
@@ -438,13 +440,20 @@ const ARMOR_TIER_NAMES: Array[String] = ["", "경량", "방탄", "중장갑"]
 
 ## Damage per second relative to the pistol, all pellets on one target.
 ## Guns that hit a crowd (flame, grenades) count the zombies they
-## usually catch ("crowd"). Only ratings and gun picks use it, not damage;
-## 1.8 made the grenade launcher out-rate every counter gun (bot: it was
-## picked on almost every floor past 80), so it is set near what a
-## fixed-power bot measured (gl ~ sniper); the order still never drops.
+## usually catch ("crowd"). This feeds hero_dps, which the turret, wire
+## and offline rewards scale with.
 static func weapon_dps_mult(key: String) -> float:
 	var w: Dictionary = WEAPONS[key]
 	return float(w["dmg"]) * int(w["pellets"]) * ATTACK_INTERVAL / float(w["interval"]) * float(w.get("crowd", 1.0))
+
+
+## The same for picking a gun (item ratings, auto equip, 층 상성 swaps):
+## "pick_crowd" in place of "crowd". 1.8 made the grenade launcher out-rate
+## every counter gun (bot: worn on almost every floor past 80) while a
+## fixed-power bot measured it ~ the sniper.
+static func weapon_pick_mult(key: String) -> float:
+	var w: Dictionary = WEAPONS[key]
+	return weapon_dps_mult(key) / float(w.get("crowd", 1.0)) * float(w.get("pick_crowd", w.get("crowd", 1.0)))
 
 
 static func armor_tier(level: int) -> int:
