@@ -201,8 +201,10 @@ func _sync_laser(end3d: Vector3) -> void:
 		hero3d.get_parent().add_child(_laser)
 		_laser_dot = MeshInstance3D.new()
 		var sm := SphereMesh.new()
-		sm.radius = 0.06
-		sm.height = 0.12
+		# A small point, not a ball: a big additive sphere half sunk into
+		# the body lit the whole chest red.
+		sm.radius = 0.022
+		sm.height = 0.044
 		_laser_dot.mesh = sm
 		_laser_dot.material_override = _laser_mat(0.95)
 		_laser_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -210,7 +212,10 @@ func _sync_laser(end3d: Vector3) -> void:
 	var from := _gun_tip.global_position
 	var v := end3d - from
 	# Only while the gun is on a zombie it can see (not into empty rooms).
-	var show := v.length() > 0.2 and _hero_dead <= 0.0 and battle.aim_subject != null
+	# Only while the gun is on a live zombie: on a dying one the dot stayed
+	# on its chest as a glowing red patch (이드 2026-12-22).
+	var tg: Zombie = battle.aim_subject
+	var show := v.length() > 0.2 and _hero_dead <= 0.0 and tg != null and tg.hp > 0.0
 	_laser.visible = show
 	_laser_dot.visible = show
 	if not show:
@@ -218,7 +223,7 @@ func _sync_laser(end3d: Vector3) -> void:
 	_laser.global_transform = Transform3D(Basis.looking_at(v.normalized(), Vector3.UP).scaled_local(Vector3(1, 1, v.length())), from + v / 2.0)
 	_laser_dot.global_position = end3d
 	var lock := battle.aim_locked
-	_laser_dot.scale = Vector3.ONE * (1.5 if lock else 0.7)
+	_laser_dot.scale = Vector3.ONE * (1.3 if lock else 0.9)
 	(_laser.material_override as StandardMaterial3D).albedo_color.a = 0.95 if lock else 0.6
 
 
@@ -1636,7 +1641,9 @@ func _attach_gun() -> void:
 	# kneeling pose leaning forward.
 	var want := Basis.looking_at(Vector3(0, 0.5, 1).normalized(), Vector3.UP)
 	gun.basis = (rest.basis.inverse() * want).scaled(Vector3.ONE * k * 1.3)
-	gun.position = rest.basis.inverse() * (Vector3(0.0, -0.1, 0.16) * k)
+	# On the right shoulder (model right = -x), not the chest centre: from
+	# the top camera a centred gun aimed up ran through the head and body.
+	gun.position = rest.basis.inverse() * (Vector3(-0.08, -0.08, 0.16) * k)
 	_gun = gun
 	_gun_home = gun.position
 	_gun_k = k
@@ -1696,7 +1703,7 @@ var _suit := ""
 const GUN_READ_SCALE := Vector3(1.5, 1.3, 1.05)
 const REAL_GUNS := {
 	"rifle": ["m4a1", 0.33, -0.68],
-	"pistol": ["makarov", -0.25, -0.47],
+	"pistol": ["makarov", -0.27, -0.42],
 	"smg": ["grease", 0.13, -0.51],
 	"shotgun": ["pump", 0.32, -0.7],
 	"sniper": ["sniper", 0.38, -0.84],
@@ -2445,6 +2452,7 @@ func _sync_zombies(delta: float) -> void:
 		elif z.hp <= 0.0:
 			_zombies.erase(id)
 			c.set_flash(0.0)
+			_drop_parts(c)
 			c.play("death" if randf() < 0.5 else "death2", 0.12, 1.3)
 			_splatter(c.position, z.is_boss)
 			_dying.append({"c": c, "t": 0.0})
@@ -2549,6 +2557,16 @@ func _elite_mat() -> StandardMaterial3D:
 
 
 ## A primitive on a bone, offset in metres of a 1.8 m body.
+## A riot zombie's shield and stripe go when it dies: on the falling chest
+## they read as a square stuck on the body, and lying flat on the floor
+## they still read as a square.
+func _drop_parts(c: Character3D) -> void:
+	for p in c.get_meta("drop", []):
+		if p and is_instance_valid(p):
+			(p as Node3D).visible = false
+	c.set_meta("drop", [])
+
+
 func _bone_part(c: Character3D, bone: String, mesh: Mesh, mat: Material, off: Vector3, rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
 	var b := c.bone_attachment(bone)
 	if b == null:
@@ -2673,8 +2691,10 @@ func _add_kind_parts(c: Character3D, z: Zombie) -> void:
 		"riot":
 			_bone_part(c, "mixamorig_Head", _sphere_mesh(0.115), _part_mat("helm", Color("2b3646"), Color.BLACK, 0.0, 0.35, 0.4), Vector3(0, 0.1, 0), Vector3.ZERO, Vector3(1, 0.85, 1.1))
 			_bone_part(c, "mixamorig_Head", _box_mesh(Vector3(0.2, 0.1, 0.02)), _part_mat("visor", Color(0.43, 0.66, 1.0, 0.5), Color("6fa8ff"), 0.6), Vector3(0, 0.07, 0.11))
-			_bone_part(c, "mixamorig_Spine2", _box_mesh(Vector3(0.5, 0.7, 0.04)), _part_mat("shield", Color("1f2b3a"), Color.BLACK, 0.0, 0.4), Vector3(0, -0.15, 0.3))
-			_bone_part(c, "mixamorig_Spine2", _box_mesh(Vector3(0.36, 0.06, 0.045)), _glow_mat(Color("ffe14a")), Vector3(0, 0.08, 0.32))
+			# Shield and its stripe ride the chest; hidden on death (_drop_parts).
+			c.set_meta("drop", [
+				_bone_part(c, "mixamorig_Spine2", _box_mesh(Vector3(0.5, 0.7, 0.04)), _part_mat("shield", Color("1f2b3a"), Color.BLACK, 0.0, 0.4), Vector3(0, -0.15, 0.3)),
+				_bone_part(c, "mixamorig_Spine2", _box_mesh(Vector3(0.36, 0.06, 0.045)), _glow_mat(Color("ffe14a")), Vector3(0, 0.08, 0.32))])
 		"leaper":
 			var cm := CylinderMesh.new()
 			cm.top_radius = 0.0
