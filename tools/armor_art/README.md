@@ -1,10 +1,10 @@
 # Armor piece pictures (all six parts, 9 grades)
-384x384 transparent PNGs in assets/ui/gear/{helmet,vest,shoulder,hands,knee,boots}_g0..8.png, cut out of
+256x256 transparent PNGs in assets/ui/gear/{helmet,vest,shoulder,hands,knee,boots}_g0..8.png, cut out of
 free CC0 models with clipping planes (parts.json holds the model, cut box and turn per part and grade;
 parts.json key "glove" renders the hands_g* files).
 Render: serve a folder with `npm i three@0.170.0` and a `gear/` folder holding parts.html, parts.json, s6.js
 and the models in `gear/m/`, then from gear/: `node s6.js '[["m=helmet&g=0","out.png"]]'` (768x768, the game
-files are that picture shrunk to 384x384).
+files are that picture shrunk to 256x256 and reduced to 256 colours to keep the download small).
 Each grade is a different object, not a recolour (이드 2026-12-22: design and shape first, material second):
 - F 0 scrap worker: construction-worker (helmet, vest, boots), leather-armor-warrior pauldron, garden gloves, female-mechanic knee
 - E 1 rescue: firefighter (helmet, shoulder, hands, knee), police-officer (vest, boots)
