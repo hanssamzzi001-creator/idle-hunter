@@ -31,7 +31,7 @@ var _hero: Character3D
 var _look: HeroLook
 var _ring: Node3D
 var _pivot: Node3D
-var _look_tier := -1
+var _look_sig := ""
 var _yaw := 0.0
 var _drag := false
 var _idle_t := 0.0
@@ -227,13 +227,22 @@ func _process(delta: float) -> void:
 
 
 func _apply_look(t: int) -> void:
-	if _hero == null or t == _look_tier:
+	# Each armour piece is drawn by its own grade, so a change of any one
+	# piece re-dresses the figure (it used to wait for the average tier).
+	var slots := {}
+	for slot in HeroLook.SLOTS:
+		slots[slot] = GameState.armor_grade(slot)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("herotier="):
+			slots = {}
+	var sig := "%d %s" % [t, slots]
+	if _hero == null or sig == _look_sig:
 		return
-	_look_tier = t
+	_look_sig = sig
 	if _look == null:
 		_look = HeroLook.new(_hero, BattleView3D.HERO_HEIGHT)
 		_hero.add_child(_look)
-	_look.apply(t)
+	_look.apply(t, slots)
 	if _ring:
 		_ring.queue_free()
 	_ring = _look.make_ring()

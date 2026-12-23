@@ -2118,13 +2118,17 @@ func _build_armor() -> void:
 	_suit = GameState.suit
 	_look_sig = _look_signature()
 	var t := HeroLook.tier_for(_worn_grades())
+	var slots := {}
+	for slot in HeroLook.SLOTS:
+		slots[slot] = GameState.armor_grade(slot)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("herotier="):
 			t = int(a.substr(9))
+			slots = {}
 	if _look == null:
 		_look = HeroLook.new(hero3d, HERO_HEIGHT)
 		hero3d.add_child(_look)
-	_look.apply(t)
+	_look.apply(t, slots)
 	if _hero_ring:
 		_hero_ring.queue_free()
 	_hero_ring = _look.make_ring()
