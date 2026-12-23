@@ -509,24 +509,35 @@ func _block(d: Dictionary) -> void:
 		_chunks.append([d["c"] + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(30, 60), rng.randf_range(0.1, 0.24), 0.0, false])
 
 
+## Which sixth of the floor a point lies in. Things cut up this way are
+## skipped by the camera when that part is off the screen (a screen shows
+## about a sixth of the floor).
+func _part(p: Vector2) -> int:
+	var s: Vector2 = spec["size"]
+	return clampi(int(p.x / s.x * 2.0), 0, 1) + 2 * clampi(int(p.y / s.y * 3.0), 0, 2)
+
+
 func _scatter_chunks() -> void:
-	for kind in 2:
-		var list := _chunks.filter(func(c: Array) -> bool: return int(c[3]) == kind)
+	var dark := 0.35 if spec["site"] == "under" else 0.0
+	var m := _mat(tex("dirty_concrete"))
+	m.vertex_color_use_as_albedo = true
+	for n in 6:
+		var list := _chunks.filter(func(c: Array) -> bool: return _part(c[0]) == n)
 		if list.is_empty():
 			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = _chunk_mesh(41 + kind)
+		mm.use_colors = true
+		mm.mesh = _chunk_mesh(41)
 		mm.instance_count = list.size()
 		for i in list.size():
 			var c: Array = list[i]
 			var k: float = c[1]
 			var b := Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, rng.randf_range(-0.5, 0.5))
 			mm.set_instance_transform(i, Transform3D(b * Basis.from_scale(Vector3(k * rng.randf_range(0.8, 1.7), k * rng.randf_range(0.7, 1.2), k)), g(c[0], c[2])))
+			mm.set_instance_color(i, (Color("c4bcae") if int(c[3]) == 0 else Color("8c6656")).darkened(dark))
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
-		var m := _mat(tex("dirty_concrete"))
-		m.albedo_color = (Color("c4bcae") if kind == 0 else Color("8c6656")).darkened(0.35 if spec["site"] == "under" else 0.0)
 		mi.material_override = m
 		root.add_child(mi)
 
@@ -551,21 +562,43 @@ static func _chunk_mesh(sd: int) -> ArrayMesh:
 
 # --- Things ---------------------------------------------------------------------------------------------
 
+## Share of a prop's size its shadow box takes. Kept under the seat of a sofa,
+## the floor of a crate and so on, or they would lie in its shadow.
+const CASTS := {
+	"lamp": Vector3(0.12, 0.96, 0.12), "trashbag": Vector3(0.55, 0.45, 0.55), "tank": Vector3(0.6, 0.7, 0.6), "pot": Vector3(0.6, 0.5, 0.6),
+	"pcrate": Vector3(0.9, 0.12, 0.9), "bed": Vector3(0.9, 0.2, 0.9), "sofa": Vector3(0.85, 0.35, 0.8), "planter": Vector3(0.9, 0.55, 0.9),
+	"covered_car": Vector3(0.8, 0.45, 0.85), "barrier": Vector3(0.92, 0.9, 0.35), "schooldesk": Vector3(0.8, 0.6, 0.6), "trashcan": Vector3(0.8, 0.8, 0.8),
+}
+
+
 func _props() -> void:
 	if _models.is_empty():
 		var sc := (load(DIR + "props.glb") as PackedScene).instantiate()
 		for mi in sc.find_children("*", "MeshInstance3D", true, false):
 			_models[str(mi.name)] = (mi as MeshInstance3D).mesh
 		sc.free()
-	var s := SurfaceTool.new()
-	s.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var any := false
+	var parts := {}
+	var casts := {}
 	for p in spec["props"]:
 		var mesh: Mesh = _models.get(p["m"])
 		if mesh == null:
 			continue
-		any = true
+		var n := _part(p["p"])
+		if not parts.has(n):
+			parts[n] = SurfaceTool.new()
+			parts[n].begin(Mesh.PRIMITIVE_TRIANGLES)
+		var s: SurfaceTool = parts[n]
 		var b := turn(p["yaw"]) * Basis.from_scale(Vector3.ONE * K * float(p["s"]))
+		# A plain box inside it throws the shadow: half the triangles.
+		var bb := mesh.get_aabb()
+		if p["m"] != "tyre" and p["m"] != "rim":
+			var w: Vector3 = CASTS.get(p["m"], Vector3(0.9, 0.93, 0.9))
+			var box := BoxMesh.new()
+			box.size = bb.size * w
+			if not casts.has(n):
+				casts[n] = SurfaceTool.new()
+				casts[n].begin(Mesh.PRIMITIVE_TRIANGLES)
+			casts[n].append_from(box, 0, Transform3D(b, g(p["p"])) * Transform3D(Basis(), Vector3(0, bb.size.y * w.y / 2.0, 0)))
 		if p["m"] == "tyre" or p["m"] == "rim":
 			# Lying flat.
 			s.append_from(mesh, 0, Transform3D(b * Basis(Vector3.RIGHT, PI / 2.0), g(p["p"], 0.06)) * Transform3D(Basis(), Vector3(0, -mesh.get_aabb().size.y / 2.0, 0)))
@@ -573,12 +606,13 @@ func _props() -> void:
 			s.append_from(mesh, 0, Transform3D(b, g(p["p"])))
 		if float(p["b"]) > 20.0:
 			_shade.append([p["p"], Vector2(p["b"], p["b"]) * 2.7, 0.0, 0.5])
-	if not any:
-		return
 	var m := _mat(tex("props"))
 	m.vertex_color_use_as_albedo = false
 	m.cull_mode = BaseMaterial3D.CULL_BACK
-	_add(s.commit(), m)
+	for n in parts:
+		_add(parts[n].commit(), m, false)
+	for n in casts:
+		_add(casts[n].commit(), m).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 
 
 ## Loft: rings of [x, half width, y bottom, y top, tumble] along the length.

@@ -3,8 +3,10 @@ import numpy as np
 from PIL import Image
 # python3 pack.py MODELS_DIR OUT_DIR GLTFPACK  (MODELS_DIR/<name>/<name>.gltf from Poly Haven)
 M=sys.argv[1]+'/'; O=sys.argv[2]+'/'; GP=sys.argv[3]
-L=[('concrete_road_barrier_02','barrier',300),('metal_trash_can','trashcan',350),('trashbag','trashbag',260),('old_tyre','tyre',300),('wooden_crate_02','crate',300),('plastic_crate_02','pcrate',350),('Sofa_01','sofa',500),('SchoolDesk_01','schooldesk',450),('metal_office_desk','desk',1000),('steel_frame_shelves_01','shelves',500),('old_bed_frame','bed',700),('drawer_cabinet','drawer',350),('wooden_bookshelf_worn','bookshelf',450),('propane_tank','tank',300),('planter_box_01','planter',300),('rusted_wheel_rim_02','rim',300),('covered_car','covered_car',900),('street_lamp_01','lamp',600),('potted_plant_04','pot',600),('metal_office_desk','_x',0)]
+L=[('concrete_road_barrier_02','barrier',300),('metal_trash_can','trashcan',250),('trashbag','trashbag',180),('old_tyre','tyre',300),('wooden_crate_02','crate',300),('plastic_crate_02','pcrate',350),('Sofa_01','sofa',500),('SchoolDesk_01','schooldesk',450),('metal_office_desk','desk',600),('steel_frame_shelves_01','shelves',500),('old_bed_frame','bed',450),('drawer_cabinet','drawer',350),('wooden_bookshelf_worn','bookshelf',450),('propane_tank','tank',300),('planter_box_01','planter',300),('rusted_wheel_rim_02','rim',300),('covered_car','covered_car',700),('street_lamp_01','lamp',350),('potted_plant_04','pot',300),('metal_office_desk','_x',0)]
 L=[x for x in L if x[2]]
+# Many texture seams stop these from getting small: let the cut go across them.
+SEAMS={'trashcan','trashbag','rim','pot','covered_car','tyre'}
 HARD={'desk','drawer','shelves','bookshelf','crate','schooldesk'}
 def rd(f):
     b=open(f,'rb').read(); jl=struct.unpack('<I',b[12:16])[0]; j=json.loads(b[20:20+jl]); bn=b[20+jl+8:]
@@ -34,7 +36,7 @@ def put(a,ty,ct,tgt):
     accs.append(d); return len(accs)-1
 for k,(src,name,want) in enumerate(L):
     g=json.load(open(M+src+'/'+src+'.gltf')); tot=sum(g['accessors'][p['indices']]['count']//3 for m in g['meshes'] for p in m['primitives'])
-    subprocess.run([GP,'-i',M+src+'/'+src+'.gltf','-o',O+name+'.glb','-noq','-kn','-km','-si',str(min(1,want/tot)),'-sa','-vpf'],check=True,capture_output=True)
+    subprocess.run([GP,'-i',M+src+'/'+src+'.gltf','-o',O+name+'.glb','-noq','-kn','-km','-si',str(min(1,want/tot)),'-sa','-vpf']+(['-sp'] if name in SEAMS else []),check=True,capture_output=True)
     j,acc=rd(O+name+'.glb'); tiles=[]; V=[];N=[];U=[];I=[];base=0
     def walk(i,P):
         global base
