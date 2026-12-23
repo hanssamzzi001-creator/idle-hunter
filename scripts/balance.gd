@@ -646,12 +646,13 @@ const DEFENSES: Array[String] = ["wall", "turret", "mine", "wire"]
 const DEFENSE_NAMES := {
 	"wall": "에너지 실드",
 	"turret": "전투 드론",
-	"mine": "폭뢰",
-	"wire": "전기장",
+	"mine": "미사일",
+	"wire": "전기 충격",
 }
 ## Stage number at which each defense unlocks: early, so the first
 ## floors already need them (이드: defenses felt useless).
-const DEFENSE_UNLOCK := {"wall": 1, "wire": 3, "turret": 5, "mine": 8}
+## Drones come before their abilities (전기 충격, 미사일), 12-23.
+const DEFENSE_UNLOCK := {"wall": 1, "turret": 3, "wire": 5, "mine": 8}
 const DEFENSE_BASE_COST := {"wall": 60.0, "wire": 120.0, "turret": 250.0, "mine": 500.0}
 const DEFENSE_COST_GROWTH := 1.20
 # --- 진지 진형 (camp formations) ------------------------------------------------
@@ -671,7 +672,7 @@ const FORMATIONS := {
 	"turrets": {"name": "드론 중심", "tip": "드론 화력 2배로 양옆 제압", "from": 10, "cells": {
 		"-1,0": "turret", "1,0": "turret", "0,0": "wall", "-1,1": "wall", "1,1": "wall",
 		"0,-1": "wire", "-1,-2": "mine", "1,-2": "mine"}},
-	"mines": {"name": "폭뢰밭", "tip": "오는 길에 폭뢰 5개", "from": 15, "cells": {
+	"mines": {"name": "미사일 중심", "tip": "미사일을 자주 쏴요", "from": 15, "cells": {
 		"0,0": "wall", "-1,0": "wall", "0,-1": "wire", "1,1": "turret",
 		"-1,-2": "mine", "0,-2": "mine", "1,-2": "mine", "-2,-1": "mine", "2,-1": "mine"}},
 	"ring": {"name": "사방 방어", "tip": "어느 쪽에서 와도 버티기", "from": 20, "cells": {
@@ -683,8 +684,7 @@ const FORMATIONS := {
 ## behind. The cells above stay the formation's grid (menu rows, counts).
 ## The shield panels (walls) join into one curved arc (25° apart at 100 px =
 ## one piece width), combat drones (turrets) hover at the survivor's
-## shoulders, the shock field (wire) runs as one belt across the way in and
-## the drone-dropped charges (mines) lie staggered beyond it.
+## shoulders. Wire and mine cells no longer set anything out (drone abilities).
 const FORMATION_SPOTS := {
 	"front": {
 		"-1,0": [-25, 100], "0,0": [0, 100], "1,0": [25, 100],
@@ -785,7 +785,7 @@ static func formation_count(key: String, kind: String) -> int:
 ## Level at which a kind's look changes next (0: no more), matching the
 ## 3D models' tiers.
 static func defense_next_look(key: String, lv: int) -> int:
-	var steps: Array = {"wall": [20], "wire": [20], "turret": [5, 10, 20, 40], "mine": [10, 20, 40]}[key]
+	var steps: Array = {"wall": [20], "wire": [], "turret": [5, 10, 20, 40], "mine": []}[key]
 	for s in steps:
 		if lv < int(s):
 			return int(s)
@@ -808,31 +808,31 @@ const WALL_REPAIR_PER_SEC := 0.1
 const ZOMBIE_KINDS := {
 	"walker": {"name": "워커", "hp": 1.0, "dmg": 1.0, "speed": 1.0, "wall_dmg": 1.0, "reward": 1.0, "from": 1, "share": 1.0},
 	"runner": {"name": "러너", "hp": 0.6, "dmg": 0.8, "speed": 1.9, "wall_dmg": 1.0, "reward": 1.0, "from": 10, "share": 0.25,
-		"tip": "빠른 좀비! 전기장으로 늦출 수 있어요"},
+		"tip": "빠른 좀비! 전기 충격으로 늦출 수 있어요"},
 	"brute": {"name": "브루트", "hp": 4.0, "dmg": 2.0, "speed": 0.7, "wall_dmg": 2.5, "reward": 2.5, "from": 30, "share": 0.12,
-		"tip": "실드를 부수는 덩치! 폭뢰로 잡으세요"},
+		"tip": "실드를 부수는 덩치! 미사일로 잡으세요"},
 	# Zone specials: only on a floor with that theme (THEME_SPECIAL).
 	"shadow": {"name": "그림자", "hp": 0.8, "dmg": 1.4, "speed": 1.3, "wall_dmg": 1.0, "reward": 1.5, "from": 0, "share": 0.0,
 		"tip": "정전 구역의 그림자! 가까이 와야 보여요. 헬멧이 기습을 막아줘요"},
 	"bloater": {"name": "익사체", "hp": 2.6, "dmg": 0.8, "speed": 0.6, "wall_dmg": 1.5, "reward": 1.8, "from": 0, "share": 0.0,
 		"tip": "침수 구역의 익사체! 가까이서 터지면 크게 다쳐요. 멀리서 잡으세요"},
 	"burner": {"name": "불붙은 좀비", "hp": 0.9, "dmg": 1.2, "speed": 1.6, "wall_dmg": 3.0, "reward": 1.5, "from": 0, "share": 0.0,
-		"fireproof": true, "tip": "화재 구역의 불붙은 좀비! 실드를 빨리 깎아요. 전기장으로 늦추세요"},
+		"fireproof": true, "tip": "화재 구역의 불붙은 좀비! 실드를 빨리 깎아요. 전기 충격으로 늦추세요"},
 	# Floor kinds added by the zombie-variety pass (limits from the balance
 	# thread: hp 0.5-4, speed 0.6-1.9, hp x speed <= 2.8, dmg 0.8-2,
 	# reward = max(1, hp x 0.65), share <= 25%).
 	"crawler": {"name": "크롤러", "hp": 0.5, "dmg": 0.8, "speed": 1.2, "wall_dmg": 1.0, "reward": 1.0, "from": 5, "share": 0.15,
-		"tip": "가구 밑에서 기어 나와 실드 밑으로 파고들어요! 전기장에 걸리면 못 움직여요"},
+		"tip": "가구 밑에서 기어 나와 실드 밑으로 파고들어요! 전기 충격을 맞으면 못 움직여요"},
 	"spitter": {"name": "스피터", "hp": 0.9, "dmg": 1.0, "speed": 0.9, "wall_dmg": 1.0, "reward": 1.0, "from": 20, "share": 0.1,
 		"tip": "멀리서 산성을 뱉어요! 레이저가 먼저 노리고, 초록 웅덩이는 피하세요"},
 	"screamer": {"name": "비명꾼", "hp": 1.0, "dmg": 0.8, "speed": 1.1, "wall_dmg": 1.0, "reward": 1.0, "from": 40, "share": 0.05,
 		"tip": "흰 원이 퍼지면 비명! 근처 좀비가 다 깨요. 2초 안에 쏘거나 숨으세요"},
 	"riot": {"name": "방패 기동대", "hp": 1.8, "dmg": 1.2, "speed": 0.65, "wall_dmg": 1.5, "reward": 1.17, "from": 50, "share": 0.08,
-		"shield": 0.6, "tip": "방패가 정면 총알을 막아요! 수류탄·폭뢰·드론으로 잡으세요"},
+		"shield": 0.6, "tip": "방패가 정면 총알을 막아요! 수류탄·미사일·드론으로 잡으세요"},
 	"leaper": {"name": "점퍼", "hp": 0.8, "dmg": 1.6, "speed": 1.3, "wall_dmg": 1.0, "reward": 1.0, "from": 60, "share": 0.08,
 		"tip": "빨간 화살표가 보이면 뛰어들어요! 웅크릴 때 맞히면 멈춰요"},
 	"brood": {"name": "번식체", "hp": 2.6, "dmg": 1.0, "speed": 0.6, "wall_dmg": 1.0, "reward": 1.69, "from": 75, "share": 0.06,
-		"tip": "죽으면 크롤러가 쏟아져요! 수류탄·폭뢰로 터뜨리면 덜 나와요"},
+		"tip": "죽으면 크롤러가 쏟아져요! 수류탄·미사일로 터뜨리면 덜 나와요"},
 }
 const ZOMBIE_KIND_ORDER: Array[String] = ["walker", "runner", "brute", "crawler", "spitter", "screamer", "riot", "leaper", "brood", "shadow", "bloater", "burner"]
 ## Floor kinds in the order zombie_kind_for rolls them.
@@ -959,6 +959,22 @@ const FOCUS_TIME := 6.0
 const FOCUS_RATE := 1.6
 const AID_HEAL := 0.35
 const MINE_RADIUS := 90.0
+## Drone abilities (12-23, were the wire belt and the mines): 전기 충격 every
+## ZAP_EVERY s on the biggest bunch within ZAP_RANGE of the survivor, slowing
+## those within ZAP_RADIUS for ZAP_SLOW_SEC (wire_slow/wire_ratio by level);
+## 미사일 at the biggest bunch within MISSILE_RANGE, bursting after
+## MISSILE_FLIGHT with the mine blast, as often as the formation's mine cells
+## used to rearm (missile_every).
+const ZAP_EVERY := 3.0
+const ZAP_RANGE := 240.0
+const ZAP_RADIUS := 75.0
+const ZAP_SLOW_SEC := 2.5
+const MISSILE_RANGE := 340.0
+const MISSILE_FLIGHT := 0.55
+
+
+static func missile_every(form: String) -> float:
+	return MINE_REARM / float(maxi(formation_count(form, "mine"), 1))
 
 ## Boss types alternate: tanks need firepower (turret, mines),
 ## chargers need survival (wall, wire).
