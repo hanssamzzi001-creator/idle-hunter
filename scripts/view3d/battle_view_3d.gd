@@ -1367,11 +1367,22 @@ var _pieces := {}
 ## tier 4. Models are in meters, built so a 1.8 m piece fills one camp cell, enemy
 ## side toward -Z. Tier by the kind's level (same steps for walls, wire and turrets).
 const TIER_STEPS := [5, 10, 20, 40]
-## Height of each wall tier's top (m): turret barrels must clear it.
-const WALL_TOP := [0.45, 1.0, 1.75, 0.4, 1.05]
-## Turret head pivot (in the base) and muzzle (in the head), meters, per tier.
-const TURRET_HEAD := [Vector3(0, 0.5, -0.25), Vector3(0, 0.55, -0.05), Vector3(0, 0.55, 0), Vector3(0, 0.34, 0), Vector3(0, 0.46, 0)]
-const TURRET_TIP := [Vector3(0, 0.017, -1.03), Vector3(0, 0.097, -1.23), Vector3(0, 0.318, -1.09), Vector3(0, 0.256, -0.98), Vector3(0, 0.34, -1.625)]
+## 전투 드론 (12-23, replaces the turret models): hover height and nose-barrel
+## muzzle per tier, model metres (drone_t1..5.glb from tools/jinji_models/dr.js).
+const DRONE_HOVER := 1.95
+const DRONE_TIP := [Vector3(0, -0.06, -0.4), Vector3(0, -0.07, -0.56), Vector3(0, -0.08, -0.56), Vector3(0.12, -0.04, -0.45), Vector3(0, -0.04, -0.82)]
+## 에너지 실드 panel height (model m), colours, and the level where the amber
+## grid becomes cyan hex cells (shield and shock field alike).
+const SHIELD_H := 1.4
+const SHIELD_LEAN := 0.85
+## 전기장 arcs hang this high (model m) between their two posts.
+const FIELD_Y := 0.45
+var _shield_test := "shieldtest" in OS.get_cmdline_user_args()
+const SHIELD_HEX_LV := 20
+const SHIELD_AMBER := Color(1.0, 0.62, 0.18)
+const SHIELD_HEX := Color(0.3, 0.85, 1.0)
+const SHIELD_SHADER := preload("res://assets/shaders/energy_shield.gdshader")
+const FIELD_SHADER := preload("res://assets/shaders/shock_field.gdshader")
 
 
 static func defense_tier(level: int) -> int:
@@ -1408,7 +1419,10 @@ func _rubble_for(root: Node3D, half_width: float) -> Node3D:
 func _sync_defenses(delta: float) -> void:
 	var seen := {}
 	var k := _m2w()
-	var wall_tier := defense_tier(int(GameState.defenses["wall"]))
+	# 에너지 실드 (was the wall): one see-through panel per piece, almost invisible
+	# until a zombie strikes it. A faint emitter line on the floor shows where it stands.
+	var wall_lv := int(GameState.defenses["wall"])
+	var hexed := wall_lv >= SHIELD_HEX_LV
 	for w in battle.walls:
 		if not is_instance_valid(w) or w.is_queued_for_deletion():
 			continue
@@ -1419,23 +1433,61 @@ func _sync_defenses(delta: float) -> void:
 			var root := Node3D.new()
 			root.scale = Vector3.ONE * 0.001
 			world.add_child(root)
-			p = {"root": root, "tier": -1, "model": null, "rubble": _rubble_for(root, w.half_width)}
+			p = {"root": root, "hex": null, "panel": null, "line": null, "hp": w.hp, "glow": 0.0}
 			_pieces[id] = p
-		if int(p["tier"]) != wall_tier:
-			p["tier"] = wall_tier
-			if p["model"]:
-				(p["model"] as Node3D).queue_free()
-			var m := _load_model("wall_t%d.glb" % wall_tier)
-			(p["root"] as Node3D).add_child(m)
-			m.scale = Vector3(k * w.half_width * 2.0 / Balance.CAMP_CELL, k * PIECE_BULK, k * PIECE_BULK)
-			p["model"] = m
+		if p["hex"] != hexed:
+			p["hex"] = hexed
+			for c in (p["root"] as Node3D).get_children():
+				c.queue_free()
+			var width := w.half_width * 2.0 * _px_m() * 1.08
+			var hgt := SHIELD_H * k * PIECE_BULK
+			var panel := MeshInstance3D.new()
+			var q := QuadMesh.new()
+			q.size = Vector2(width, hgt)
+			panel.mesh = q
+			# Leaned out toward the zombies so the top-down camera sees its face.
+			panel.rotation.x = -SHIELD_LEAN
+			panel.position = Vector3(0, hgt * 0.5 * cos(SHIELD_LEAN), -hgt * 0.5 * sin(SHIELD_LEAN))
+			var sm := ShaderMaterial.new()
+			sm.shader = SHIELD_SHADER
+			sm.set_shader_parameter("tint", SHIELD_HEX if hexed else SHIELD_AMBER)
+			sm.set_shader_parameter("style", 1.0 if hexed else 0.0)
+			sm.set_shader_parameter("cells", 5.0)
+			panel.material_override = sm
+			panel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			(p["root"] as Node3D).add_child(panel)
+			var line := MeshInstance3D.new()
+			var lb := BoxMesh.new()
+			lb.size = Vector3(width, 0.03 * k * PIECE_BULK, 0.06 * k * PIECE_BULK)
+			line.mesh = lb
+			line.position.y = lb.size.y * 0.5
+			var lm := StandardMaterial3D.new()
+			lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			lm.albedo_color = (SHIELD_HEX if hexed else SHIELD_AMBER)
+			line.material_override = lm
+			line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			(p["root"] as Node3D).add_child(line)
+			p["panel"] = sm
+			p["line"] = lm
+		if w.hp < float(p["hp"]) - 0.001:
+			p["glow"] = 1.0
+		elif w.hp > float(p["hp"]) + 0.001 and float(p["hp"]) <= 0.0:
+			p["glow"] = 0.8  # recharged
+		p["hp"] = w.hp
+		p["glow"] = move_toward(float(p["glow"]), 0.0, delta * 2.0)
+		# Debug "-- shieldtest": hold every panel lit to check the hit look.
+		if _shield_test:
+			p["glow"] = 1.0
 		_place(p["root"], w, w.deployed, delta)
-		(p["model"] as Node3D).visible = not w.broken
-		(p["rubble"] as Node3D).visible = w.broken
-		(p["model"] as Node3D).position.x = randf_range(-1.0, 1.0) * w._shake * 0.06
+		var sm2: ShaderMaterial = p["panel"]
+		sm2.set_shader_parameter("glow", 0.0 if w.broken else float(p["glow"]))
+		(p["root"] as Node3D).get_child(0).visible = not w.broken
+		var base: Color = SHIELD_HEX if hexed else SHIELD_AMBER
+		(p["line"] as StandardMaterial3D).albedo_color = Color(0.35, 0.12, 0.1) if w.broken else base * (0.75 + 0.25 * sin(_time * 3.0))
 
+	# 전기장 (was the barbed wire): a strip of crackling arcs between two emitters.
 	var wire_lv := int(GameState.defenses["wire"])
-	var wt := 0 if wire_lv <= 0 else defense_tier(wire_lv)
+	var wt := 0 if wire_lv <= 0 else (2 if wire_lv >= SHIELD_HEX_LV else 1)
 	for w in battle.wires:
 		if not is_instance_valid(w) or w.is_queued_for_deletion():
 			continue
@@ -1454,12 +1506,51 @@ func _sync_defenses(delta: float) -> void:
 			for c in root.get_children():
 				c.queue_free()
 			if wt > 0:
-				var m := _load_model("wire_t%d.glb" % wt)
-				root.add_child(m)
-				m.scale = Vector3(k * w.half_width * 2.0 / Balance.CAMP_CELL, k * PIECE_BULK, k * PIECE_BULK)
+				var width := w.half_width * 2.0 * _px_m() * 1.1
+				var col: Color = SHIELD_HEX if wt == 2 else SHIELD_AMBER
+				var strip := MeshInstance3D.new()
+				var pm := PlaneMesh.new()
+				pm.size = Vector2(width, 0.55 * k * PIECE_BULK)
+				strip.mesh = pm
+				# Arcs strung at knee height between the posts, so steps or rubble
+				# under the belt never hide them.
+				strip.position.y = FIELD_Y * k * PIECE_BULK
+				var sm := ShaderMaterial.new()
+				sm.shader = FIELD_SHADER
+				sm.set_shader_parameter("tint", col)
+				sm.set_shader_parameter("seed", float(id % 97))
+				strip.material_override = sm
+				strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				root.add_child(strip)
+				var dark := _mat(Color("2a2d31"))
+				var lit := StandardMaterial3D.new()
+				lit.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				lit.albedo_color = col
+				for sx in [-1.0, 1.0]:
+					var pod := MeshInstance3D.new()
+					var cm := CylinderMesh.new()
+					cm.top_radius = 0.06 * k * PIECE_BULK
+					cm.bottom_radius = 0.12 * k * PIECE_BULK
+					cm.height = (FIELD_Y + 0.06) * k * PIECE_BULK
+					cm.radial_segments = 8
+					pod.mesh = cm
+					pod.material_override = dark
+					pod.position = Vector3(sx * width * 0.5, cm.height * 0.5, 0)
+					root.add_child(pod)
+					var cap := MeshInstance3D.new()
+					var cc := CylinderMesh.new()
+					cc.top_radius = 0.05 * k * PIECE_BULK
+					cc.bottom_radius = cc.top_radius
+					cc.height = 0.03 * k * PIECE_BULK
+					cc.radial_segments = 8
+					cap.mesh = cc
+					cap.material_override = lit
+					cap.position = Vector3(sx * width * 0.5, cm.height + cc.height * 0.5, 0)
+					root.add_child(cap)
 		_place(root, w, w.deployed and w.level > 0, delta)
-		root.rotation.z = sin(_time * 30.0) * w._wobble * 0.03
 
+	# 전투 드론 (was the auto turret): a 쐐기 drone hovering by the survivor; the
+	# whole drone turns to its target and the shot leaves its nose barrel.
 	var tl := int(GameState.defenses["turret"])
 	var tt := 0 if tl <= 0 else defense_tier(tl)
 	for tu in battle.turrets:
@@ -1477,13 +1568,12 @@ func _sync_defenses(delta: float) -> void:
 			light.omni_range = 4.0
 			light.light_energy = 0.0
 			root.add_child(light)
-			p = {"root": root, "tier": -1, "wall": -1, "head": null, "gun": null, "tip": null, "light": light}
+			p = {"root": root, "tier": -1, "head": null, "gun": null, "tip": null, "light": light}
 			_pieces[id] = p
 		var root: Node3D = p["root"]
 		var light: OmniLight3D = p["light"]
-		if int(p["tier"]) != tt or int(p["wall"]) != wall_tier:
+		if int(p["tier"]) != tt:
 			p["tier"] = tt
-			p["wall"] = wall_tier
 			for c in root.get_children():
 				if c != light:
 					c.queue_free()
@@ -1492,25 +1582,13 @@ func _sync_defenses(delta: float) -> void:
 				var holder := Node3D.new()
 				holder.scale = Vector3.ONE * k * PIECE_BULK
 				root.add_child(holder)
-				# The barrel must clear the wall in front: stand the turret on a
-				# pedestal (HESCO for the military tiers, a steel drum for SF).
-				var muzzle_y: float = TURRET_HEAD[tt - 1].y + TURRET_TIP[tt - 1].y
-				var lift := maxf(0.0, float(WALL_TOP[wall_tier - 1]) + 0.15 - muzzle_y)
-				if lift > 0.02:
-					var ped := _load_model("ped_mil.glb" if tt <= 3 else "ped_sf.glb")
-					ped.scale = Vector3(1, lift, 1)
-					holder.add_child(ped)
-				var body := Node3D.new()
-				body.position.y = lift
-				holder.add_child(body)
-				body.add_child(_load_model("turret_t%d_base.glb" % tt))
 				var head := Node3D.new()
-				head.position = TURRET_HEAD[tt - 1]
-				body.add_child(head)
-				var gun := _load_model("turret_t%d_head.glb" % tt)
+				head.position = Vector3(0, DRONE_HOVER, 0)
+				holder.add_child(head)
+				var gun := _load_model("drone_t%d.glb" % tt)
 				head.add_child(gun)
 				var tip := Node3D.new()
-				tip.position = TURRET_TIP[tt - 1]
+				tip.position = DRONE_TIP[tt - 1]
 				gun.add_child(tip)
 				p["head"] = head
 				p["gun"] = gun
@@ -1519,8 +1597,10 @@ func _sync_defenses(delta: float) -> void:
 		root.rotation.y = 0.0
 		var head_node: Node3D = p["head"]
 		if head_node:
+			head_node.position.y = DRONE_HOVER + sin(_time * 2.2 + float(id % 7)) * 0.05
 			_aim_turret_head(p, tu)
-			(p["gun"] as Node3D).position.z = tu.recoil * 0.12
+			(p["gun"] as Node3D).position.z = tu.recoil * 0.08
+			(p["gun"] as Node3D).rotation.z = sin(_time * 1.7 + float(id % 5)) * 0.06
 			light.global_position = (p["tip"] as Node3D).global_position
 		light.light_energy = tu.flash * 3.0
 		light.light_cull_mask = _room_mask(root.global_position)
@@ -1576,94 +1656,6 @@ func _sync_defenses(delta: float) -> void:
 		if not seen_mines.has(id):
 			(_mines[id] as Node3D).queue_free()
 			_mines.erase(id)
-
-
-## The 진지's own patch of ground: trodden earth with spent brass under the
-## survivor and a few supply props (crate, ammo, fuel can, drum) behind, so
-## the camp reads as one dug-in place rather than pieces set on the floor.
-## Props are looks only and keep clear of the deployed pieces.
-const CAMP_PROPS := [
-	["wooden_military_crate", -74.0, 62.0, 14.0],
-	["ammo_box", -44.0, 76.0, -12.0],
-	["metal_jerrycan_green", 58.0, 66.0, 28.0],
-	["barrel_03", 82.0, 40.0, 0.0],
-	["ammo_box", -88.0, 30.0, 70.0],
-	["wooden_military_crate", 44.0, 92.0, -16.0],
-]
-const CAMP_GROUND_R := 150.0
-var _camp_node: Node3D
-var _camp_sig := ""
-
-
-func _sync_camp() -> void:
-	var on := not battle.walls.is_empty() or not battle.turrets.is_empty() or not battle.wires.is_empty()
-	var sig := "%s|%s|%d|%d|%d|%d" % [battle._origin, battle._threat_dir, battle.walls.size(), battle.turrets.size(), battle.wires.size(), battle._mine_spots.size()]
-	if not on:
-		if _camp_node:
-			_camp_node.visible = false
-		return
-	if sig == _camp_sig and _camp_node:
-		_camp_node.visible = true
-		return
-	_camp_sig = sig
-	if _camp_node:
-		_camp_node.queue_free()
-	_camp_node = Node3D.new()
-	world.add_child(_camp_node)
-	var o: Vector2 = battle._origin
-	var rot := Vector2.UP.angle_to(battle._threat_dir)
-	_camp_node.position = ground(o) + Vector3(0, 0.006, 0)
-	_camp_node.rotation.y = -rot
-	var pm := _px_m()
-	var plane := MeshInstance3D.new()
-	var pmesh := PlaneMesh.new()
-	pmesh.size = Vector2.ONE * CAMP_GROUND_R * 2.0 * pm
-	plane.mesh = pmesh
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = load(DEF + "props/camp_ground.png")
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.roughness = 1.0
-	plane.material_override = mat
-	plane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_camp_node.add_child(plane)
-	# Where the pieces stand, in the camp's own frame (front = -y).
-	var taken: Array[Vector2] = []
-	for arr in [battle.walls, battle.turrets, battle.wires]:
-		for n in arr:
-			taken.append((n.position - o).rotated(-rot))
-	for m in battle._mine_spots:
-		taken.append((m - o).rotated(-rot))
-	var placed := 0
-	for pr in CAMP_PROPS:
-		var at := Vector2(pr[1], pr[2])
-		var clear := true
-		for t in taken:
-			if t.distance_to(at) < 40.0:
-				clear = false
-		if not clear or not battle._clear_spot(o + at.rotated(rot), 10.0):
-			continue
-		var m := _load_model("props/%s.glb" % pr[0])
-		_camp_node.add_child(m)
-		m.position = Vector3(at.x * pm, 0, at.y * pm)
-		m.rotation.y = deg_to_rad(pr[3])
-		m.scale = Vector3.ONE * _m2w() * 1.7
-		_tone(m, Color(0.78, 0.74, 0.68))
-		taken.append(at)
-		placed += 1
-		if placed >= 4:
-			break
-
-
-## Mutes a prop's colours so it sits with the dusty floor.
-func _tone(n: Node3D, c: Color) -> void:
-	for node in n.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
-		for i in mi.mesh.get_surface_count():
-			var src := mi.get_active_material(i) as BaseMaterial3D
-			if src:
-				var m := src.duplicate() as BaseMaterial3D
-				m.albedo_color = m.albedo_color * c
-				mi.set_surface_override_material(i, m)
 
 
 func _place(root: Node3D, n: Node2D, on: bool, delta: float) -> void:
@@ -2222,10 +2214,15 @@ func _aim_turret_head(p: Dictionary, tu: Turret) -> void:
 	var rd := camera.project_ray_normal(sp)
 	if absf(rd.y) < 0.001:
 		return
-	var at := ro + rd * (((p["tip"] as Node3D).global_position.y - ro.y) / rd.y)
+	# The drone hovers above the fight: aim the whole drone (yaw + pitch) at the
+	# floor point under the target, so the nose barrel points at it on screen even
+	# when a zombie is right below it.
+	var floor_y := ground(aim2d).y
+	var at := ro + rd * ((floor_y - ro.y) / rd.y)
 	var d := at - head_node.global_position
-	if Vector2(d.x, d.z).length() > 0.05:
-		head_node.rotation.y = atan2(-d.x, -d.z)
+	var flat := Vector2(d.x, d.z).length()
+	if flat > 0.02:
+		head_node.rotation = Vector3(atan2(d.y, flat), atan2(-d.x, -d.z), 0.0)
 
 
 func turret_muzzle(tu: Turret) -> Vector2:
@@ -2239,7 +2236,7 @@ func turret_muzzle(tu: Turret) -> Vector2:
 			var a := camera.unproject_position(back)
 			var b := camera.unproject_position(tip3)
 			var c := battle.to_screen(tu.aim_at)
-			print("AIMCHECK deg=%.2f" % rad_to_deg(absf((b - a).angle_to(c - b))))
+			print("AIMCHECK deg=%.2f" % rad_to_deg(absf((b - a).angle_to(c - b))), " ab=", (b - a).length(), " bc=", (c - b).length(), " h=", (p["head"] as Node3D).rotation)
 		return battle.to_world(camera.unproject_position(tip3))
 	return tu.position
 
@@ -2957,7 +2954,6 @@ func _process(delta: float) -> void:
 		_pose_check()
 	_sync_zombies(delta)
 	_sync_defenses(delta)
-	_sync_camp()
 	_sync_rooms(delta)
 	_sync_hazards()
 	_sync_blood(delta)

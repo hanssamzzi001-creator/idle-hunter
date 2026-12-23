@@ -644,10 +644,10 @@ static func format_num(value: float) -> String:
 
 const DEFENSES: Array[String] = ["wall", "turret", "mine", "wire"]
 const DEFENSE_NAMES := {
-	"wall": "방벽",
-	"turret": "자동 포탑",
-	"mine": "지뢰",
-	"wire": "철조망",
+	"wall": "에너지 실드",
+	"turret": "전투 드론",
+	"mine": "폭뢰",
+	"wire": "전기장",
 }
 ## Stage number at which each defense unlocks: early, so the first
 ## floors already need them (이드: defenses felt useless).
@@ -668,10 +668,10 @@ const FORMATIONS := {
 		"-1,0": "wall", "0,0": "wall", "1,0": "wall",
 		"-1,-1": "wire", "0,-1": "wire", "1,-1": "wire",
 		"1,1": "turret", "0,-2": "mine", "-1,-2": "mine", "1,-2": "mine"}},
-	"turrets": {"name": "포탑 중심", "tip": "포탑 2대로 양옆 제압", "from": 10, "cells": {
+	"turrets": {"name": "드론 중심", "tip": "드론 2대로 양옆 제압", "from": 10, "cells": {
 		"-1,0": "turret", "1,0": "turret", "0,0": "wall", "-1,1": "wall", "1,1": "wall",
 		"0,-1": "wire", "-1,-2": "mine", "1,-2": "mine"}},
-	"mines": {"name": "지뢰밭", "tip": "오는 길에 지뢰 5개", "from": 15, "cells": {
+	"mines": {"name": "폭뢰밭", "tip": "오는 길에 폭뢰 5개", "from": 15, "cells": {
 		"0,0": "wall", "-1,0": "wall", "0,-1": "wire", "1,1": "turret",
 		"-1,-2": "mine", "0,-2": "mine", "1,-2": "mine", "-2,-1": "mine", "2,-1": "mine"}},
 	"ring": {"name": "사방 방어", "tip": "어느 쪽에서 와도 버티기", "from": 20, "cells": {
@@ -681,29 +681,29 @@ const FORMATIONS := {
 ## Where each formation cell really stands, as [angle°, distance px] from
 ## the survivor: angle 0 = straight at the zombies, + = to the right, 180 =
 ## behind. The cells above stay the formation's grid (menu rows, counts).
-## Like a dug-in fighting position: the walls join into one curved parapet
-## (25° apart at 100 px = one piece width), guns sit at its ends to cover
-## the front from both sides, the wire runs as one belt across the way in
-## and the mines lie staggered beyond it.
+## The shield panels (walls) join into one curved arc (25° apart at 100 px =
+## one piece width), combat drones (turrets) hover at the survivor's
+## shoulders, the shock field (wire) runs as one belt across the way in and
+## the drone-dropped charges (mines) lie staggered beyond it.
 const FORMATION_SPOTS := {
 	"front": {
 		"-1,0": [-25, 100], "0,0": [0, 100], "1,0": [25, 100],
 		"-1,-1": [-17.5, 152], "0,-1": [0, 152], "1,-1": [17.5, 152],
-		"1,1": [56, 98],
+		"1,1": [72, 52],
 		"-1,-2": [-24, 196], "0,-2": [0, 214], "1,-2": [24, 196]},
 	"turrets": {
-		"-1,0": [-56, 98], "1,0": [56, 98],
+		"-1,0": [-72, 52], "1,0": [72, 52],
 		"0,0": [0, 100], "-1,1": [-25, 100], "1,1": [25, 100],
 		"0,-1": [0, 150],
 		"-1,-2": [-13, 196], "1,-2": [13, 206]},
 	"mines": {
 		"-1,0": [-12.7, 100], "0,0": [12.7, 100],
-		"0,-1": [0, 150], "1,1": [44, 98],
+		"0,-1": [0, 150], "1,1": [72, 52],
 		"-1,-2": [-30, 192], "0,-2": [-10, 212], "1,-2": [10, 192],
 		"-2,-1": [30, 212], "2,-1": [0, 236]},
 	"ring": {
 		"0,0": [0, 100], "-1,1": [-25, 100], "1,1": [25, 100], "0,2": [180, 90],
-		"-1,0": [-95, 92], "1,2": [95, 92],
+		"-1,0": [-72, 52], "1,2": [72, 52],
 		"0,-1": [0, 150], "-1,2": [-150, 125]},
 }
 
@@ -745,7 +745,7 @@ static func formation_count(key: String, kind: String) -> int:
 ## Level at which a kind's look changes next (0: no more), matching the
 ## 3D models' tiers.
 static func defense_next_look(key: String, lv: int) -> int:
-	var steps: Array = {"wall": [5, 10, 20, 40], "wire": [10, 30], "turret": [10, 30], "mine": [20]}[key]
+	var steps: Array = {"wall": [20], "wire": [20], "turret": [5, 10, 20, 40], "mine": [10, 20, 40]}[key]
 	for s in steps:
 		if lv < int(s):
 			return int(s)
@@ -768,31 +768,31 @@ const WALL_REPAIR_PER_SEC := 0.1
 const ZOMBIE_KINDS := {
 	"walker": {"name": "워커", "hp": 1.0, "dmg": 1.0, "speed": 1.0, "wall_dmg": 1.0, "reward": 1.0, "from": 1, "share": 1.0},
 	"runner": {"name": "러너", "hp": 0.6, "dmg": 0.8, "speed": 1.9, "wall_dmg": 1.0, "reward": 1.0, "from": 10, "share": 0.25,
-		"tip": "빠른 좀비! 철조망으로 늦출 수 있어요"},
+		"tip": "빠른 좀비! 전기장으로 늦출 수 있어요"},
 	"brute": {"name": "브루트", "hp": 4.0, "dmg": 2.0, "speed": 0.7, "wall_dmg": 2.5, "reward": 2.5, "from": 30, "share": 0.12,
-		"tip": "방벽을 부수는 덩치! 지뢰로 잡으세요"},
+		"tip": "실드를 부수는 덩치! 폭뢰로 잡으세요"},
 	# Zone specials: only on a floor with that theme (THEME_SPECIAL).
 	"shadow": {"name": "그림자", "hp": 0.8, "dmg": 1.4, "speed": 1.3, "wall_dmg": 1.0, "reward": 1.5, "from": 0, "share": 0.0,
 		"tip": "정전 구역의 그림자! 가까이 와야 보여요. 헬멧이 기습을 막아줘요"},
 	"bloater": {"name": "익사체", "hp": 2.6, "dmg": 0.8, "speed": 0.6, "wall_dmg": 1.5, "reward": 1.8, "from": 0, "share": 0.0,
 		"tip": "침수 구역의 익사체! 가까이서 터지면 크게 다쳐요. 멀리서 잡으세요"},
 	"burner": {"name": "불붙은 좀비", "hp": 0.9, "dmg": 1.2, "speed": 1.6, "wall_dmg": 3.0, "reward": 1.5, "from": 0, "share": 0.0,
-		"fireproof": true, "tip": "화재 구역의 불붙은 좀비! 방벽을 태워요. 철조망으로 늦추세요"},
+		"fireproof": true, "tip": "화재 구역의 불붙은 좀비! 실드를 빨리 깎아요. 전기장으로 늦추세요"},
 	# Floor kinds added by the zombie-variety pass (limits from the balance
 	# thread: hp 0.5-4, speed 0.6-1.9, hp x speed <= 2.8, dmg 0.8-2,
 	# reward = max(1, hp x 0.65), share <= 25%).
 	"crawler": {"name": "크롤러", "hp": 0.5, "dmg": 0.8, "speed": 1.2, "wall_dmg": 1.0, "reward": 1.0, "from": 5, "share": 0.15,
-		"tip": "가구 밑에서 기어 나와 방벽 밑으로 파고들어요! 철조망에 걸리면 못 움직여요"},
+		"tip": "가구 밑에서 기어 나와 실드 밑으로 파고들어요! 전기장에 걸리면 못 움직여요"},
 	"spitter": {"name": "스피터", "hp": 0.9, "dmg": 1.0, "speed": 0.9, "wall_dmg": 1.0, "reward": 1.0, "from": 20, "share": 0.1,
 		"tip": "멀리서 산성을 뱉어요! 레이저가 먼저 노리고, 초록 웅덩이는 피하세요"},
 	"screamer": {"name": "비명꾼", "hp": 1.0, "dmg": 0.8, "speed": 1.1, "wall_dmg": 1.0, "reward": 1.0, "from": 40, "share": 0.05,
 		"tip": "흰 원이 퍼지면 비명! 근처 좀비가 다 깨요. 2초 안에 쏘거나 숨으세요"},
 	"riot": {"name": "방패 기동대", "hp": 1.8, "dmg": 1.2, "speed": 0.65, "wall_dmg": 1.5, "reward": 1.17, "from": 50, "share": 0.08,
-		"shield": 0.6, "tip": "방패가 정면 총알을 막아요! 수류탄·지뢰·포탑으로 잡으세요"},
+		"shield": 0.6, "tip": "방패가 정면 총알을 막아요! 수류탄·폭뢰·드론으로 잡으세요"},
 	"leaper": {"name": "점퍼", "hp": 0.8, "dmg": 1.6, "speed": 1.3, "wall_dmg": 1.0, "reward": 1.0, "from": 60, "share": 0.08,
 		"tip": "빨간 화살표가 보이면 뛰어들어요! 웅크릴 때 맞히면 멈춰요"},
 	"brood": {"name": "번식체", "hp": 2.6, "dmg": 1.0, "speed": 0.6, "wall_dmg": 1.0, "reward": 1.69, "from": 75, "share": 0.06,
-		"tip": "죽으면 크롤러가 쏟아져요! 수류탄·지뢰로 터뜨리면 덜 나와요"},
+		"tip": "죽으면 크롤러가 쏟아져요! 수류탄·폭뢰로 터뜨리면 덜 나와요"},
 }
 const ZOMBIE_KIND_ORDER: Array[String] = ["walker", "runner", "brute", "crawler", "spitter", "screamer", "riot", "leaper", "brood", "shadow", "bloater", "burner"]
 ## Floor kinds in the order zombie_kind_for rolls them.

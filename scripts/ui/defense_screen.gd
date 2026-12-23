@@ -4,7 +4,7 @@ extends MenuScreen
 ## set up the same way on every floor, turned toward where the zombies
 ## come from. Below, each kind of 진지 is built and upgraded with gold.
 
-const ICONS := {"wall": "wall", "turret": "turret", "mine": "mine", "wire": "wire"}
+const ICONS := {"wall": "shield", "turret": "drone", "mine": "mine", "wire": "zap"}
 const CARD := Vector2(310, 250)
 const PREVIEW := Vector2(282, 150)
 const PIECE := 40.0
@@ -131,7 +131,7 @@ func _add_row(key: String, pos: Vector2) -> void:
 
 
 static func _short(key: String) -> String:
-	return "포탑" if key == "turret" else str(Balance.DEFENSE_NAMES[key])
+	return "드론" if key == "turret" else "실드" if key == "wall" else str(Balance.DEFENSE_NAMES[key])
 
 
 func refresh() -> void:
@@ -190,44 +190,37 @@ class PieceArt extends Control:
 		var u := size.x / 80.0
 		match kind:
 			"wall":
-				var tier := 0 if level < 10 else 1 if level < 20 else 2
-				if tier == 2:
-					for k in 2:
-						var r := Rect2(c + Vector2(-34 + k * 35, -14) * u, Vector2(33, 30) * u)
-						draw_rect(r, Color("a3a29c"))
-						draw_rect(r, Color("6a6a66"), false, 2.0 * u)
-				else:
-					var col := Color("cdb07a") if tier == 0 else Color("9c8564")
-					var edge := Color("8a7148") if tier == 0 else Color("5e4f38")
-					for k in 2:
-						_bag(c + Vector2(-17 + k * 34, 8) * u, u, col, edge)
-					_bag(c + Vector2(0, -8) * u, u, col, edge)
-					if tier == 1:
-						for k in 3:
-							draw_rect(Rect2(c + Vector2(-28 + k * 26, -30) * u, Vector2(6, 16) * u), Color("6b5236"))
+				# 에너지 실드 panel seen from above: a glowing bar with grid ticks.
+				var col := Color("ffa02e") if level < 20 else Color("4fd8ff")
+				var r := Rect2(c + Vector2(-38, -7) * u, Vector2(76, 14) * u)
+				draw_rect(r, Color(col, 0.28))
+				draw_rect(r, col, false, 2.5 * u)
+				for k in 5:
+					var x := -26.0 + k * 13.0
+					draw_line(c + Vector2(x, -7) * u, c + Vector2(x, 7) * u, Color(col, 0.7), 1.5 * u)
 			"wire":
+				# 전기장: crackling arc between two emitters.
+				var col := Color("ffa02e") if level < 20 else Color("4fd8ff")
 				var pts := PackedVector2Array()
-				var pts2 := PackedVector2Array()
 				for k in 9:
-					var x := -36.0 + k * 9.0
-					pts.append(c + Vector2(x, -6.0 if k % 2 == 0 else 6.0) * u)
-					pts2.append(c + Vector2(x, 6.0 if k % 2 == 0 else -6.0) * u)
-				draw_polyline(pts, Color("b4b6ba"), 2.5 * u)
-				draw_polyline(pts2, Color("8c8e92"), 2.0 * u)
-				for x in [-36.0, 0.0, 36.0]:
-					draw_rect(Rect2(c + Vector2(x - 3, -12) * u, Vector2(6, 24) * u), Color("6b4a2a"))
-				if level >= 10:
-					draw_line(c + Vector2(-36, 0) * u, c + Vector2(36, 0) * u, Color("7fd3ff"), 2.0 * u)
+					var x := -32.0 + k * 8.0
+					pts.append(c + Vector2(x, [0.0, -8.0, 5.0, -4.0, 8.0, -6.0, 4.0, -7.0, 0.0][k]) * u)
+				draw_polyline(pts, col, 2.5 * u)
+				for x in [-36.0, 36.0]:
+					draw_circle(c + Vector2(x, 0) * u, 6 * u, Color("2a2d31"))
+					draw_circle(c + Vector2(x, 0) * u, 3 * u, col)
 			"turret":
-				draw_circle(c, 26 * u, Color("3c3f44"))
-				draw_circle(c, 26 * u, Color("22252a"), false, 3.0 * u)
-				draw_circle(c, 16 * u, Color("5c6168"))
-				var barrels: Array = [-6.0, 6.0] if level >= 10 else [0.0]
-				for bx in barrels:
-					draw_rect(Rect2(c + Vector2(bx - 3.5, -40) * u, Vector2(7, 32) * u), Color("2a2d31"))
-				var head := Rect2(c + Vector2(-12, -14) * u, Vector2(24, 24) * u)
-				draw_rect(head, Color("71777e"))
-				draw_rect(head, Color("2a2d31"), false, 2.0 * u)
+				# 전투 드론: the 쐐기 dart from above, nose up.
+				var body := Color("3a3f45") if level >= 10 else Color("5d6447")
+				var trim := Color("d0611c") if level >= 10 else Color("b59a6a")
+				var nose := c + Vector2(0, -34) * u
+				var lw := c + Vector2(-30, 22) * u
+				var rw := c + Vector2(30, 22) * u
+				var tail := c + Vector2(0, 12) * u
+				draw_colored_polygon(PackedVector2Array([nose, rw, tail, lw]), body)
+				draw_polyline(PackedVector2Array([lw, nose, rw]), trim, 3.0 * u)
+				draw_rect(Rect2(c + Vector2(-2, -44) * u, Vector2(4, 12) * u), Color("1d1f1e"))
+				draw_circle(c + Vector2(0, -4) * u, 6 * u, Color("e2e4e0"))
 			"mine":
 				draw_circle(c, 16 * u, Color("2c2f2a"))
 				draw_circle(c, 16 * u, Color("111111"), false, 2.5 * u)
@@ -235,11 +228,3 @@ class PieceArt extends Control:
 			"hero":
 				draw_circle(c + Vector2(0, -6) * u, 16 * u, UiKit.ACCENT)
 				draw_colored_polygon(PackedVector2Array([c + Vector2(0, -36) * u, c + Vector2(10, -20) * u, c + Vector2(-10, -20) * u]), UiKit.ACCENT)
-
-	func _bag(p: Vector2, u: float, col: Color, edge: Color) -> void:
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = col
-		sb.set_corner_radius_all(int(11 * u))
-		sb.border_color = edge
-		sb.set_border_width_all(maxi(int(2 * u), 1))
-		draw_style_box(sb, Rect2(p - Vector2(18, 11) * u, Vector2(36, 22) * u))

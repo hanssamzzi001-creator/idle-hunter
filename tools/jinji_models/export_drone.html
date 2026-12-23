@@ -1,0 +1,52 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js","three/addons/":"../node_modules/three/examples/jsm/"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { bake, preloadAll, rng, mesh } from './lib.js';
+import * as D from './dr.js';
+
+await preloadAll();
+// Glow (MeshBasic, colour > 1) -> emissive standard material so glTF keeps it bright.
+const glowCache = new Map();
+function fixMats(root) {
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const m = o.material;
+    if (m.isMeshStandardMaterial && m.roughnessMap) { m.roughnessMap = null; m.roughness = Math.max(m.roughness, 0.75); }
+    for (const k of ['map', 'normalMap']) if (m[k] && m[k].image && m[k].image.src && /\.jpg/.test(m[k].image.src)) m[k].userData.mimeType = 'image/jpeg';
+    if (m.isMeshBasicMaterial) {
+      if (!glowCache.has(m)) {
+        const c = m.color.clone(); const k = Math.max(c.r, c.g, c.b, 1);
+        const n = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: c.clone().multiplyScalar(1 / k), emissiveIntensity: k * 1.5, map: null, emissiveMap: m.map ?? null,
+          transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite, side: m.side, roughness: 1 });
+        if (m.map) { n.color.set(0x000000); }
+        n.name = 'glow';
+        glowCache.set(m, n);
+      }
+      o.material = glowCache.get(m);
+    }
+  });
+  return root;
+}
+const ex = new GLTFExporter();
+const out = {}, meta = {};
+async function save(name, obj) {
+  const g = new THREE.Group(); g.add(obj);
+  fixMats(g);
+  const buf = await ex.parseAsync(g, { binary: true, maxTextureSize: 512 });
+  out[name] = btoa(String.fromCharCode(...new Uint8Array(buf)).replace(/[\s\S]{1}/g, s => s)) ;
+}
+// Big buffers: chunked base64.
+function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+async function saveObj(name, obj) {
+  const g = new THREE.Group(); g.add(obj); fixMats(g);
+  const buf = await ex.parseAsync(g, { binary: true, maxTextureSize: 256 });
+  out[name] = b64(buf); meta[name + '_tris'] = obj.userData.tris;
+}
+for (const [k, f] of [1,2,3,4,5].map(t => ['drone_t' + t, () => D.droneOnly(t)])) {
+  const o = f(); meta[k] = o.userData.tip; meta[k + '_heroY'] = o.userData.heroY || 0; let t = 0; o.traverse(m => { if (m.isMesh) t += m.geometry.attributes.position.count / 3; }); meta[k + '_tris'] = t;
+  fixMats(o); const buf = await ex.parseAsync(o, { binary: true, maxTextureSize: 256 }); out[k] = b64(buf);
+}
+window.OUT = out; window.META = meta; window.DONE = true;
+</script></body></html>

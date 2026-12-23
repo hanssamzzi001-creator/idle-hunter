@@ -223,7 +223,7 @@ func _test_camp_board() -> void:
 	b.from_dict(JSON.parse_string(JSON.stringify(st.to_dict())))
 	check(b.formation == "ring", "formation saved")
 	check(Balance.formation_count("mines", "mine") == 5, "mine field has five mines")
-	check(Balance.defense_next_look("wall", 6) == 10, "next look")
+	check(Balance.defense_next_look("turret", 6) == 10 and Balance.defense_next_look("wall", 6) == 20, "next look")
 	st.free()
 	b.free()
 
