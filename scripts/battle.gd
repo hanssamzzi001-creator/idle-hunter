@@ -1821,6 +1821,18 @@ func _drone_slot(off: Vector2, taken: Array[Vector2]) -> Vector2:
 	return first if first != Vector2.INF else h
 
 
+## A drone can fly straight from a to b without clipping a wall, a door post
+## or a wall's corner (the walk margin round them), a's own spot aside.
+func _drone_path_clear(a: Vector2, b: Vector2) -> bool:
+	if not FloorMap.line_clear(a, b):
+		return false
+	var n := int(a.distance_to(b) / 10.0)
+	for i in range(1, n + 1):
+		if not FloorMap._open(a.lerp(b, float(i) / n)):
+			return false
+	return true
+
+
 ## Room for a drone at p: open floor with no wall or piece of rubble within
 ## a drone's half-width, so it never hangs inside a wall.
 func _drone_clear(p: Vector2) -> bool:
@@ -1849,11 +1861,12 @@ func _process_follow(delta: float) -> void:
 		var want := _drone_slot(Vector2(tu.get_meta("off", Vector2.ZERO)), goals)
 		goals.append(want)
 		var goal := want
-		if not FloorMap.line_clear(tu.position, want):
-			# Lost sight of its slot round a corner: follow the survivor's path.
+		if not _drone_path_clear(tu.position, want):
+			# Lost sight of its slot round a corner or a door post: follow the
+			# survivor's own path through the gap.
 			goal = hero.position
 			for i in range(_trail.size() - 1, -1, -1):
-				if FloorMap.line_clear(tu.position, _trail[i]):
+				if _drone_path_clear(tu.position, _trail[i]):
 					goal = _trail[i]
 					break
 		var d := tu.position.distance_to(goal)
