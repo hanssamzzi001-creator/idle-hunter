@@ -331,6 +331,8 @@ static var FRONT := "street"
 ## Switch to the building a card (MapDeck.deal) stands for. Returns true if
 ## the map changed.
 static func use_card(card: Dictionary, stage: int) -> bool:
+	if card["id"] == MapDeck.RUIN:
+		return _use_ruin(card, stage)
 	var c := MapDeck.info(card["id"])
 	var changed := use_map(int(c["theme"]), stage, int(c["plan"]), card["id"], int(card["salt"]))
 	CARD = card["id"]
@@ -339,6 +341,22 @@ static func use_card(card: Dictionary, stage: int) -> bool:
 	# Below ground there is no street, garden or rail yard to stand in.
 	FRONT = "under" if basement(stage) > 0 else str(c["front"])
 	return changed
+
+
+static func _use_ruin(card: Dictionary, stage: int) -> bool:
+	var k := "ruin:%d:%s:%s:%s:%d" % [stage, card["shape"], card["kind"], card["site"], int(card["salt"])]
+	if k == key:
+		return false
+	layout_count()
+	RuinMap.use(card, stage)
+	LIGHT = "lamps" if basement(stage) > 0 else str(card["light"])
+	if stage <= HANDMADE_UNTIL:
+		_clear_hazard()
+	else:
+		_place_hazard(stage)
+	PLAN = RuinMap.PLAN
+	key = k
+	return true
 
 
 ## Switch to the building of `theme` for `stage`. Returns true if the map
@@ -351,6 +369,7 @@ static func use_map(theme: int, stage: int, plan := -1, id := "", salt := 0) -> 
 		k += ":%s:%d" % [id, salt]
 	if k == key:
 		return false
+	RuinMap.clear()
 	CARD = ""
 	LOOK = ""
 	LIGHT = "noon"
@@ -429,14 +448,14 @@ static func hazard_at(_pos: Vector2) -> String:
 
 static func in_water(p: Vector2) -> bool:
 	for r in WATER:
-		if r.has_point(p):
+		if r.has_point(p) and (not RuinMap.active() or RuinMap.in_round(r, p)):
 			return true
 	return false
 
 
 static func in_fire(p: Vector2) -> bool:
 	for r in FIRES:
-		if r.has_point(p):
+		if r.has_point(p) and (not RuinMap.active() or RuinMap.in_round(r, p)):
 			return true
 	return false
 
@@ -462,6 +481,9 @@ static func _place_hazard(stage: int, forced := "") -> void:
 	HAZARD = forced if forced != "" else hazard_for_stage(stage)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = stage * 6151 + 7
+	if RuinMap.active():
+		RuinMap.place_hazard(HAZARD, rng, growth(stage))
+		return
 	if HAZARD == "flood":
 		for i in ROOMS.size():
 			if i == START or i == HALL:
@@ -923,6 +945,8 @@ static func _entrance_rect() -> Rect2:
 
 
 static func _open(p: Vector2) -> bool:
+	if RuinMap.active():
+		return _cell_free(_cell(p))
 	for r in SOLIDS:
 		if r.grow(16.0).has_point(p):
 			return false
@@ -983,6 +1007,13 @@ static func walkable(p: Vector2) -> bool:
 ## the tests hold paths to).
 static func passable(p: Vector2) -> bool:
 	_ensure()
+	if RuinMap.active():
+		# The walk grid keeps 13 px or more off things: a few px over the
+		# corner of a blocked cell touches nothing.
+		for d in [Vector2.ZERO, Vector2(6, 0), Vector2(-6, 0), Vector2(0, 6), Vector2(0, -6)]:
+			if _cell_free(_cell(p + d)):
+				return true
+		return false
 	return _open(p) and not _in_furniture(p, 4.0)
 
 
@@ -1156,7 +1187,7 @@ static func _grid_clear(a: Vector2, b: Vector2) -> bool:
 static func _nearest_free_cell(c: Vector2i) -> Vector2i:
 	if _cell_free(c):
 		return c
-	for ring in range(1, 6):
+	for ring in range(1, 40 if RuinMap.active() else 6):
 		for dy in range(-ring, ring + 1):
 			for dx in range(-ring, ring + 1):
 				if maxi(absi(dx), absi(dy)) == ring and _cell_free(c + Vector2i(dx, dy)):

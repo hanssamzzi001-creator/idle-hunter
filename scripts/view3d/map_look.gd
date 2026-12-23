@@ -51,6 +51,7 @@ const LIGHT := {
 	"morning": [Color("fff0cc"), 0.92, -52.0, 40.0, Color("c4d6ea"), 0.46],
 	"sunset": [Color("ffb070"), 0.98, -46.0, -62.0, Color("c0b4d4"), 0.46],
 	"cloudy": [Color("dfe6ee"), 0.5, -78.0, 20.0, Color("d4dee8"), 0.72],
+	"moon": [Color("a0b8f0"), 0.34, -56.0, 38.0, Color("647cb4"), 0.3],
 	"lamps": [Color("e8f0e4"), 0.6, -84.0, 12.0, Color("c8d2d4"), 0.5],
 }
 ## Furniture that takes the look's accent colour.

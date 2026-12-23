@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_test_new_guns()
 	_test_ambush()
 	_test_layouts()
+	_test_ruins()
 	_test_map_deck()
 	_test_gun_grades()
 	_test_gun_parts()
@@ -395,12 +396,102 @@ func _test_layouts() -> void:
 	FloorMap.use_layout(0)
 
 
-## The deck: 100 floors dealt a few times over. The same kind of building
-## stays away for a while, neighbours differ in skeleton and in the view
-## from the start yard, and a floor being searched keeps its map.
+## Bombed-out buildings: every way they come down, on every ground, small,
+## large and below ground. The start is open, the boss has room at the far
+## end, every zone zombies are put in can be walked to, and no two pieces of
+## the building lie over each other.
+func _test_ruins() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var kinds: Array = RuinMap.KINDS.keys()
+	var n := 0
+	var worst_ms := 0
+	var least := 1.0
+	for shape in RuinMap.SHAPES:
+		for site in RuinMap.SITES:
+			for stage in [1, 18, 48, 70]:
+				var salt: int = n * 37 + stage
+				var card := {"id": MapDeck.RUIN, "shape": shape, "kind": kinds[n % kinds.size()], "site": site, "salt": salt, "look": "", "light": "noon"}
+				n += 1
+				var t0 := Time.get_ticks_msec()
+				FloorMap.use_card(card, stage)
+				worst_ms = maxi(worst_ms, Time.get_ticks_msec() - t0)
+				var what := "ruin %s/%s/%s salt %d stage %d" % [shape, card["kind"], site, salt, stage]
+				var bad := _ruin_fault(rng, stage)
+				if bad != "":
+					check(false, "%s: %s" % [what, bad])
+				var open := 0
+				for f in FloorMap._free:
+					open += f
+				least = minf(least, float(open) / FloorMap._free.size())
+	check(n == RuinMap.SHAPES.size() * RuinMap.SITES.size() * 4, "ruins: %d floors laid out" % n)
+	print("  ruins: %d floors, slowest %d ms, least open %.0f%%" % [n, worst_ms, least * 100.0])
+	# The same card is the same floor again.
+	var c := {"id": MapDeck.RUIN, "shape": "breach", "kind": "home", "site": "road", "salt": 9, "look": "", "light": "noon"}
+	FloorMap.use_card(c, 20)
+	var one := [FloorMap.BOSS_SPAWN, FloorMap.walls().duplicate(true), FloorMap._free.duplicate()]
+	FloorMap.use_layout(0)
+	check(not RuinMap.active(), "ruins: other maps are not ruins")
+	check(FloorMap.use_card(c, 20) and one == [FloorMap.BOSS_SPAWN, FloorMap.walls(), FloorMap._free], "ruins: a card always gives the same floor")
+	check(not FloorMap.use_card(c, 20), "ruins: the floor being searched is kept")
+	FloorMap.use_layout(0)
+
+
+func _ruin_fault(rng: RandomNumberGenerator, stage: int) -> String:
+	if FloorMap.SIZE.x * FloorMap.SIZE.y > FloorMap.MAX_SCREENS * 720.0 * 1280.0:
+		return "larger than six screens"
+	for d in 16:
+		if not FloorMap.is_free(FloorMap.START_SPOT + Vector2.from_angle(TAU * d / 16.0) * 60.0):
+			return "something stands on the start"
+	if not FloorMap.is_free(FloorMap.BOSS_SPAWN) or FloorMap.BOSS_SPAWN.distance_to(FloorMap.START_SPOT) < FloorMap.SIZE.y * 0.4:
+		return "boss spot %s" % FloorMap.BOSS_SPAWN
+	var zones := 0
+	var targets: Array[Vector2] = [FloorMap.BOSS_SPAWN]
+	for i in FloorMap.ROOMS.size():
+		if FloorMap.ROOM_WEIGHTS[i] > 0:
+			zones += 1
+			targets.append(FloorMap.random_spot(i, rng))
+			targets.append(FloorMap.hiding_spot(i, rng))
+	if zones < 12:
+		return "only %d zones can be reached" % zones
+	for t in targets:
+		if not FloorMap.is_free(t):
+			return "zombie spot %s is not free" % t
+		var at := FloorMap.START_SPOT
+		for w in FloorMap.path(at, t):
+			var steps := int(at.distance_to(w) / 8.0) + 1
+			for k in steps + 1:
+				if not FloorMap.passable(at.lerp(w, float(k) / steps)):
+					return "no clear walk to %s" % t
+			at = w
+		if at.distance_to(t) > 1.0:
+			return "path stops short of %s" % t
+	var fl: Array = RuinMap._pieces
+	for i in fl.size():
+		for j in i:
+			for q in Geometry2D.intersect_polygons(fl[i], fl[j]):
+				if q.size() > 2:
+					return "pieces %d and %d overlap" % [i, j]
+	for q in RuinMap.spec["props"]:
+		if q["b"] < 20.0:
+			continue
+		for w in FloorMap.walls():
+			if (q["p"] as Vector2).distance_to(Geometry2D.get_closest_point_to_segment(q["p"], w[0], w[1])) < 20.0:
+				return "%s stands in a wall" % q["m"]
+	for hz in ["flood", "fire", "blackout"]:
+		FloorMap.force_hazard(hz, stage)
+		if FloorMap.in_fire(FloorMap.START_SPOT) or FloorMap.in_water(FloorMap.START_SPOT) or FloorMap.in_fire(FloorMap.BOSS_SPAWN):
+			return "%s on the start or boss spot" % hz
+	return ""
+
+
+## The deck: 100 floors dealt a few times over. The way a building came
+## down, what it was, its ground and its light stay away for a while, and a
+## floor being searched keeps its map.
 func _test_map_deck() -> void:
 	MapDeck.persist = false
 	MapDeck._loaded = true
+	var nights := 0
 	for run in 20:
 		MapDeck.recent = []
 		MapDeck.last_stage = -1
@@ -413,23 +504,19 @@ func _test_map_deck() -> void:
 			if MapDeck.deal(st, r) != c:
 				check(false, "deck: stage %d keeps its map" % st)
 				return
-			var info := MapDeck.info(c["id"])
-			var below := st > FloorMap.GROW_UNTIL
-			if not info["below" if below else "above"]:
-				check(false, "deck: %s dealt on stage %d" % [c["id"], st])
+			if not MapDeck._valid(c) or not MapLook.LIGHT.has(c["light"]) or (c["light"] == "lamps") != (st > FloorMap.GROW_UNTIL):
+				check(false, "deck: card %s on stage %d" % [c, st])
 				return
-			if c["id"] in seen.slice(maxi(seen.size() - (4 if below else MapDeck.KEEP), 0)):
-				check(false, "deck: %s came back too soon (stage %d)" % [c["id"], st])
-				return
-			if not seen.is_empty():
-				var p := MapDeck.info(seen.back())
-				if p["family"] == info["family"] or (not below and p["front"] == info["front"]):
-					check(false, "deck: %s after %s (stage %d)" % [c["id"], seen.back(), st])
-					return
-			if not c["look"] in MapLook.LOOKS or not MapLook.LIGHT.has(c["light"]):
-				check(false, "deck: look of %s" % c["id"])
-				return
-			seen.append(c["id"])
+			for rule in [["shape", MapDeck.KEEP_SHAPE], ["kind", MapDeck.KEEP_KIND], ["site", 2], ["light", 1 if st <= FloorMap.GROW_UNTIL else 0]]:
+				for q in seen.slice(maxi(seen.size() - int(rule[1]), 0)):
+					if q[rule[0]] == c[rule[0]]:
+						check(false, "deck: %s %s came back too soon (stage %d)" % [rule[0], c[rule[0]], st])
+						return
+			seen.append(c)
+			nights += int(c["light"] == MapDeck.NIGHT)
+	var share := nights / (20.0 * FloorMap.GROW_UNTIL)
+	check(share > 0.27 and share < 0.4, "deck: about one floor in three is at night (%.2f)" % share)
+	print("  deck: %.0f%% of floors above ground at night" % (share * 100.0))
 	check(true, "deck: 20 runs to stage 100, no map kind comes back soon")
 	for id in MapDeck.ids():
 		for l in MapDeck.info(id)["looks"]:

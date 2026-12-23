@@ -517,6 +517,7 @@ func _build_floor() -> void:
 	world.add_child(_floor_root)
 	world.move_child(_floor_root, 0)
 	_rooms.clear()
+	_drum_lights.clear()
 	_wall_rim = StandardMaterial3D.new()
 	_wall_rim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_wall_rim.albedo_color = Color("6c6c70")
@@ -527,6 +528,12 @@ func _build_floor() -> void:
 		_wall_rim.albedo_color = MapLook.color("rim")
 		_wall_top.albedo_color = MapLook.color("wall")
 		_apply_light()
+	if RuinMap.active():
+		for i in FloorMap.ROOMS.size():
+			_rooms.append({"mats": [], "lit": 0.2, "level": 0.0})
+		RuinView.new(self).build()
+		_build_hazards()
+		return
 	var textures := {}
 	for i in FloorMap.ROOMS.size():
 		var kind: String = FloorMap.FLOORS[i]
@@ -1161,6 +1168,71 @@ func _flat(rects: Array, y: float, mat: Material, tile := 1.0) -> MeshInstance3D
 	return mi
 
 
+## Flames: small additive flakes rising and fading.
+func _flames(at: Vector3, box: Vector3, amount: int, k: float) -> void:
+	var fl := CPUParticles3D.new()
+	fl.amount = amount
+	fl.lifetime = 1.0
+	fl.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	fl.emission_box_extents = box
+	fl.direction = Vector3.UP
+	fl.spread = 12.0
+	fl.gravity = Vector3(0, 0.6, 0)
+	fl.initial_velocity_min = 0.4
+	fl.initial_velocity_max = 0.9
+	fl.scale_amount_min = 0.6
+	fl.scale_amount_max = 1.2
+	var curve := Curve.new()
+	curve.add_point(Vector2(0, 0.4))
+	curve.add_point(Vector2(0.3, 1.0))
+	curve.add_point(Vector2(1, 0.0))
+	fl.scale_amount_curve = curve
+	var grad := Gradient.new()
+	grad.set_color(0, Color(1.0, 0.85, 0.4, 1.0))
+	grad.set_color(1, Color(0.9, 0.08, 0.05, 0.0))
+	fl.color_ramp = grad
+	var q := QuadMesh.new()
+	q.size = Vector2(0.4, 0.6) * k
+	var fm := StandardMaterial3D.new()
+	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fm.vertex_color_use_as_albedo = true
+	fm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	fm.albedo_texture = _radial_texture()
+	q.material = fm
+	fl.mesh = q
+	fl.position = at
+	fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_floor_root.add_child(fl)
+
+
+## Lights of the drums burning on a night floor.
+var _drum_lights: Array[OmniLight3D] = []
+
+
+func add_drum_fire(at: Vector3) -> void:
+	_flames(at, Vector3(0.12, 0.05, 0.12), 14, 0.9)
+	# A few lights without shadows, small enough not to overlap much.
+	var l := OmniLight3D.new()
+	l.light_color = Color("ffa850")
+	l.light_energy = 1.7
+	l.omni_range = 4.4
+	l.omni_attenuation = 1.3
+	l.position = at + Vector3(0, 1.5, 0)
+	_floor_root.add_child(l)
+	_drum_lights.append(l)
+
+
+func _sync_drums() -> void:
+	for i in _drum_lights.size():
+		_drum_lights[i].light_energy = 1.7 + 0.22 * sin(_time * 9.0 + i * 2.1) + 0.16 * sin(_time * 23.0 + i)
+
+
+func night() -> bool:
+	return FloorMap.LIGHT == "moon"
+
+
 func _build_hazards() -> void:
 	_fire_mats.clear()
 	_lamp_mat = null
@@ -1186,7 +1258,10 @@ func _build_hazards() -> void:
 		_water_mat.normal_enabled = true
 		_water_mat.normal_texture = nt
 		_water_mat.normal_scale = 0.6
-		_flat(FloorMap.WATER, 0.03, _water_mat, 2.5)
+		if RuinMap.active():
+			RuinView.puddles(self, _water_mat)
+		else:
+			_flat(FloorMap.WATER, 0.03, _water_mat, 2.5)
 	if not FloorMap.FIRES.is_empty():
 		var glow := _radial_texture()
 		for r in FloorMap.FIRES:
@@ -1203,44 +1278,8 @@ func _build_hazards() -> void:
 				var rr: Rect2 = r.grow(40.0) if layer == 0 else r.grow(-r.size.x * 0.15)
 				_flat([rr], 0.04 + 0.01 * layer, m, 0.0)
 				_fire_mats.append(m)
-			# Flames: small additive flakes rising and fading.
-			var fl := CPUParticles3D.new()
-			fl.amount = 26
-			fl.lifetime = 1.0
-			fl.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-			var c := ground(r.get_center())
 			var half := (ground(r.end) - ground(r.position)).abs() / 2.0
-			fl.emission_box_extents = Vector3(half.x * 0.8, 0.02, half.z * 0.8)
-			fl.direction = Vector3.UP
-			fl.spread = 12.0
-			fl.gravity = Vector3(0, 0.6, 0)
-			fl.initial_velocity_min = 0.4
-			fl.initial_velocity_max = 0.9
-			fl.scale_amount_min = 0.6
-			fl.scale_amount_max = 1.2
-			var curve := Curve.new()
-			curve.add_point(Vector2(0, 0.4))
-			curve.add_point(Vector2(0.3, 1.0))
-			curve.add_point(Vector2(1, 0.0))
-			fl.scale_amount_curve = curve
-			var grad := Gradient.new()
-			grad.set_color(0, Color(1.0, 0.85, 0.4, 1.0))
-			grad.set_color(1, Color(0.9, 0.08, 0.05, 0.0))
-			fl.color_ramp = grad
-			var q := QuadMesh.new()
-			q.size = Vector2(0.4, 0.6)
-			var fm := StandardMaterial3D.new()
-			fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			fm.vertex_color_use_as_albedo = true
-			fm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-			fm.albedo_texture = glow
-			q.material = fm
-			fl.mesh = q
-			fl.position = c + Vector3(0, 0.05, 0)
-			fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			_floor_root.add_child(fl)
+			_flames(ground(r.get_center()) + Vector3(0, 0.05, 0), Vector3(half.x * 0.8, 0.02, half.z * 0.8), 26, 1.0)
 		# Charred floor under each fire.
 		var soot := StandardMaterial3D.new()
 		soot.albedo_color = Color(0.03, 0.03, 0.03, 0.55)
@@ -1296,6 +1335,7 @@ func rebuild_floor() -> void:
 ## Rooms ahead light up as the stage's kills come in; a new stage is a
 ## new, dark floor (the survivor's own room keeps a dim light).
 func _sync_rooms(delta: float) -> void:
+	_sync_drums()
 	if _day:
 		_sync_rooms_day(delta)
 		return
@@ -2466,10 +2506,14 @@ func _sync_hero(delta: float) -> void:
 	_update_beam(hero3d.position + fwd * 0.1, yaw)
 	# Hiding: flashlight off.
 	var dark := battle.hiding()
-	_flash.visible = not dark and not _day
-	_halo.visible = not _day
+	var lamp := not _day or night()
+	_flash.visible = not dark and lamp
+	# By moonlight the lamp needs no shadow map of its own.
+	_flash.shadow_enabled = not _day
+	_halo.visible = lamp
+	_halo.light_energy = 0.7 if night() else 2.2
 	if _beam:
-		_beam.visible = not dark and not _day
+		_beam.visible = not dark and lamp
 	_sync_shot_fx(delta)
 	_point_gun(yaw)
 	if h.hp_ratio < _last_hp - 0.001:
