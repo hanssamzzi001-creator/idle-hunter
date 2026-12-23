@@ -105,8 +105,10 @@ func _draw() -> void:
 	if Battle.use_3d:
 		if broken:
 			_draw_bar(Color("e5534b"), 1.0 - _rebuild_timer / Balance.WALL_REBUILD_SEC, "재건 중")
-		else:
-			_draw_bar(Color("c8c8cc") if Battle.use_3d else Color("4f8cff"), hp / max_hp, "")
+		elif hp < max_hp * 0.999:
+			# 에너지 실드: a bar only while it is worn down, in the shield's colour
+			# (a full bar floating over an invisible shield read as clutter).
+			_draw_bar(Color("ffa02e") if level < 20 else Color("4fd8ff"), hp / max_hp, "")
 		return
 	if broken:
 		for i in 9:
