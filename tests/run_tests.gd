@@ -20,6 +20,7 @@ func _initialize() -> void:
 	_test_ambush()
 	_test_layouts()
 	_test_ruins()
+	_test_walkers()
 	_test_map_deck()
 	_test_gun_grades()
 	_test_gun_parts()
@@ -489,6 +490,45 @@ func _ruin_fault(rng: RandomNumberGenerator, stage: int) -> String:
 		if FloorMap.in_fire(FloorMap.START_SPOT) or FloorMap.in_water(FloorMap.START_SPOT) or FloorMap.in_fire(FloorMap.BOSS_SPAWN):
 			return "%s on the start or boss spot" % hz
 	return ""
+
+
+## Walkers get where they are going by the rule zombies follow in Battle
+## (toward the first point, the second within 6 px of it). A boss once swung
+## between two cells for ever on ruin 29433 (bug hunt, 2026-12-23).
+func _test_walkers() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12
+	var kinds: Array = RuinMap.KINDS.keys()
+	var cards: Array = [[{"id": MapDeck.RUIN, "shape": "pancake", "kind": "police", "site": "road", "salt": 29433, "look": "", "light": "noon"}, 55]]
+	for i in 60:
+		cards.append([{"id": MapDeck.RUIN, "shape": RuinMap.SHAPES[i % RuinMap.SHAPES.size()], "kind": kinds[i % kinds.size()],
+				"site": RuinMap.SITES[i % RuinMap.SITES.size()], "salt": i * 7919, "look": "", "light": "noon"}, [10, 30, 50, 70][i % 4]])
+	var walks := 0
+	var lost := 0
+	for c in cards:
+		FloorMap.use_card(c[0], c[1])
+		var from: Array[Vector2] = [FloorMap.BOSS_SPAWN]
+		for i in FloorMap.ROOMS.size():
+			if FloorMap.ROOM_WEIGHTS[i] > 0 and rng.randf() < 0.4:
+				# Pushed about by the crowd, also a little into things.
+				from.append(FloorMap.random_spot(i, rng) + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.0, 25.0))
+		for p in from:
+			walks += 1
+			if not _walks_to(p, FloorMap.START_SPOT, rng.randf_range(1.0, 6.0)):
+				lost += 1
+				print("  lost: %s from %s" % [FloorMap.key, p])
+	check(lost == 0, "ruins: %d of %d walkers never reached the survivor" % [lost, walks])
+	FloorMap.use_layout(0)
+
+
+func _walks_to(p: Vector2, dest: Vector2, step: float) -> bool:
+	for i in int(9000.0 / step):
+		var way := FloorMap.path(p, dest)
+		var goal := way[1] if way.size() > 1 and p.distance_to(way[0]) < 6.0 else way[0]
+		if way.size() == 1 and p.distance_to(goal) <= 47.0:
+			return true
+		p = p.move_toward(goal, step)
+	return false
 
 
 ## The deck: 100 floors dealt a few times over. The way a building came

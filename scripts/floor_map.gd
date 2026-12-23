@@ -1208,7 +1208,7 @@ static func path(from: Vector2, to: Vector2) -> Array[Vector2]:
 	if _grid_clear(from, to):
 		out.append(to)
 		return out
-	var a := _nearest_free_cell(_cell(from))
+	var a := _entry_cell(from)
 	var b := _nearest_free_cell(_cell(to))
 	var key := Vector4i(a.x, a.y, b.x, b.y)
 	var pts: Array
@@ -1227,11 +1227,40 @@ static func path(from: Vector2, to: Vector2) -> Array[Vector2]:
 	var start := 0
 	while start + 1 < pts.size() and _grid_clear(from, pts[start + 1]):
 		start += 1
+	# The path starts at the middle of the cell. From elsewhere in it (or from
+	# a blocked one) the first corner may be behind something: go to the middle
+	# first, or the walker steps into a blocked cell, is sent back and never
+	# gets on (a boss stood still for hours, 2026-12-23).
+	if start == 0 and not pts.is_empty() and not _grid_clear(from, pts[0]):
+		out.append((Vector2(a) + Vector2(0.5, 0.5)) * CELL)
 	for i in range(start, pts.size()):
 		out.append(pts[i])
 	if out.is_empty() or out.back().distance_to(to) > 1.0:
 		out.append(to)
+	# Walkers turn to the next point within 6 px of one. Name this one twice
+	# while the next is not in the clear, so that they go all the way.
+	var off := from.distance_to(out[0])
+	if out.size() > 1 and off < 6.5 and off > 0.5 and not _grid_clear(from, out[1]):
+		out.insert(0, out[0])
 	return out
+
+
+## The free cell a walker sets out from: its own, or from a blocked one the
+## closest that no wall stands in front of.
+static func _entry_cell(p: Vector2) -> Vector2i:
+	var c := _cell(p)
+	if _cell_free(c):
+		return c
+	var best := Vector2i(-1, -1)
+	var best_d := INF
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			var n := c + Vector2i(dx, dy)
+			var m := (Vector2(n) + Vector2(0.5, 0.5)) * CELL
+			if _cell_free(n) and p.distance_to(m) < best_d and line_clear(p, m):
+				best_d = p.distance_to(m)
+				best = n
+	return best if best_d < INF else _nearest_free_cell(c)
 
 
 ## Keep only the corners of a grid path (string pulling).
