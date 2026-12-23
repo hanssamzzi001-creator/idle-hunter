@@ -1768,6 +1768,8 @@ func _lured(z: Zombie) -> bool:
 ## Seconds the survivor must stand still before the 진지 opens where he is.
 const FOLLOW_SETTLE := 0.8
 const DRONE_SPEED := 420.0
+## Drones keep at least this far apart (px).
+const DRONE_GAP := 50.0
 var _still := 0.0
 var _trail: Array[Vector2] = []
 var _zap_cd := 0.0
@@ -1782,6 +1784,41 @@ func _drone_fit(p: Vector2, home: Vector2) -> Vector2:
 		if _drone_clear(q) and FloorMap.line_clear(home, q):
 			return q
 	return home
+
+
+## Where a drone with formation offset off flies beside the survivor: its own
+## slot if clear, else the slot swung round or pulled in, never on top of a
+## drone already placed (slots pulled in by a wall can meet).
+func _drone_slot(off: Vector2, taken: Array[Vector2]) -> Vector2:
+	var h := hero.position
+	var first := Vector2.INF
+	for ang in [0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, PI]:
+		for k in [1.0, 0.75, 0.5]:
+			var q: Vector2 = h + off.rotated(ang) * k
+			if not _drone_clear(q) or not FloorMap.line_clear(h, q):
+				continue
+			if first == Vector2.INF:
+				first = q
+			var free := true
+			for t in taken:
+				if t.distance_to(q) < DRONE_GAP:
+					free = false
+					break
+			if free:
+				return q
+	# Too tight round him (a corridor): line up behind him on his trail.
+	for i in range(_trail.size() - 1, -1, -1):
+		var t := _trail[i]
+		if t.distance_to(h) < 30.0 or not FloorMap.line_clear(h, t) or not _drone_clear(t):
+			continue
+		var free := true
+		for o in taken:
+			if o.distance_to(t) < DRONE_GAP:
+				free = false
+				break
+		if free:
+			return t
+	return first if first != Vector2.INF else h
 
 
 ## Room for a drone at p: open floor with no wall or piece of rubble within
@@ -1807,8 +1844,10 @@ func _process_follow(delta: float) -> void:
 		_trail.append(hero.position)
 		if _trail.size() > 40:
 			_trail.pop_front()
+	var goals: Array[Vector2] = []
 	for tu in turrets:
-		var want := _drone_fit(hero.position + Vector2(tu.get_meta("off", Vector2.ZERO)), hero.position)
+		var want := _drone_slot(Vector2(tu.get_meta("off", Vector2.ZERO)), goals)
+		goals.append(want)
 		var goal := want
 		if not FloorMap.line_clear(tu.position, want):
 			# Lost sight of its slot round a corner: follow the survivor's path.
@@ -1826,9 +1865,27 @@ func _process_follow(delta: float) -> void:
 				_dc_cross += 1
 		if _drone_check:
 			_dc_n += 1
-			if not FloorMap.walkable(tu.position):
+			# Walls only: rubble under a hovering drone is fine.
+			if not FloorMap._open(tu.position):
 				_dc_bad += 1
-				print("DRONEWALL t=%.1f drone=%s hero=%s" % [Time.get_ticks_msec() / 1000.0, tu.position.round(), hero.position.round()])
+				print("DRONEWALL f=%d drone=%s hero=%s" % [Engine.get_process_frames(), tu.position.round(), hero.position.round()])
+	# On the way to their slots drones can bunch up: nudge them apart.
+	for i in turrets.size():
+		for j in range(i + 1, turrets.size()):
+			var ta: Turret = turrets[i]
+			var tb: Turret = turrets[j]
+			var gap := tb.position - ta.position
+			var dist := gap.length()
+			if dist >= DRONE_GAP * 0.8:
+				continue
+			var dir := gap / dist if dist > 0.5 else Vector2.RIGHT.rotated(float(i) * 2.1)
+			var push := dir * (DRONE_GAP * 0.8 - dist) * minf(delta * 10.0, 1.0) * 0.5
+			var qa := ta.position - push
+			var qb := tb.position + push
+			if _drone_clear(qa) and FloorMap.line_clear(ta.position, qa):
+				ta.position = qa
+			if _drone_clear(qb) and FloorMap.line_clear(tb.position, qb):
+				tb.position = qb
 	if _drone_check:
 		_dc_t += delta
 		if _dc_t >= 1.0:
@@ -1934,6 +1991,8 @@ func _process_zap(delta: float) -> void:
 		return
 	_zap_cd = Balance.ZAP_EVERY
 	drone_ability.emit("zap", _drone_from(at), at)
+	if _drone_check:
+		print("ABILITY %s frame=%d" % ["zap", Engine.get_process_frames()])
 	var dmg := _hero_dps() * Balance.wire_ratio(lv) * Balance.ZAP_SLOW_SEC
 	for z in _zombies():
 		if z.alive and z.position.distance_to(at) <= Balance.ZAP_RADIUS:
@@ -1964,6 +2023,8 @@ func _process_missiles(delta: float) -> void:
 	_missile_cd = Balance.missile_every(GameState.formation)
 	_missiles.append({"to": at, "t": 0.0})
 	drone_ability.emit("missile", _drone_from(at), at)
+	if _drone_check:
+		print("ABILITY %s frame=%d" % ["missile", Engine.get_process_frames()])
 
 
 ## Zone themes: water slows, fire burns (see FloorMap hazards).

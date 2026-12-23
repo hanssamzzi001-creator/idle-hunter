@@ -1735,7 +1735,7 @@ func _on_drone_ability(kind: String, from: Vector2, to: Vector2) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world.add_child(mi)
 		_drone_fx.append({"kind": "zap", "a": a, "b": b, "t": 0.0, "node": mi, "seed": randi()})
-		_flash_at(ground(to), Color("7fd0ff"), 5.0, 4.5, 0.35)
+		_flash_at(ground(to), Color("7fd0ff"), 1.6, 3.0, 0.25)
 	elif kind == "missile":
 		var root := Node3D.new()
 		var body := MeshInstance3D.new()
@@ -1776,6 +1776,7 @@ func _on_drone_ability(kind: String, from: Vector2, to: Vector2) -> void:
 		flame.material_override = _fx_mat(Color("ffb050"))
 		flame.position.z = 0.28
 		root.add_child(flame)
+		root.scale = Vector3.ONE * 0.7
 		world.add_child(root)
 		root.position = a
 		_drone_fx.append({"kind": "missile", "a": a, "b": ground(to) + Vector3(0, 0.15, 0), "t": 0.0, "node": root, "puff": 0.0})
@@ -1805,33 +1806,33 @@ func _sync_drone_fx(delta: float) -> void:
 					node.look_at(p + dir, Vector3.UP)
 				fx["puff"] = float(fx["puff"]) - delta
 				if float(fx["puff"]) <= 0.0:
-					fx["puff"] = 0.035
+					fx["puff"] = 0.05
 					_smoke_puff(p - dir.normalized() * 0.3)
 				if k >= 1.0:
 					node.queue_free()
 					_drone_fx.erase(fx)
 			"puff":
-				var life := 0.6
+				var life := 0.45
 				if t >= life:
 					node.queue_free()
 					_drone_fx.erase(fx)
 					continue
-				node.scale = Vector3.ONE * (1.0 + t * 3.0)
+				node.scale = Vector3.ONE * (1.0 + t * 2.5)
 				node.position.y += delta * 0.4
-				((node as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.a = 0.55 * (1.0 - t / life)
+				((node as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.a = 0.4 * (1.0 - t / life)
 
 
 func _smoke_puff(at: Vector3) -> void:
 	var mi := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 0.08
-	sm.height = 0.16
-	sm.radial_segments = 6
-	sm.rings = 3
+	sm.radius = 0.05
+	sm.height = 0.1
+	sm.radial_segments = 10
+	sm.rings = 4
 	mi.mesh = sm
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = Color(0.85, 0.83, 0.8, 0.55)
+	m.albedo_color = Color(0.7, 0.68, 0.64, 0.4)
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1855,18 +1856,18 @@ func _draw_bolt(mi: MeshInstance3D, a: Vector3, b: Vector3, fade: float, seed_n:
 		var k := float(i) / n
 		pts.append(a.lerp(b, k) + side * rng.randf_range(-0.28, 0.28) + Vector3(0, rng.randf_range(-0.15, 0.15), 0))
 	pts.append(b)
-	_ribbon(im, pts, 0.09, Color(ZAP_COLOR, fade))
-	_ribbon(im, pts, 0.03, Color(1, 1, 1, fade))
+	_ribbon(im, pts, 0.05, Color(ZAP_COLOR, fade * 0.7))
+	_ribbon(im, pts, 0.016, Color(1, 1, 1, fade))
 	# Crackle on the ground round the hit.
 	var g := b - Vector3(0, 0.55, 0)
 	for j in 6:
 		var ang := rng.randf() * TAU
-		var r := rng.randf_range(0.6, 1.3)
+		var r := rng.randf_range(0.5, 1.0)
 		var q: Array[Vector3] = [g + Vector3(0, 0.1, 0)]
 		for s in 3:
 			var kk := float(s + 1) / 3.0
 			q.append(g + Vector3(cos(ang) * r * kk + rng.randf_range(-0.15, 0.15), 0.1, sin(ang) * r * kk + rng.randf_range(-0.15, 0.15)))
-		_ribbon(im, q, 0.05, Color(ZAP_COLOR, fade * 0.9))
+		_ribbon(im, q, 0.022, Color(ZAP_COLOR, fade * 0.8))
 	im.surface_end()
 
 
