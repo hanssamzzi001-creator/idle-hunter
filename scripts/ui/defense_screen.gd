@@ -52,6 +52,37 @@ func _add_card(key: String, pos: Vector2) -> void:
 	pv.add_theme_stylebox_override("panel", UiKit.box(Color("4a4237"), 14, 0))
 	UiKit.place(pv, Vector2(14, 14), PREVIEW)
 	b.add_child(pv)
+	var pieces := _fill_preview(key, pv)
+	var lock := TextureRect.new()
+	lock.texture = UiKit.icon("lock", 54)
+	lock.position = Vector2(14 + PREVIEW.x / 2.0 - 27, 14 + PREVIEW.y / 2.0 - 27)
+	lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(lock)
+	var name := UiKit.label(str(Balance.FORMATIONS[key]["name"]), 26)
+	name.position = Vector2(22, 168)
+	b.add_child(name)
+	var tip := UiKit.label("", 18, UiKit.DIM)
+	tip.position = Vector2(22, 206)
+	b.add_child(tip)
+	var tag := UiKit.label("사용 중", 17)
+	tag.add_theme_stylebox_override("normal", UiKit.box(UiKit.ACCENT, 15, 0))
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	UiKit.place(tag, Vector2(CARD.x - 100, 172), Vector2(84, 30))
+	b.add_child(tag)
+	UiKit.add_tip(b, str(Balance.FORMATIONS[key]["tip"]))
+	_cards[key] = {"button": b, "preview": pv, "drones": _drones_now(), "pieces": pieces, "name": name, "tip": tip, "tag": tag, "lock": lock}
+
+
+static func _drones_now() -> int:
+	return Balance.drone_count(maxi(int(GameState.defenses.get("turret", 0)), 1))
+
+
+## The formation's little map: shields where they stand, the drones the
+## current drone grade flies, and the survivor. Redrawn when that count grows.
+func _fill_preview(key: String, pv: Panel) -> Array:
+	for old in pv.get_children():
+		old.queue_free()
 	var pieces: Array = []
 	var cells: Dictionary = Balance.formation_cells(key)
 	# Lay the pieces out where they really stand in battle (arcs around the
@@ -67,7 +98,7 @@ func _add_card(key: String, pos: Vector2) -> void:
 		spots[c] = Balance.camp_spot(key, c)
 		kinds[c] = str(cells[c])
 	# Drones: as many as the current drone grade flies, in this formation's slots.
-	for i in Balance.drone_count(maxi(int(GameState.defenses.get("turret", 0)), 1)):
+	for i in _drones_now():
 		var d := "drone%d" % i
 		spots[d] = {"pos": Balance.drone_spot(key, i), "face": 0.0}
 		kinds[d] = "turret"
@@ -88,25 +119,7 @@ func _add_card(key: String, pos: Vector2) -> void:
 			art.rotation = float(spots[c]["face"])
 		pv.add_child(art)
 		pieces.append(art)
-	var lock := TextureRect.new()
-	lock.texture = UiKit.icon("lock", 54)
-	lock.position = Vector2(14 + PREVIEW.x / 2.0 - 27, 14 + PREVIEW.y / 2.0 - 27)
-	lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(lock)
-	var name := UiKit.label(str(Balance.FORMATIONS[key]["name"]), 26)
-	name.position = Vector2(22, 168)
-	b.add_child(name)
-	var tip := UiKit.label("", 18, UiKit.DIM)
-	tip.position = Vector2(22, 206)
-	b.add_child(tip)
-	var tag := UiKit.label("사용 중", 17)
-	tag.add_theme_stylebox_override("normal", UiKit.box(UiKit.ACCENT, 15, 0))
-	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	UiKit.place(tag, Vector2(CARD.x - 100, 172), Vector2(84, 30))
-	b.add_child(tag)
-	UiKit.add_tip(b, str(Balance.FORMATIONS[key]["tip"]))
-	_cards[key] = {"button": b, "pieces": pieces, "name": name, "tip": tip, "tag": tag, "lock": lock}
+	return pieces
 
 
 func _add_row(key: String, pos: Vector2) -> void:
@@ -149,6 +162,9 @@ func refresh() -> void:
 	var gs := GameState
 	for key in _cards:
 		var c: Dictionary = _cards[key]
+		if int(c["drones"]) != _drones_now():
+			c["drones"] = _drones_now()
+			c["pieces"] = _fill_preview(key, c["preview"])
 		var open: bool = gs.formation_unlocked(key)
 		var sel: bool = gs.formation == key
 		var b: Button = c["button"]
