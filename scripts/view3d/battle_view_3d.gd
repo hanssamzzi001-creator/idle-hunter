@@ -3010,7 +3010,12 @@ func _sync_shields() -> void:
 		fwd = fwd.normalized()
 		var side := Vector3.UP.cross(fwd)
 		var k := c.height / 1.8
-		var sc: Vector3 = mi.global_basis.get_scale()
+		# Its size is read once: read back every frame through the zombie's
+		# uneven body scale (1.1, 1, 1.1), the error grew each frame until
+		# the shield was a line across the screen.
+		if e.size() < 4:
+			e.append(mi.global_basis.get_scale())
+		var sc: Vector3 = e[3]
 		if sc.x < 0.001:
 			continue
 		# Box thin along x: x = forward, y = up, z = across.
