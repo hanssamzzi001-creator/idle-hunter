@@ -1215,18 +1215,18 @@ func add_drum_fire(at: Vector3) -> void:
 	_flames(at, Vector3(0.12, 0.05, 0.12), 14, 0.9)
 	# A few lights without shadows, small enough not to overlap much.
 	var l := OmniLight3D.new()
-	l.light_color = Color("ff9a48")
-	l.light_energy = 2.6
-	l.omni_range = 4.6
-	l.omni_attenuation = 1.2
-	l.position = at + Vector3(0, 0.7, 0)
+	l.light_color = Color("ffa850")
+	l.light_energy = 1.7
+	l.omni_range = 4.4
+	l.omni_attenuation = 1.3
+	l.position = at + Vector3(0, 1.5, 0)
 	_floor_root.add_child(l)
 	_drum_lights.append(l)
 
 
 func _sync_drums() -> void:
 	for i in _drum_lights.size():
-		_drum_lights[i].light_energy = 2.6 + 0.35 * sin(_time * 9.0 + i * 2.1) + 0.25 * sin(_time * 23.0 + i)
+		_drum_lights[i].light_energy = 1.7 + 0.22 * sin(_time * 9.0 + i * 2.1) + 0.16 * sin(_time * 23.0 + i)
 
 
 func night() -> bool:
