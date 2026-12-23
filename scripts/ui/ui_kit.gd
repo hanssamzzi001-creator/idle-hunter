@@ -270,7 +270,9 @@ static func defense_stat(key: String, lv: int) -> String:
 		"wall":
 			return "내구 %d%%" % roundi(Balance.wall_hp_ratio(show) * Balance.WALL_PIECE_HP * 100.0)
 		"turret":
-			return "화력 %d%%" % roundi(Balance.turret_ratio(show) * 100.0)
+			var gs := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("GameState")
+			var form: String = str(gs.formation) if gs else "front"
+			return "화력 %d%%" % roundi(Balance.turret_ratio(show) * Balance.formation_count(form, "turret") * 100.0)
 		"mine":
 			return "폭발 x%.1f" % Balance.mine_mult(show)
 		"wire":
