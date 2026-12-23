@@ -65,8 +65,11 @@ func _draw() -> void:
 		# Ruins: the walls and rubble themselves, not a grid of rooms.
 		var o := _rect(Rect2(Vector2.ZERO, Vector2.ONE)).position
 		var k := _rect(Rect2(Vector2.ZERO, FloorMap.SIZE)).size / FloorMap.SIZE
+		# Drawn at full size and scaled down: shrunk points lie too close together to fill.
+		draw_set_transform(o, 0.0, k)
 		for f in RuinMap.spec["floors"]:
-			draw_colored_polygon(Transform2D(0.0, k, 0.0, o) * (f["pts"] as PackedVector2Array), Color(0.42, 0.42, 0.45, 0.9))
+			draw_colored_polygon(f["pts"], Color(0.42, 0.42, 0.45, 0.9))
+		draw_set_transform(Vector2.ZERO)
 		for h in RuinMap.spec["heaps"]:
 			draw_circle(o + (h["c"] as Vector2) * k, (h["r"] as Vector2).length() * 0.55 * k.x, Color(0.3, 0.29, 0.28, 0.9))
 		for w in RuinMap.spec["walls"]:
