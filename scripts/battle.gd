@@ -1828,6 +1828,7 @@ func _process_follow(delta: float) -> void:
 			_dc_n += 1
 			if not FloorMap.walkable(tu.position):
 				_dc_bad += 1
+				print("DRONEWALL t=%.1f drone=%s hero=%s" % [Time.get_ticks_msec() / 1000.0, tu.position.round(), hero.position.round()])
 	if _drone_check:
 		_dc_t += delta
 		if _dc_t >= 1.0:
