@@ -491,6 +491,7 @@ func _ruin_fault(rng: RandomNumberGenerator, stage: int) -> String:
 func _test_map_deck() -> void:
 	MapDeck.persist = false
 	MapDeck._loaded = true
+	var nights := 0
 	for run in 20:
 		MapDeck.recent = []
 		MapDeck.last_stage = -1
@@ -512,6 +513,10 @@ func _test_map_deck() -> void:
 						check(false, "deck: %s %s came back too soon (stage %d)" % [rule[0], c[rule[0]], st])
 						return
 			seen.append(c)
+			nights += int(c["light"] == MapDeck.NIGHT)
+	var share := nights / (20.0 * FloorMap.GROW_UNTIL)
+	check(share > 0.27 and share < 0.4, "deck: about one floor in three is at night (%.2f)" % share)
+	print("  deck: %.0f%% of floors above ground at night" % (share * 100.0))
 	check(true, "deck: 20 runs to stage 100, no map kind comes back soon")
 	for id in MapDeck.ids():
 		for l in MapDeck.info(id)["looks"]:

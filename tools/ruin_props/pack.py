@@ -3,8 +3,9 @@ import numpy as np
 from PIL import Image
 # python3 pack.py MODELS_DIR OUT_DIR GLTFPACK  (MODELS_DIR/<name>/<name>.gltf from Poly Haven)
 M=sys.argv[1]+'/'; O=sys.argv[2]+'/'; GP=sys.argv[3]
-L=[('concrete_road_barrier_02','barrier',300),('metal_trash_can','trashcan',350),('trashbag','trashbag',260),('old_tyre','tyre',300),('wooden_crate_02','crate',300),('plastic_crate_02','pcrate',350),('Sofa_01','sofa',500),('SchoolDesk_01','schooldesk',450),('metal_office_desk','desk',450),('steel_frame_shelves_01','shelves',500),('old_bed_frame','bed',700),('drawer_cabinet','drawer',350),('wooden_bookshelf_worn','bookshelf',450),('propane_tank','tank',300),('planter_box_01','planter',300),('rusted_wheel_rim_02','rim',300),('covered_car','covered_car',900),('street_lamp_01','lamp',600),('potted_plant_04','pot',600),('metal_office_desk','_x',0)]
+L=[('concrete_road_barrier_02','barrier',300),('metal_trash_can','trashcan',350),('trashbag','trashbag',260),('old_tyre','tyre',300),('wooden_crate_02','crate',300),('plastic_crate_02','pcrate',350),('Sofa_01','sofa',500),('SchoolDesk_01','schooldesk',450),('metal_office_desk','desk',1000),('steel_frame_shelves_01','shelves',500),('old_bed_frame','bed',700),('drawer_cabinet','drawer',350),('wooden_bookshelf_worn','bookshelf',450),('propane_tank','tank',300),('planter_box_01','planter',300),('rusted_wheel_rim_02','rim',300),('covered_car','covered_car',900),('street_lamp_01','lamp',600),('potted_plant_04','pot',600),('metal_office_desk','_x',0)]
 L=[x for x in L if x[2]]
+HARD={'desk','drawer','shelves','bookshelf','crate','schooldesk'}
 def rd(f):
     b=open(f,'rb').read(); jl=struct.unpack('<I',b[12:16])[0]; j=json.loads(b[20:20+jl]); bn=b[20+jl+8:]
     def acc(i):
@@ -57,12 +58,20 @@ for k,(src,name,want) in enumerate(L):
         c=(V.max(0)+V.min(0))/2; V=V-[c[0],V[:,1].min(),c[2]]
     im=[i['uri'] for i in g['images'] if 'diff' in i['uri'].lower()][0]
     t=Image.open(M+src+'/'+im).convert('RGB').resize((T,T),Image.LANCZOS); cx,cy=k%C,k//C; atlas.paste(t,(cx*T,cy*T))
+    # Few triangles leave smooth normals bent over hard edges: use the face's own there.
+    V=V[I]; N=N[I]; U=U[I]; I=np.arange(len(I)); fn=np.cross(V[1::3]-V[0::3],V[2::3]-V[0::3]); fn/=np.linalg.norm(fn,axis=1)[:,None]+1e-9; fn=np.repeat(fn,3,0)
+    N=np.where(((N*fn).sum(1)<(1.1 if name in HARD else 0.9))[:,None],fn,N)
+    if name=='desk':
+        # The cut-down top lost its texture seams: lay the plain grey sheet over it.
+        H=V[:,1].max(); s=np.repeat((V[:,1].reshape(-1,3).min(1)>H-0.06)&(np.abs(fn[::3,1])>0.8),3); lo=V.min(0); hi=V.max(0)
+        U[s]=np.c_[0.03+0.17*(V[s,2]-lo[2])/(hi[2]-lo[2]),0.54+0.42*(V[s,0]-lo[0])/(hi[0]-lo[0])]; print('  top',s.sum()//3, 'of', len(s)//3)
+    x,I=np.unique(np.c_[V,N,U].round(5),axis=0,return_inverse=True); I=I.ravel(); V,N,U=x[:,:3],x[:,3:6],x[:,6:]
     e=2/T; U=np.clip(U,e,1-e); U=(U+[cx,cy])/[C,R_]
     pr={'attributes':{'POSITION':put(V.astype('<f4'),'VEC3',5126,34962),'NORMAL':put(N.astype('<f4'),'VEC3',5126,34962),'TEXCOORD_0':put(U.astype('<f4'),'VEC2',5126,34962)},'indices':put(I.astype('<u4'),'SCALAR',5125,34963)}
     meshes.append({'name':name,'primitives':[pr]}); nodes.append({'name':name,'mesh':len(meshes)-1})
     print(name,'tris',len(I)//3,'verts',len(V),'size',size.round(2),'uvout %.2f'%out)
 j=json.dumps({'asset':{'version':'2.0'},'buffers':[{'byteLength':len(bin_)}],'bufferViews':views,'accessors':accs,'meshes':meshes,'nodes':nodes,'scenes':[{'nodes':list(range(len(nodes)))}],'scene':0}).encode()
 j+=b' '*(-len(j)%4); bin_+=b'\0'*(-len(bin_)%4)
-D=sys.argv[1]; os.makedirs(D,exist_ok=True)
+D=O; os.makedirs(D,exist_ok=True)
 open(D+'/props.glb','wb').write(struct.pack('<III',0x46546C67,2,28+len(j)+len(bin_))+struct.pack('<II',len(j),0x4E4F534A)+j+struct.pack('<II',len(bin_),0x4E4942)+bin_)
 atlas.save(D+'/props.jpg',quality=88)

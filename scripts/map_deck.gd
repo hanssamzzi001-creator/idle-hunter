@@ -45,6 +45,11 @@ const VARIANT := {"apt": 0, "apt_tower": 1}
 ## Light over the floor: [name, sun colour, energy, height, turn, sky fill,
 ## fill energy]. Underground floors have lamps instead.
 const LIGHTS := ["noon", "morning", "sunset", "cloudy"]
+## About one floor in three is at night (이드, 2026-12-23): never two in a
+## row, and an even chance after each day.
+const NIGHT := "moon"
+const NIGHT_CHANCE := 0.5
+const NIGHT_FROM := 3
 
 static var recent: Array = []
 static var last_stage := -1
@@ -79,7 +84,7 @@ static func deal(stage: int, rng: RandomNumberGenerator) -> Dictionary:
 		"shape": _draw(RuinMap.SHAPES, "shape", KEEP_SHAPE, rng),
 		"kind": _draw(RuinMap.KINDS.keys(), "kind", KEEP_KIND, rng),
 		"site": _draw(RuinMap.SITES, "site", 2, rng),
-		"light": "lamps" if below else _draw(LIGHTS, "light", 1, rng),
+		"light": "lamps" if below else _light(stage, rng),
 	}
 	last_stage = stage
 	recent.append(last_card)
@@ -95,6 +100,13 @@ static func _draw(all: Array, key: String, keep: int, rng: RandomNumberGenerator
 	for c in recent.slice(maxi(recent.size() - keep, 0)):
 		pool.erase(c[key])
 	return pool[rng.randi() % pool.size()]
+
+
+static func _light(stage: int, rng: RandomNumberGenerator) -> String:
+	var last: String = recent.back()["light"] if not recent.is_empty() else ""
+	if stage >= NIGHT_FROM and last != NIGHT and rng.randf() < NIGHT_CHANCE:
+		return NIGHT
+	return _draw(LIGHTS, "light", 2, rng)
 
 
 static func _valid(c: Variant) -> bool:

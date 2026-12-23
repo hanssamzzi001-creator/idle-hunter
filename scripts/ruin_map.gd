@@ -111,6 +111,8 @@ static func _lay(card: Dictionary, g: float) -> void:
 				if q["p"].distance_to(Geometry2D.get_closest_point_to_segment(q["p"], w["pts"][i], w["pts"][i + 1])) < q["b"] * 0.7 + 8.0:
 					return true
 			return false))
+	spec["trees"] = spec["trees"].filter(func(q: Dictionary) -> bool:
+		return not spec["blocks"].any(func(b: Dictionary) -> bool: return q["p"].distance_to(b["c"]) < b["r"] + 105.0 * q["s"]))
 	if rng.randf() < 0.5:
 		_mirror()
 
@@ -185,7 +187,7 @@ static func clear_at(p: Vector2, r: float, floors_too := false) -> bool:
 		if p.distance_to(q["p"]) < q["box"].x * 0.5 + r:
 			return false
 	for q in spec["trees"]:
-		if p.distance_to(q["p"]) < 60.0 + r:
+		if p.distance_to(q["p"]) < 100.0 * q["s"] + r:
 			return false
 	for q in spec["drums"]:
 		if p.distance_to(q["c"]) < 30.0 + r:
@@ -764,7 +766,7 @@ static func _shape_hall() -> void:
 # --- What it stands on ------------------------------------------------------------------
 
 static func tree(p: Vector2, sc: float) -> void:
-	if not _under and clear_at(p, 24.0, false) and not _on_floor(p):
+	if not _under and clear_at(p, 70.0 * sc, false) and not _on_floor(p):
 		spec["trees"].append({"p": p, "s": sc})
 
 
@@ -885,8 +887,9 @@ static func _rim() -> void:
 		if _under:
 			spec["heaps"].append({"c": p, "r": Vector2(rr(120, 190), rr(80, 130)), "a": float(r[1]) + rr(-0.4, 0.4), "h": rr(0.8, 1.3), "block": true})
 		elif k < 0.45:
-			if clear_at(p, 40.0):
-				spec["trees"].append({"p": p, "s": rr(0.9, 1.5)})
+			var sc := rr(0.9, 1.5)
+			if clear_at(p, 75.0 * sc):
+				spec["trees"].append({"p": p, "s": sc})
 		elif k < 0.8:
 			if not _on_road(p):
 				heap(p, Vector2(rr(70, 150), rr(40, 80)), float(r[1]) + rr(-0.6, 0.6), rr(0.25, 0.6))
@@ -1115,7 +1118,9 @@ static func _build_grid(segs: Array[PackedVector2Array]) -> float:
 		if h["b"] > 0.0:
 			_stamp(free, h["p"], h["b"] + 13.0, func(p: Vector2) -> bool: return p.distance_to(h["p"]) < h["b"] + 13.0)
 	for h in spec["trees"]:
-		_stamp(free, h["p"], 28.0, func(p: Vector2) -> bool: return p.distance_to(h["p"]) < 28.0)
+		# Nobody walks under the leaves, where they could not be seen.
+		var r: float = 100.0 * h["s"]
+		_stamp(free, h["p"], r, func(p: Vector2) -> bool: return p.distance_to(h["p"]) < r)
 	F._free = free
 	# Keep only what can be reached from the start.
 	var seen := PackedByteArray()
