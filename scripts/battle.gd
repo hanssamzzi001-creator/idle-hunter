@@ -579,8 +579,10 @@ func _follow(delta: float, snap := false) -> void:
 	# closer to the survivor.
 	var m := VIEW_C * (1.0 - 1.0 / zoom)
 	want.x = clampf(want.x, -20.0 - m.x, FloorMap.SIZE.x - 700.0 + m.x)
-	# Extra room past the bottom edge so the yard clears the bottom buttons.
-	want.y = clampf(want.y, -AREA_TOP - 20.0 - m.y, FloorMap.SIZE.y - AREA_BOTTOM + 420.0 + m.y)
+	# Extra room past the bottom edge so the yard clears the bottom buttons,
+	# and past the top so the survivor stays below the guide / backpack
+	# lines under the status bar (bug sweep 12-23: hidden at the map top).
+	want.y = clampf(want.y, -AREA_TOP - 130.0 - m.y, FloorMap.SIZE.y - AREA_BOTTOM + 420.0 + m.y)
 	scroll = want if snap else scroll.lerp(want, minf(delta * 4.0, 1.0))
 	_world2d.scale = Vector2.ONE * zoom
 	_world2d.position = VIEW_C - (scroll + VIEW_C) * zoom
