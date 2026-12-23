@@ -324,6 +324,14 @@ func _new_floor() -> void:
 			"look": args[args.find("look") + 1] if "look" in args else looks[0],
 			"light": args[args.find("light") + 1] if "light" in args else ("lamps" if MapDeck.info(id)["front"] == "under" or FloorMap.basement(stage) > 0 else "noon"),
 		}, stage)
+	elif "ruin" in args:
+		# Debug: "-- ruin SHAPE KIND SITE [light NAME] [salt N]" shows one ruin.
+		var i := args.find("ruin")
+		new_map = FloorMap.use_card({
+			"id": MapDeck.RUIN, "shape": args[i + 1], "kind": args[i + 2], "site": args[i + 3], "look": "",
+			"salt": int(args[args.find("salt") + 1]) if "salt" in args else 1,
+			"light": args[args.find("light") + 1] if "light" in args else "noon",
+		}, stage)
 	else:
 		new_map = FloorMap.use_card(MapDeck.deal(stage, _rng), stage)
 	if new_map and "hazard" in args:
@@ -1982,6 +1990,13 @@ func _move_manual(delta: float) -> bool:
 	var p := hero.position
 	if FloorMap.walkable(p + step):
 		p += step
+	elif RuinMap.active():
+		# Walls stand at any angle here: slide along whatever is in the way.
+		for a in [0.45, -0.45, 0.9, -0.9, 1.3, -1.3]:
+			var side := step.rotated(a) * cos(a)
+			if FloorMap.walkable(p + side):
+				p += side
+				break
 	elif FloorMap.walkable(p + Vector2(step.x, 0)):
 		p.x += step.x
 	elif FloorMap.walkable(p + Vector2(0, step.y)):

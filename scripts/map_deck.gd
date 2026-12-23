@@ -1,16 +1,17 @@
 class_name MapDeck
 extends RefCounted
 ## Deals the next floor's map so the same kind doesn't come round again
-## soon (이드 2026-12-22). A card is one kind of building: a blueprint, a
-## plan from the earlier set (apartment, hospital, school), a maze-like
-## floor or a complex. Dealing goes like a shuffled deck with a memory:
-##  - a card seen in the last KEEP floors is not dealt;
-##  - never the same skeleton family, nor the same view out of the start
-##    yard, two floors in a row;
-##  - the room layout, mirror, colours and light are drawn anew each time,
-##    so even a card that does come back is a different floor.
+## soon (이드 2026-12-22). Every floor is a bombed-out building (RuinMap,
+## 이드 2026-12-23: 방안 A). A card is a way it came down, what it was and
+## what it stands on:
+##  - none of the last KEEP_SHAPE ways and KEEP_KIND buildings;
+##  - not the same ground nor the same light two floors in a row;
+##  - sizes, angles and breaks are drawn anew each time (salt), so even a
+##    card that does come back is a different floor.
 ## What was dealt is kept in user://maps.cfg, so closing the game neither
 ## repeats the last buildings nor swaps the floor being searched.
+## The blueprint buildings (ids(), info()) are no longer dealt; "-- bp ID"
+## still shows them.
 ##
 ## References: Dead Cells' level design (each biome has its own graph and
 ## its own rooms), and "oatmeal" notes on generated content (few, big,
@@ -18,8 +19,10 @@ extends RefCounted
 ## ones all read the same).
 
 const PATH := "user://maps.cfg"
-## Floors a card stays out for.
-const KEEP := 9
+const RUIN := "ruin"
+const KEEP_SHAPE := 6
+const KEEP_KIND := 5
+const KEEP := 12
 
 ## id: [theme, plan, family, front, palettes, below ground, above ground,
 ## from stage].
@@ -71,38 +74,32 @@ static func deal(stage: int, rng: RandomNumberGenerator) -> Dictionary:
 	if stage == last_stage and not last_card.is_empty():
 		return last_card
 	var below := FloorMap.basement(stage) > 0
-	var prev: Dictionary = info(recent.back()) if not recent.is_empty() else {}
-	var pool: Array = []
-	# Rules relax one by one if they ever leave nothing.
-	for strict in [2, 1, 0]:
-		var keep := KEEP if strict == 2 else 4
-		var seen := recent.slice(maxi(recent.size() - keep, 0))
-		for id in ids():
-			var c := info(id)
-			if not c["below" if below else "above"] or stage < int(c["from"]):
-				continue
-			if id in seen:
-				continue
-			if strict > 0 and not prev.is_empty():
-				if c["family"] == prev["family"] or (not below and c["front"] == prev["front"]):
-					continue
-			pool.append(id)
-		if not pool.is_empty():
-			break
-	var id: String = pool[rng.randi() % pool.size()]
-	var c := info(id)
-	var looks: Array = c["looks"]
 	last_card = {
-		"id": id, "salt": rng.randi() % 100000,
-		"look": looks[rng.randi() % looks.size()],
-		"light": "lamps" if below or c["front"] == "under" else LIGHTS[rng.randi() % LIGHTS.size()],
+		"id": RUIN, "salt": rng.randi() % 100000, "look": "",
+		"shape": _draw(RuinMap.SHAPES, "shape", KEEP_SHAPE, rng),
+		"kind": _draw(RuinMap.KINDS.keys(), "kind", KEEP_KIND, rng),
+		"site": _draw(RuinMap.SITES, "site", 2, rng),
+		"light": "lamps" if below else _draw(LIGHTS, "light", 1, rng),
 	}
 	last_stage = stage
-	recent.append(id)
-	while recent.size() > KEEP + 3:
+	recent.append(last_card)
+	while recent.size() > KEEP:
 		recent.pop_front()
 	_save()
 	return last_card
+
+
+## One of `all` that none of the last `keep` cards had.
+static func _draw(all: Array, key: String, keep: int, rng: RandomNumberGenerator) -> String:
+	var pool := all.duplicate()
+	for c in recent.slice(maxi(recent.size() - keep, 0)):
+		pool.erase(c[key])
+	return pool[rng.randi() % pool.size()]
+
+
+static func _valid(c: Variant) -> bool:
+	return c is Dictionary and c.has_all(["id", "salt", "look", "shape", "kind", "site", "light"]) and c["id"] == RUIN \
+			and c["shape"] in RuinMap.SHAPES and RuinMap.KINDS.has(c["kind"]) and c["site"] in RuinMap.SITES
 
 
 static func _load() -> void:
@@ -114,12 +111,12 @@ static func _load() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(PATH) != OK:
 		return
-	var known := ids()
-	for id in cfg.get_value("m", "recent", []):
-		if id in known:
-			recent.append(id)
+	# Cards of the earlier buildings are dropped.
+	for c in cfg.get_value("m", "recent", []):
+		if _valid(c):
+			recent.append(c)
 	var card: Variant = cfg.get_value("m", "card", {})
-	if card is Dictionary and card.has_all(["id", "salt", "look", "light"]) and card["id"] in known:
+	if _valid(card):
 		last_card = card
 		last_stage = int(cfg.get_value("m", "stage", -1))
 
