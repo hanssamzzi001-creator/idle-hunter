@@ -20,8 +20,11 @@ var alive := true
 var speed := 46.0
 var wander_speed := 14.0
 var attack_interval := Balance.ZOMBIE_ATTACK_INTERVAL
-## Set every frame by the battle (barbed wire slows zombies down).
+## Set every frame by the battle (a drone's 전기 충격 slows zombies down).
 var speed_mult := 1.0
+## 전기 충격: seconds still slowed, and by how much (0..1).
+var zap_left := 0.0
+var zap_slow := 0.0
 var state := State.WANDER
 var home_room := FloorMap.HALL
 ## Set by the battle while chasing: where to go next, and what it hits on arrival.

@@ -142,6 +142,7 @@ func _ready() -> void:
 	battle.hero.shot_fired.connect(_on_hero_shot)
 	battle.hero_down.connect(_on_hero_down)
 	battle.mine_exploded.connect(_on_mine_exploded)
+	battle.drone_ability.connect(_on_drone_ability)
 	battle.zombie_hit.connect(_on_zombie_hit)
 
 
@@ -1691,6 +1692,197 @@ func _on_mine_exploded(at: Vector2) -> void:
 	_splatter(ground(at), false)
 
 
+# --- Drone abilities: 전기 충격 bolt and 미사일 ---------------------------------
+
+const ZAP_COLOR := Color("bfe8ff")
+const ZAP_TIME := 0.32
+const MISSILE_ARC := 1.6
+## Live effects: {"kind", "a", "b", "t", "node", ...}.
+var _drone_fx: Array[Dictionary] = []
+var _fx_unshaded := {}
+
+
+func _fx_mat(c: Color, add := true) -> StandardMaterial3D:
+	var key := "%s%s" % [c.to_html(), add]
+	if not _fx_unshaded.has(key):
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = c
+		m.vertex_color_use_as_albedo = true
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		if add:
+			m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.disable_receive_shadows = true
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_fx_unshaded[key] = m
+	return _fx_unshaded[key]
+
+
+## Where a drone ability leaves from: the drone's nose, else the survivor's gun.
+func _ability_from(from: Vector2) -> Vector3:
+	if from.distance_to(battle.hero.position) < 2.0:
+		return ground(from) + Vector3(0, 1.1, 0)
+	return ground(from) + Vector3(0, DRONE_HOVER, 0)
+
+
+func _on_drone_ability(kind: String, from: Vector2, to: Vector2) -> void:
+	var a := _ability_from(from)
+	var b := ground(to) + Vector3(0, 0.6, 0)
+	if kind == "zap":
+		var mi := MeshInstance3D.new()
+		mi.mesh = ImmediateMesh.new()
+		mi.material_override = _fx_mat(ZAP_COLOR)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(mi)
+		_drone_fx.append({"kind": "zap", "a": a, "b": b, "t": 0.0, "node": mi, "seed": randi()})
+		_flash_at(ground(to), Color("7fd0ff"), 5.0, 4.5, 0.35)
+	elif kind == "missile":
+		var root := Node3D.new()
+		var body := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.05
+		cyl.bottom_radius = 0.07
+		cyl.height = 0.42
+		cyl.radial_segments = 6
+		cyl.rings = 1
+		body.mesh = cyl
+		var bm := StandardMaterial3D.new()
+		bm.albedo_color = Color("5a5e57")
+		bm.roughness = 0.6
+		body.material_override = bm
+		body.rotation.x = -PI / 2
+		root.add_child(body)
+		var tip := MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = 0.06
+		cone.height = 0.14
+		cone.radial_segments = 6
+		cone.rings = 1
+		tip.mesh = cone
+		var tm := StandardMaterial3D.new()
+		tm.albedo_color = Color("e2762e")
+		tip.material_override = tm
+		tip.rotation.x = -PI / 2
+		tip.position.z = -0.27
+		root.add_child(tip)
+		var flame := MeshInstance3D.new()
+		var fs := SphereMesh.new()
+		fs.radius = 0.09
+		fs.height = 0.26
+		fs.radial_segments = 6
+		fs.rings = 3
+		flame.mesh = fs
+		flame.material_override = _fx_mat(Color("ffb050"))
+		flame.position.z = 0.28
+		root.add_child(flame)
+		world.add_child(root)
+		root.position = a
+		_drone_fx.append({"kind": "missile", "a": a, "b": ground(to) + Vector3(0, 0.15, 0), "t": 0.0, "node": root, "puff": 0.0})
+		_flash_at(a, Color("ffb050"), 2.5, 2.5, 0.2)
+
+
+func _sync_drone_fx(delta: float) -> void:
+	for fx in _drone_fx.duplicate():
+		fx["t"] = float(fx["t"]) + delta
+		var t: float = fx["t"]
+		var node: Node3D = fx["node"]
+		match str(fx["kind"]):
+			"zap":
+				if t >= ZAP_TIME:
+					node.queue_free()
+					_drone_fx.erase(fx)
+					continue
+				_draw_bolt(node as MeshInstance3D, fx["a"], fx["b"], 1.0 - t / ZAP_TIME, int(fx["seed"]) + int(t * 30.0))
+			"missile":
+				var k := clampf(t / Balance.MISSILE_FLIGHT, 0.0, 1.0)
+				var a: Vector3 = fx["a"]
+				var b: Vector3 = fx["b"]
+				var p := a.lerp(b, k) + Vector3(0, sin(k * PI) * MISSILE_ARC, 0)
+				var dir := p - node.position
+				node.position = p
+				if dir.length() > 0.001:
+					node.look_at(p + dir, Vector3.UP)
+				fx["puff"] = float(fx["puff"]) - delta
+				if float(fx["puff"]) <= 0.0:
+					fx["puff"] = 0.035
+					_smoke_puff(p - dir.normalized() * 0.3)
+				if k >= 1.0:
+					node.queue_free()
+					_drone_fx.erase(fx)
+			"puff":
+				var life := 0.6
+				if t >= life:
+					node.queue_free()
+					_drone_fx.erase(fx)
+					continue
+				node.scale = Vector3.ONE * (1.0 + t * 3.0)
+				node.position.y += delta * 0.4
+				((node as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.a = 0.55 * (1.0 - t / life)
+
+
+func _smoke_puff(at: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.08
+	sm.height = 0.16
+	sm.radial_segments = 6
+	sm.rings = 3
+	mi.mesh = sm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.85, 0.83, 0.8, 0.55)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(mi)
+	mi.position = at
+	_drone_fx.append({"kind": "puff", "t": 0.0, "node": mi})
+
+
+## A forked lightning bolt a->b as flat ribbons (facing the camera from above),
+## plus a crackle of short arcs round the spot it hits.
+func _draw_bolt(mi: MeshInstance3D, a: Vector3, b: Vector3, fade: float, seed_n: int) -> void:
+	var im := mi.mesh as ImmediateMesh
+	im.clear_surfaces()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_n
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pts: Array[Vector3] = [a]
+	var n := 9
+	var side := (b - a).cross(Vector3.UP).normalized()
+	for i in range(1, n):
+		var k := float(i) / n
+		pts.append(a.lerp(b, k) + side * rng.randf_range(-0.28, 0.28) + Vector3(0, rng.randf_range(-0.15, 0.15), 0))
+	pts.append(b)
+	_ribbon(im, pts, 0.09, Color(ZAP_COLOR, fade))
+	_ribbon(im, pts, 0.03, Color(1, 1, 1, fade))
+	# Crackle on the ground round the hit.
+	var g := b - Vector3(0, 0.55, 0)
+	for j in 6:
+		var ang := rng.randf() * TAU
+		var r := rng.randf_range(0.6, 1.3)
+		var q: Array[Vector3] = [g + Vector3(0, 0.1, 0)]
+		for s in 3:
+			var kk := float(s + 1) / 3.0
+			q.append(g + Vector3(cos(ang) * r * kk + rng.randf_range(-0.15, 0.15), 0.1, sin(ang) * r * kk + rng.randf_range(-0.15, 0.15)))
+		_ribbon(im, q, 0.05, Color(ZAP_COLOR, fade * 0.9))
+	im.surface_end()
+
+
+func _ribbon(im: ImmediateMesh, pts: Array[Vector3], w: float, c: Color) -> void:
+	for i in pts.size() - 1:
+		var p0 := pts[i]
+		var p1 := pts[i + 1]
+		var d := (p1 - p0)
+		var off := Vector3(-d.z, 0, d.x).normalized() * w
+		if off.length() < 0.001:
+			off = Vector3(w, 0, 0)
+		for v in [p0 - off, p0 + off, p1 + off, p0 - off, p1 + off, p1 - off]:
+			im.surface_set_color(c)
+			im.surface_add_vertex(v)
+
+
 # --- Survivor ----------------------------------------------------------------
 
 func _build_hero() -> void:
@@ -2954,6 +3146,7 @@ func _process(delta: float) -> void:
 	_sync_sprays(delta)
 	_sync_acid()
 	_sync_marks()
+	_sync_drone_fx(delta)
 
 
 # --- Zombie variety: looks --------------------------------------------------

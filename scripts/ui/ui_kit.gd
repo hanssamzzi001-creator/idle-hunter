@@ -35,6 +35,7 @@ const _ICONS := {
 	"suit_heavy": '<path d="M7 4h10l3 3v5l-2 1v8H6v-8l-2-1V7z"/><path d="M8.5 8h7v5h-7zM8.5 16h7M12 4v4"/>',
 	"wall": '<path d="M3 8h18v12H3z"/><path d="M3 14h18M9 8v6M15 8v6M6 14v6M12 14v6M18 14v6"/><path d="M5 8l1-3h12l1 3"/>',
 	"turret": '<circle cx="10" cy="13" r="5"/><path d="M14 11h8v3h-8"/><path d="M6 18l-2 3h12l-2-3"/>',
+	"missile": '<path d="M5 19l3-3"/><path d="M8 16l9-9 3-3-3 3"/><path d="M14 4h6v6l-9 9-6-6z"/><path d="M4 14l-1 6 6-1"/>',
 	"drone": '<path d="M12 3l8 15-8-4-8 4z"/><path d="M12 3v-1"/><circle cx="12" cy="11" r="1.5"/>',
 	"zap": '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
 	"mine": '<ellipse cx="12" cy="15" rx="8" ry="4"/><path d="M12 11V7"/><circle cx="12" cy="6" r="1.5"/>',
@@ -292,9 +293,11 @@ static func defense_effect(key: String, lv: int) -> String:
 			var form: String = str(gs.formation) if gs else "front"
 			return "드론 %d대 · 옆·뒤로 오는 좀비 우선 · 모두 합쳐 화력의 %d%%로 자동 사격" % [Balance.drone_count(show), roundi(Balance.turret_ratio(show) * Balance.formation_count(form, "turret") * 100.0)]
 		"mine":
-			return "드론이 깔아 둔 폭뢰 · 밟으면 화력 x%.1f 폭발 · %d초 뒤 다시 투하" % [Balance.mine_mult(show), int(Balance.MINE_REARM)]
+			var gs := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("GameState")
+			var form: String = str(gs.formation) if gs else "front"
+			return "드론이 좀비가 몰린 곳에 미사일 · 화력 x%.1f 폭발 · %.1f초마다" % [Balance.mine_mult(show), Balance.missile_every(form)]
 		"wire":
-			return "지나가는 좀비 속도 -%d%% · 가시 피해 %.1f%%" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
+			return "%d초마다 드론이 몰린 좀비에 전기 충격 · %.1f초 동안 속도 -%d%%" % [int(Balance.ZAP_EVERY), Balance.ZAP_SLOW_SEC, roundi(Balance.wire_slow(show) * 100.0)]
 	return ""
 
 

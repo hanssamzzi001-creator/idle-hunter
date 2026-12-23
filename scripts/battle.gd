@@ -15,6 +15,8 @@ signal boss_updated(boss_ratio: float, hero_ratio: float, time_left: float)
 signal boss_ended(cleared: bool)
 signal hero_down
 signal mine_exploded(at: Vector2)
+## A drone used an ability: "zap" (전기 충격) or "missile" (미사일), from a drone toward at.
+signal drone_ability(kind: String, from: Vector2, to: Vector2)
 ## A bullet hit a living zombie (for the 3D view's blood spray).
 signal zombie_hit(z: Zombie, crit: bool, from: Vector2)
 
@@ -598,20 +600,21 @@ func _process(delta: float) -> void:
 	_process_floor(delta)
 	_process_zombies(delta)
 	_separate_zombies(delta)
-	_process_wire(delta)
+	_process_zap(delta)
 	_process_hazards(delta)
 	_process_specials(delta)
 	_process_turret(delta)
-	_process_mines(delta)
+	_process_missiles(delta)
 	_process_skills(delta)
 	_rush_left = maxf(_rush_left - delta, 0.0)
 	GameState.hero_hp_frac = clampf(_hero_hp / maxf(_hero_hp_max, 1.0), 0.0, 1.0)
 	if _camp_dirty:
 		_camp_dirty = false
 		if _camp_sig() != _deployed_sig:
-			_build_camp()
+			_redeploy_at(_camp)
 	_process_grace(delta)
 	_process_hero(delta)
+	_process_follow(delta)
 	if _god:
 		_hero_hp = _hero_hp_max  # debug: screenshots of late kinds
 	_process_reload(delta)
@@ -1112,11 +1115,13 @@ var _wire_layer: Node2D
 ## Set the 진지 up around the survivor from the camp board, turned so the
 ## board's front faces the busiest way in. A piece whose cell falls in a
 ## wall or on top of another piece is left out on this floor.
-func _deploy_gear(dir: Vector2) -> void:
-	_clear_pieces()
+func _deploy_gear(dir: Vector2, keep_drones := false) -> void:
+	_clear_pieces(keep_drones)
 	var routes := _approach_routes()
 	var main := dir
-	if not routes.is_empty():
+	# A new floor turns the 진지 toward the busiest way in; where the survivor
+	# stopped on his own it faces the zombie (or way) he came to.
+	if not routes.is_empty() and not keep_drones:
 		main = routes[0]["dir"]
 	_threat_dir = main
 	var rot := Vector2.UP.angle_to(main)
@@ -1124,7 +1129,9 @@ func _deploy_gear(dir: Vector2) -> void:
 	for cell in _camp_cells():
 		var key: String = GameState.camp_layout[cell]
 		# Drones are not cells: their number comes from the drone grade (below).
-		if key == "turret":
+		# Wire and mine cells set nothing out any more: they are drone
+		# abilities now (전기 충격 / 미사일, 이드 12-23).
+		if key == "turret" or key == "wire" or key == "mine":
 			continue
 		var spot := Balance.camp_spot(GameState.formation, cell)
 		var want: Vector2 = _origin + Vector2(spot["pos"]).rotated(rot)
@@ -1150,25 +1157,23 @@ func _deploy_gear(dir: Vector2) -> void:
 				# Each piece faces away from the survivor.
 				w.rotation = rot + float(spot["face"])
 				w.deployed = true
-			"wire":
-				var w := BarbedWire.new()
-				w.half_width = Balance.CAMP_CELL / 2.0
-				_wire_layer.add_child(w)
-				wires.append(w)
-				w.position = p
-				w.rotation = rot + float(spot["face"])
-				w.deployed = true
-			"mine":
-				_mine_spots.append(p)
 	var tlv := int(GameState.defenses.get("turret", 0))
-	for i in Balance.drone_count(tlv):
-		var t := Turret.new()
-		_entities.add_child(t)
-		turrets.append(t)
-		t.position = _fit(_origin + Balance.drone_spot(GameState.formation, i).rotated(rot), _origin)
-		t.aim_angle = main.angle()
-		t.level = tlv
-		t.deployed = true
+	var n_drones := Balance.drone_count(tlv)
+	if turrets.size() != n_drones:
+		for t in turrets:
+			t.queue_free()
+		turrets.clear()
+		for i in n_drones:
+			var t := Turret.new()
+			_entities.add_child(t)
+			turrets.append(t)
+			t.position = _drone_fit(_origin + Balance.drone_spot(GameState.formation, i).rotated(rot), _origin)
+			t.aim_angle = main.angle()
+			t.deployed = true
+	# Drones keep their slot as an offset from the survivor and follow him.
+	for i in turrets.size():
+		turrets[i].level = tlv
+		turrets[i].set_meta("off", Balance.drone_spot(GameState.formation, i).rotated(rot))
 	if "campdbg" in OS.get_cmdline_user_args():
 		for w in walls:
 			print("CAMP wall ", (w.position - _origin).rotated(-rot))
@@ -1181,9 +1186,6 @@ func _deploy_gear(dir: Vector2) -> void:
 		print("CAMP rot ", rad_to_deg(rot), " origin ", _origin)
 	_sync_defenses()
 	_refill_walls()
-	for i in _mine_spots.size():
-		_mine_rearm.append(0.0)
-		_place_mine(i)
 	_deployed_sig = _camp_sig()
 
 
@@ -1237,16 +1239,18 @@ func _camp_at_door() -> bool:
 	return FloorMap.ENTRANCE != Vector2.INF and _origin.distance_to(FloorMap.ENTRANCE) < 200.0
 
 
-func _clear_pieces() -> void:
+func _clear_pieces(keep_drones := false) -> void:
 	for n in walls:
 		n.queue_free()
 	for n in wires:
 		n.queue_free()
-	for n in turrets:
-		n.queue_free()
+	if not keep_drones:
+		for n in turrets:
+			n.queue_free()
+		turrets.clear()
+		_missiles.clear()
 	walls.clear()
 	wires.clear()
-	turrets.clear()
 	for m in _mines():
 		m.queue_free()
 	_mine_spots.clear()
@@ -1755,20 +1759,210 @@ func _lured(z: Zombie) -> bool:
 	return _decoy_left > 0.0 and not z.is_boss and z.position.distance_to(_decoy_pos) <= Balance.DECOY_RADIUS
 
 
-func _process_wire(delta: float) -> void:
+# --- Drones follow the survivor (이드 12-23) ---------------------------------
+# The drones fly with the survivor; the shields fold away while he walks off
+# and open again in the formation wherever he stops. Drones never cut through
+# walls: a slot that a wall hides is pulled in toward him, and a drone that
+# lost sight of its slot flies along his trail instead.
+
+## Seconds the survivor must stand still before the 진지 opens where he is.
+const FOLLOW_SETTLE := 0.8
+const DRONE_SPEED := 420.0
+var _still := 0.0
+var _trail: Array[Vector2] = []
+var _zap_cd := 0.0
+var _missile_cd := 0.0
+var _missiles: Array[Dictionary] = []
+
+
+## A drone slot near home that home can see (never behind a wall or in one).
+func _drone_fit(p: Vector2, home: Vector2) -> Vector2:
+	for i in 9:
+		var q := p.lerp(home, i / 8.0)
+		if _drone_clear(q) and FloorMap.line_clear(home, q):
+			return q
+	return home
+
+
+## Room for a drone at p: open floor with no wall or piece of rubble within
+## a drone's half-width, so it never hangs inside a wall.
+func _drone_clear(p: Vector2) -> bool:
+	if not _clear_spot(p, 14.0):
+		return false
+	for d in [Vector2(18, 0), Vector2(-18, 0), Vector2(0, 18), Vector2(0, -18)]:
+		if not FloorMap.walkable(p + d):
+			return false
+	return true
+
+
+var _drone_check := "dronecheck" in OS.get_cmdline_user_args()
+var _dc_t := 0.0
+var _dc_bad := 0
+var _dc_cross := 0
+var _dc_n := 0
+
+
+func _process_follow(delta: float) -> void:
+	if _trail.is_empty() or _trail[-1].distance_to(hero.position) > 12.0:
+		_trail.append(hero.position)
+		if _trail.size() > 40:
+			_trail.pop_front()
+	for tu in turrets:
+		var want := _drone_fit(hero.position + Vector2(tu.get_meta("off", Vector2.ZERO)), hero.position)
+		var goal := want
+		if not FloorMap.line_clear(tu.position, want):
+			# Lost sight of its slot round a corner: follow the survivor's path.
+			goal = hero.position
+			for i in range(_trail.size() - 1, -1, -1):
+				if FloorMap.line_clear(tu.position, _trail[i]):
+					goal = _trail[i]
+					break
+		var d := tu.position.distance_to(goal)
+		if d > 0.5:
+			var step := maxf(DRONE_SPEED * 0.25, d * 6.0) * delta
+			var was := tu.position
+			tu.position = tu.position.move_toward(goal, minf(step, DRONE_SPEED * delta))
+			if _drone_check and not FloorMap.line_clear(was, tu.position):
+				_dc_cross += 1
+		if _drone_check:
+			_dc_n += 1
+			if not FloorMap.walkable(tu.position):
+				_dc_bad += 1
+	if _drone_check:
+		_dc_t += delta
+		if _dc_t >= 1.0:
+			_dc_t = 0.0
+			print("DRONECHECK frames=%d in_wall=%d crossed=%d hero=%s" % [_dc_n, _dc_bad, _dc_cross, hero.position.round()])
+	if walls.is_empty():
+		return
+	var away := hero.position.distance_to(_camp) > CAMP_RADIUS
+	if hero_moving():
+		_still = 0.0
+		if away:
+			for w in walls:
+				w.deployed = false
+		return
+	_still += delta
+	if _still < FOLLOW_SETTLE:
+		return
+	if away:
+		_redeploy_at(hero.position)
+	else:
+		for w in walls:
+			w.deployed = true
+
+
+## Opens the 진지 again around p, keeping the shields' wear (no free refill).
+func _redeploy_at(p: Vector2) -> void:
+	var ratio := 0.0
+	for w in walls:
+		ratio += 0.0 if w.broken else w.hp / maxf(w.max_hp, 0.001)
+	ratio = ratio / walls.size() if not walls.is_empty() else 1.0
+	_camp = p
+	_origin = p
+	# Face the nearest awake zombie, else the way he was walking.
+	var dir := Vector2.ZERO
+	var best := INF
 	for z in _zombies():
-		var on: BarbedWire = null
-		for w in wires:
-			if w.covers(z.position):
-				on = w
-				break
-		if on != null:
-			z.speed_mult = 0.0 if z.kind == "crawler" else 1.0 - Balance.wire_slow(on.level)
-			if z.take_dot(_hero_dps() * Balance.wire_ratio(on.level) * delta):
-				on.twang()
-				_on_zombie_dead(z, z.is_boss)
+		if z.alive and z.is_alert() and z.position.distance_to(p) < best and FloorMap.line_clear(p, z.position):
+			best = z.position.distance_to(p)
+			dir = (z.position - p).normalized()
+	if dir == Vector2.ZERO and _trail.size() >= 2:
+		dir = (_trail[-1] - _trail[maxi(_trail.size() - 4, 0)]).normalized()
+	if dir != Vector2.ZERO:
+		_threat_dir = dir
+	_deploy_gear(_threat_dir, true)
+	for w in walls:
+		w.hp = w.max_hp * clampf(ratio, 0.05, 1.0)
+		w.queue_redraw()
+
+
+# --- Drone abilities (were the wire and the mines) ---------------------------
+
+## Where the most awake zombies stand together within reach of the survivor
+## (and in his sight, so nothing is fired through a wall). INF: nobody.
+func _cluster(reach: float, radius: float) -> Vector2:
+	var cand: Array[Zombie] = []
+	for z in _zombies():
+		if z.alive and z.is_alert() and not z.lurking and z.position.distance_to(hero.position) <= reach and FloorMap.line_clear(hero.position, z.position):
+			cand.append(z)
+	var best := Vector2.INF
+	var best_n := 0
+	for z in cand:
+		var n := 0
+		for o in cand:
+			if o.position.distance_to(z.position) <= radius:
+				n += 1
+		if n > best_n:
+			best_n = n
+			best = z.position
+	return best
+
+
+## The drone an ability leaves from: the one nearest the target that can see
+## it, else the survivor himself (before any drone is built).
+func _drone_from(at: Vector2) -> Vector2:
+	var from := hero.position
+	var best := INF
+	for tu in turrets:
+		var d := tu.position.distance_to(at)
+		if d < best and FloorMap.line_clear(tu.position, at):
+			best = d
+			from = tu.position
+	return from
+
+
+## 전기 충격: every few seconds a drone shocks the biggest bunch in reach; they
+## crawl along slowed for a while (crawlers stop) and take a jolt.
+func _process_zap(delta: float) -> void:
+	for z in _zombies():
+		if z.zap_left > 0.0:
+			z.zap_left -= delta
+			z.speed_mult = 0.0 if z.kind == "crawler" else 1.0 - z.zap_slow
 		else:
 			z.speed_mult = 1.0
+	var lv := int(GameState.defenses["wire"])
+	if lv <= 0:
+		return
+	_zap_cd -= delta
+	if _zap_cd > 0.0:
+		return
+	var at := _cluster(Balance.ZAP_RANGE, Balance.ZAP_RADIUS)
+	if at == Vector2.INF:
+		_zap_cd = 0.3
+		return
+	_zap_cd = Balance.ZAP_EVERY
+	drone_ability.emit("zap", _drone_from(at), at)
+	var dmg := _hero_dps() * Balance.wire_ratio(lv) * Balance.ZAP_SLOW_SEC
+	for z in _zombies():
+		if z.alive and z.position.distance_to(at) <= Balance.ZAP_RADIUS:
+			z.zap_left = Balance.ZAP_SLOW_SEC
+			z.zap_slow = Balance.wire_slow(lv)
+			if z.take_dot(dmg):
+				_on_zombie_dead(z, z.is_boss)
+
+
+## 미사일: a drone fires at the biggest bunch in reach; it bursts there after
+## a short flight with the old mine's blast.
+func _process_missiles(delta: float) -> void:
+	var lv := int(GameState.defenses["mine"])
+	for m in _missiles.duplicate():
+		m["t"] = float(m["t"]) + delta
+		if float(m["t"]) >= Balance.MISSILE_FLIGHT:
+			_missiles.erase(m)
+			_blast(m["to"], Balance.MINE_RADIUS, GameState.attack_power() * Balance.mine_mult(maxi(lv, 1)), "펑!")
+	if lv <= 0:
+		return
+	_missile_cd -= delta
+	if _missile_cd > 0.0:
+		return
+	var at := _cluster(Balance.MISSILE_RANGE, Balance.MINE_RADIUS * 0.8)
+	if at == Vector2.INF:
+		_missile_cd = 0.4
+		return
+	_missile_cd = Balance.missile_every(GameState.formation)
+	_missiles.append({"to": at, "t": 0.0})
+	drone_ability.emit("missile", _drone_from(at), at)
 
 
 ## Zone themes: water slows, fire burns (see FloorMap hazards).
@@ -1837,42 +2031,6 @@ func _mines() -> Array[Mine]:
 		if c is Mine:
 			out.append(c)
 	return out
-
-
-func _place_mine(i: int) -> void:
-	var m := Mine.new()
-	m.position = _mine_spots[i]
-	m.set_meta("spot", i)
-	_ground_fx.add_child(m)
-
-
-func _process_mines(delta: float) -> void:
-	var lv := int(GameState.defenses["mine"])
-	if lv <= 0:
-		return
-	# A mine that went off is dug in again at its spot after a while.
-	for i in _mine_rearm.size():
-		if _mine_rearm[i] > 0.0:
-			_mine_rearm[i] -= delta
-			if _mine_rearm[i] <= 0.0 and i < _mine_spots.size():
-				_place_mine(i)
-	var mines := _mines()
-	for m in mines:
-		if not m.armed:
-			continue
-		for z in _zombies():
-			if z.is_alert() and z.position.distance_to(m.position) <= Mine.TRIGGER_RADIUS:
-				var i := int(m.get_meta("spot", -1))
-				if i >= 0 and i < _mine_rearm.size():
-					_mine_rearm[i] = Balance.MINE_REARM
-				_explode(m, GameState.attack_power() * Balance.mine_mult(lv))
-				break
-
-
-func _explode(m: Mine, dmg: float) -> void:
-	var at := m.position
-	m.queue_free()
-	_blast(at, Balance.MINE_RADIUS, dmg, "펑!")
 
 
 # --- Direct control ----------------------------------------------------------
@@ -2184,6 +2342,9 @@ func _room_has_zombies(room: int) -> bool:
 
 ## Direct control: the player walks, the survivor still aims and fires
 ## on their own. Gear is set out only while standing still.
+var _tour_pause := 0.0
+
+
 func _process_manual(delta: float) -> void:
 	_running = false
 	if not _tour.is_empty():
@@ -2196,7 +2357,12 @@ func _process_manual(delta: float) -> void:
 				break
 		if d.length() < 8.0:
 			_tour.remove_at(0)
+			if "tourpause" in OS.get_cmdline_user_args():
+				_tour_pause = 2.5
 		stick = d.normalized() if d.length() >= 8.0 else Vector2.ZERO
+		if _tour_pause > 0.0:
+			_tour_pause -= delta
+			stick = Vector2.ZERO
 		_manual_idle = 0.0
 	if _flee_debug:
 		# Debug "-- flee": walk the rooms with the whole floor awake, so

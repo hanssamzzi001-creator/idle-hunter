@@ -17,7 +17,11 @@ var max_hp := 1.0
 var hp := 1.0
 var broken := false
 ## Set up in front of the survivor while a fight is on; packed away otherwise.
-var deployed := false
+var deployed := false:
+	set(v):
+		if v != deployed:
+			deployed = v
+			queue_redraw()
 
 var _shake := 0.0
 var _rebuild_timer := 0.0
@@ -103,6 +107,8 @@ func _draw() -> void:
 	var o := Vector2(randf_range(-3.0, 3.0), randf_range(-1.5, 1.5)) * _shake
 	var w := half_width
 	if Battle.use_3d:
+		if not deployed:
+			return  # folded while the survivor walks
 		if broken:
 			_draw_bar(Color("e5534b"), 1.0 - _rebuild_timer / Balance.WALL_REBUILD_SEC, "재건 중")
 		elif hp < max_hp * 0.999:
