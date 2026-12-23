@@ -668,7 +668,7 @@ const FORMATIONS := {
 		"-1,0": "wall", "0,0": "wall", "1,0": "wall",
 		"-1,-1": "wire", "0,-1": "wire", "1,-1": "wire",
 		"1,1": "turret", "0,-2": "mine", "-1,-2": "mine", "1,-2": "mine"}},
-	"turrets": {"name": "드론 중심", "tip": "드론 2대로 양옆 제압", "from": 10, "cells": {
+	"turrets": {"name": "드론 중심", "tip": "드론 화력 2배로 양옆 제압", "from": 10, "cells": {
 		"-1,0": "turret", "1,0": "turret", "0,0": "wall", "-1,1": "wall", "1,1": "wall",
 		"0,-1": "wire", "-1,-2": "mine", "1,-2": "mine"}},
 	"mines": {"name": "폭뢰밭", "tip": "오는 길에 폭뢰 5개", "from": 15, "cells": {
@@ -723,6 +723,46 @@ static func camp_spot(form: String, cell: String) -> Dictionary:
 	elif c.y > 0:
 		face = PI
 	return {"pos": Vector2(c) * CAMP_CELL, "face": face}
+
+
+## 전투 드론 (12-23): how many fly is set by the drone grade (its look tier,
+## Lv.1/5/10/20/40 = grade 1..5 -> 1, 1, 2, 2, 3 drones); where they hover is
+## set by the formation, as [angle°, px] slots around the survivor like
+## FORMATION_SPOTS. The formation's "turret" cells stay its firepower budget:
+## all drones together fire as much as that many turrets did.
+const DRONE_STEPS := [5, 10, 20, 40]
+const DRONE_COUNTS := [1, 1, 2, 2, 3]
+const DRONE_SPOTS := {
+	"front": [[72, 52], [-72, 52], [0, 60]],
+	"turrets": [[-80, 54], [80, 54], [-140, 62]],
+	"mines": [[72, 52], [-72, 52], [0, 60]],
+	"ring": [[-90, 52], [90, 52], [140, 62]],
+}
+
+
+static func drone_count(level: int) -> int:
+	if level <= 0:
+		return 0
+	var t := 0
+	for s in DRONE_STEPS:
+		if level >= s:
+			t += 1
+	return DRONE_COUNTS[t]
+
+
+## Slot i of a formation's drones (front = -y), like camp_spot().
+static func drone_spot(form: String, i: int) -> Vector2:
+	var slots: Array = DRONE_SPOTS.get(form, DRONE_SPOTS["front"])
+	var sl: Array = slots[i % slots.size()]
+	var a := deg_to_rad(float(sl[0]))
+	return Vector2(sin(a), -cos(a)) * float(sl[1])
+
+
+## Each drone's share of one turret's fire, so the formation's total stays
+## what its turret cells gave.
+static func drone_fire_share(form: String, level: int) -> float:
+	var n := drone_count(level)
+	return float(formation_count(form, "turret")) / float(n) if n > 0 else 0.0
 
 
 ## Each wall piece holds this share of a full wall's durability.
