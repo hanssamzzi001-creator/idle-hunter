@@ -59,17 +59,27 @@ func _add_card(key: String, pos: Vector2) -> void:
 	var spots := {"hero": {"pos": Vector2.ZERO, "face": 0.0}}
 	var lo := Vector2.ZERO
 	var hi := Vector2.ZERO
+	var kinds := {}
 	for c in cells:
+		if str(cells[c]) == "turret":
+			continue
 		spots[c] = Balance.camp_spot(key, c)
+		kinds[c] = str(cells[c])
+	# Drones: as many as the current drone grade flies, in this formation's slots.
+	for i in Balance.drone_count(maxi(int(GameState.defenses.get("turret", 0)), 1)):
+		var d := "drone%d" % i
+		spots[d] = {"pos": Balance.drone_spot(key, i), "face": 0.0}
+		kinds[d] = "turret"
+	for c in kinds:
 		lo = lo.min(spots[c]["pos"])
 		hi = hi.max(spots[c]["pos"])
 	var span := (hi - lo).max(Vector2.ONE)
 	var sc := minf((PREVIEW.x - 34.0) / span.x, (PREVIEW.y - 34.0) / span.y)
 	var size := clampf(Balance.CAMP_CELL * sc * 1.3, 20.0, PIECE)
 	var mid := (lo + hi) / 2.0
-	for c in cells.keys() + ["hero"]:
+	for c in kinds.keys() + ["hero"]:
 		var art := PieceArt.new()
-		art.kind = "hero" if c == "hero" else str(cells[c])
+		art.kind = "hero" if c == "hero" else str(kinds[c])
 		var centre := PREVIEW / 2.0 + (Vector2(spots[c]["pos"]) - mid) * sc
 		UiKit.place(art, centre - Vector2(size, size) / 2.0, Vector2(size, size))
 		art.pivot_offset = Vector2(size, size) / 2.0
@@ -171,7 +181,7 @@ func refresh() -> void:
 			buy.disabled = gs.gold < cost
 	var parts: Array[String] = []
 	for kind in Balance.DEFENSES:
-		var n := Balance.formation_count(gs.formation, kind)
+		var n := Balance.drone_count(maxi(int(gs.defenses.get("turret", 0)), 1)) if kind == "turret" else Balance.formation_count(gs.formation, kind)
 		if n > 0:
 			parts.append("%s %d" % [_short(kind), n])
 	_summary.text = "%s: %s" % [Balance.FORMATIONS[gs.formation]["name"], " · ".join(parts)]

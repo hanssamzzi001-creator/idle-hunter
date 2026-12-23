@@ -285,7 +285,10 @@ static func defense_effect(key: String, lv: int) -> String:
 		"wall":
 			return "한 칸 내구도 체력의 %d%% · 실드 안에선 받는 피해 -%d%% · 깨져도 다시 충전" % [roundi(Balance.wall_hp_ratio(show) * Balance.WALL_PIECE_HP * 100.0), roundi(Balance.WALL_COVER_REDUCTION * 100.0)]
 		"turret":
-			return "옆·뒤로 오는 좀비 우선 · 화력의 %d%%로 자동 사격" % roundi(Balance.turret_ratio(show) * 100.0)
+			# ui_kit is also loaded without autoloads (tests): find the save by path.
+			var gs := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("GameState")
+			var form: String = str(gs.formation) if gs else "front"
+			return "드론 %d대 · 옆·뒤로 오는 좀비 우선 · 모두 합쳐 화력의 %d%%로 자동 사격" % [Balance.drone_count(show), roundi(Balance.turret_ratio(show) * Balance.formation_count(form, "turret") * 100.0)]
 		"mine":
 			return "드론이 깔아 둔 폭뢰 · 밟으면 화력 x%.1f 폭발 · %d초 뒤 다시 투하" % [Balance.mine_mult(show), int(Balance.MINE_REARM)]
 		"wire":

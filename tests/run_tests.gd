@@ -224,6 +224,11 @@ func _test_camp_board() -> void:
 	check(b.formation == "ring", "formation saved")
 	check(Balance.formation_count("mines", "mine") == 5, "mine field has five mines")
 	check(Balance.defense_next_look("turret", 6) == 10 and Balance.defense_next_look("wall", 6) == 20, "next look")
+	check([1, 5, 10, 20, 40].map(func(l): return Balance.drone_count(l)) == [1, 1, 2, 2, 3] and Balance.drone_count(0) == 0, "drone count by grade")
+	for f in Balance.FORMATION_ORDER:
+		for l in [1, 10, 40]:
+			var total := Balance.drone_fire_share(f, l) * Balance.drone_count(l)
+			check(is_equal_approx(total, float(Balance.formation_count(f, "turret"))), "drones keep %s fire at Lv.%d" % [f, l])
 	st.free()
 	b.free()
 

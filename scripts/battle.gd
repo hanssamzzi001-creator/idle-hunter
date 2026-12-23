@@ -1123,6 +1123,9 @@ func _deploy_gear(dir: Vector2) -> void:
 	var taken: Array[Vector2] = [_origin]
 	for cell in _camp_cells():
 		var key: String = GameState.camp_layout[cell]
+		# Drones are not cells: their number comes from the drone grade (below).
+		if key == "turret":
+			continue
 		var spot := Balance.camp_spot(GameState.formation, cell)
 		var want: Vector2 = _origin + Vector2(spot["pos"]).rotated(rot)
 		var p := _fit(want, _origin)
@@ -1155,15 +1158,17 @@ func _deploy_gear(dir: Vector2) -> void:
 				w.position = p
 				w.rotation = rot + float(spot["face"])
 				w.deployed = true
-			"turret":
-				var t := Turret.new()
-				_entities.add_child(t)
-				turrets.append(t)
-				t.position = p
-				t.aim_angle = main.angle()
-				t.deployed = true
 			"mine":
 				_mine_spots.append(p)
+	var tlv := int(GameState.defenses.get("turret", 0))
+	for i in Balance.drone_count(tlv):
+		var t := Turret.new()
+		_entities.add_child(t)
+		turrets.append(t)
+		t.position = _fit(_origin + Balance.drone_spot(GameState.formation, i).rotated(rot), _origin)
+		t.aim_angle = main.angle()
+		t.level = tlv
+		t.deployed = true
 	if "campdbg" in OS.get_cmdline_user_args():
 		for w in walls:
 			print("CAMP wall ", (w.position - _origin).rotated(-rot))
@@ -1203,6 +1208,7 @@ func _camp_sig() -> String:
 	var parts: Array[String] = []
 	for cell in _camp_cells():
 		parts.append(cell + "=" + str(GameState.camp_layout[cell]))
+	parts.append("drones=%d" % Balance.drone_count(int(GameState.defenses.get("turret", 0))))
 	return ",".join(parts)
 
 
@@ -1800,7 +1806,7 @@ func _process_turret(delta: float) -> void:
 		if tu.timer >= Balance.TURRET_INTERVAL:
 			tu.timer = 0.0
 			tu.kick()
-			var dmg := _hero_dps() * Balance.turret_ratio(tu.level) * Balance.TURRET_INTERVAL
+			var dmg := _hero_dps() * Balance.turret_ratio(tu.level) * Balance.TURRET_INTERVAL * Balance.drone_fire_share(GameState.formation, tu.level)
 			Bullet.fire(_fx_layer, view.turret_muzzle(tu) if view else tu.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
 
 
