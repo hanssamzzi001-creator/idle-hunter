@@ -839,6 +839,42 @@ static func _build_walls() -> Array[PackedVector2Array]:
 	return out
 
 
+## Every doorway as the gap it leaves in the wall: [centre, vertical,
+## width]. A door that falls inside or against a wider opening on the same
+## wall line is one gap with it, so door posts stand where the wall ends.
+static func doorways() -> Array:
+	_ensure()
+	var doors: Array = []
+	for i in DOORS.size():
+		if i != HALL:
+			doors.append([DOORS[i], door_vertical(i), DOOR_WIDTH])
+	if ENTRANCE != Vector2.INF:
+		doors.append([ENTRANCE, false, DOOR_WIDTH])
+	var gaps := doors + BREACHES
+	var out: Array = []
+	for d in doors:
+		var ax := 1 if d[1] else 0
+		var span := Vector2(d[0][ax] - d[2] / 2.0, d[0][ax] + d[2] / 2.0)
+		var grew := true
+		while grew:
+			grew = false
+			for g in gaps:
+				if g[1] != d[1] or not is_equal_approx(g[0][1 - ax], d[0][1 - ax]):
+					continue
+				var lo: float = g[0][ax] - g[2] / 2.0
+				var hi: float = g[0][ax] + g[2] / 2.0
+				# _cut drops wall ends of 1 px or less.
+				if lo <= span.y + 1.0 and hi >= span.x - 1.0 and (lo < span.x or hi > span.y):
+					span = Vector2(minf(lo, span.x), maxf(hi, span.y))
+					grew = true
+		var c: Vector2 = d[0]
+		c[ax] = (span.x + span.y) / 2.0
+		var gap := [c, d[1], span.y - span.x]
+		if not gap in out:
+			out.append(gap)
+	return out
+
+
 static func _on_border(p: Vector2, r: Rect2) -> bool:
 	return r.grow(1.0).has_point(p) and not r.grow(-1.0).has_point(p)
 

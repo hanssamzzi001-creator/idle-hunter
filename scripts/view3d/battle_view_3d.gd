@@ -557,17 +557,11 @@ func _build_floor() -> void:
 	# Door frames: a light post across the wall at each side of every
 	# doorway, so an open door reads as a gap (light through it is real).
 	var jambs := {"rim": [], "top": [], "shadow": []}
-	var gaps: Array = []
-	for i in FloorMap.DOORS.size():
-		if i != FloorMap.HALL:
-			gaps.append([FloorMap.DOORS[i], FloorMap.door_vertical(i)])
-	if FloorMap.ENTRANCE != Vector2.INF:
-		gaps.append([FloorMap.ENTRANCE, false])
-	for g in gaps:
+	for g in FloorMap.doorways():
 		var along := Vector2(0, 1) if g[1] else Vector2(1, 0)
 		var across := Vector2(along.y, along.x)
 		for sgn in [-1.0, 1.0]:
-			var e: Vector2 = g[0] + along * sgn * (FloorMap.DOOR_WIDTH / 2.0 - 3.0)
+			var e: Vector2 = g[0] + along * sgn * (float(g[2]) / 2.0 - 3.0)
 			_wall(e - across * 16.0, e + across * 16.0, jambs)
 	var jamb_mat := StandardMaterial3D.new()
 	jamb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

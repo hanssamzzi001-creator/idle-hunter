@@ -333,6 +333,14 @@ func _test_layouts() -> void:
 			if not rooms[int(f[0])].encloses(f[1]):
 				check(false, "%s: furniture %s outside room %d" % [n, f[1], f[0]])
 				ok = false
+		# Door posts touch the wall on both sides (some stood loose inside a
+		# wide opening).
+		for g in FloorMap.doorways():
+			for sgn in [-1.0, 1.0]:
+				var e: Vector2 = g[0] + (Vector2(0, 1) if g[1] else Vector2(1, 0)) * sgn * (float(g[2]) / 2.0 + 3.0)
+				if not FloorMap.walls().any(func(w: PackedVector2Array) -> bool: return e.distance_to(Geometry2D.get_closest_point_to_segment(e, w[0], w[1])) < 4.0):
+					check(false, "%s: door post off the wall at %s" % [n, e])
+					ok = false
 		var outside := FloorMap.YARD.has_area() and FloorMap.YARD.has_point(FloorMap.START_SPOT)
 		check((outside or FloorMap.room_of(FloorMap.START_SPOT) == FloorMap.HALL) and FloorMap.walkable(FloorMap.START_SPOT), "%s: start spot in the yard (or hall)" % n)
 		if outside:
