@@ -426,6 +426,9 @@ func _test_ruins() -> void:
 				least = minf(least, float(open) / FloorMap._free.size())
 	check(n == RuinMap.SHAPES.size() * RuinMap.SITES.size() * 4, "ruins: %d floors laid out" % n)
 	print("  ruins: %d floors, slowest %d ms, least open %.0f%%" % [n, worst_ms, least * 100.0])
+	# This one had a hair-thin spur in a floor (bug hunt, 2026-12-23).
+	FloorMap.use_card({"id": MapDeck.RUIN, "shape": "breach", "kind": "works", "site": "yard", "salt": 22052, "look": "", "light": "noon"}, 64)
+	check(_ruin_fault(rng, 64) == "", "ruins: breach/works/yard 22052 can be filled")
 	# The same card is the same floor again.
 	var c := {"id": MapDeck.RUIN, "shape": "breach", "kind": "home", "site": "road", "salt": 9, "look": "", "light": "noon"}
 	FloorMap.use_card(c, 20)
@@ -472,6 +475,9 @@ func _ruin_fault(rng: RandomNumberGenerator, stage: int) -> String:
 			for q in Geometry2D.intersect_polygons(fl[i], fl[j]):
 				if q.size() > 2:
 					return "pieces %d and %d overlap" % [i, j]
+	for f in RuinMap.spec["floors"]:
+		if Geometry2D.triangulate_polygon(f["pts"]).is_empty():
+			return "a floor outline cannot be filled"
 	for q in RuinMap.spec["props"]:
 		if q["b"] < 20.0:
 			continue

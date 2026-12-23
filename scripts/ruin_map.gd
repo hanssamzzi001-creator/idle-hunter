@@ -115,6 +115,34 @@ static func _lay(card: Dictionary, g: float) -> void:
 		return not spec["blocks"].any(func(b: Dictionary) -> bool: return q["p"].distance_to(b["c"]) < b["r"] + 105.0 * q["s"]))
 	if rng.randf() < 0.5:
 		_mirror()
+	for f in spec["floors"]:
+		f["pts"] = fillable(f["pts"])
+
+
+## The outline, tidied until it can be cut into triangles. Clipping one piece
+## by another now and then leaves a loop or a hair-thin spur.
+static func fillable(pts: PackedVector2Array) -> PackedVector2Array:
+	for d in [0.0, 2.0, 5.0, 10.0]:
+		var best := pts
+		if d > 0.0:
+			# In and out again: spurs thinner than this do not come back.
+			var area := 0.0
+			for q in Geometry2D.offset_polygon(pts, -d):
+				for r in Geometry2D.offset_polygon(q, d):
+					var b := RuinMap._area(r)
+					if b > area:
+						area = b
+						best = r
+		if not Geometry2D.triangulate_polygon(best).is_empty():
+			return best
+	return Geometry2D.convex_hull(pts)
+
+
+static func _area(p: PackedVector2Array) -> float:
+	var s := 0.0
+	for i in p.size():
+		s += p[i].cross(p[(i + 1) % p.size()])
+	return absf(s) * 0.5
 
 
 # --- Small tools -----------------------------------------------------------------
