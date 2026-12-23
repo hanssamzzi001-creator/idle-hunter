@@ -35,6 +35,8 @@ const _ICONS := {
 	"suit_heavy": '<path d="M7 4h10l3 3v5l-2 1v8H6v-8l-2-1V7z"/><path d="M8.5 8h7v5h-7zM8.5 16h7M12 4v4"/>',
 	"wall": '<path d="M3 8h18v12H3z"/><path d="M3 14h18M9 8v6M15 8v6M6 14v6M12 14v6M18 14v6"/><path d="M5 8l1-3h12l1 3"/>',
 	"turret": '<circle cx="10" cy="13" r="5"/><path d="M14 11h8v3h-8"/><path d="M6 18l-2 3h12l-2-3"/>',
+	"drone": '<path d="M12 3l8 15-8-4-8 4z"/><path d="M12 3v-1"/><circle cx="12" cy="11" r="1.5"/>',
+	"zap": '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
 	"mine": '<ellipse cx="12" cy="15" rx="8" ry="4"/><path d="M12 11V7"/><circle cx="12" cy="6" r="1.5"/>',
 	"grenade": '<circle cx="11" cy="14" r="6.5"/><path d="M9 7.5h4v-2h-4z"/><path d="M13 6l4-2.5 1.5 1.5"/><path d="M8 13h6M8 16h6"/>',
 	"hide": '<path d="M2 12s3.6-6 10-6c2 0 3.7.6 5.1 1.4M22 12s-3.6 6-10 6c-2 0-3.7-.6-5.1-1.4"/><path d="M9.5 14.5a3.5 3.5 0 0 1 5-5M3 21L21 3"/>',
@@ -281,11 +283,11 @@ static func defense_effect(key: String, lv: int) -> String:
 	var show := maxi(lv, 1)
 	match key:
 		"wall":
-			return "한 칸 내구도 체력의 %d%% · 방벽 뒤에선 받는 피해 -%d%% · 전투 뒤 자동 수리" % [roundi(Balance.wall_hp_ratio(show) * Balance.WALL_PIECE_HP * 100.0), roundi(Balance.WALL_COVER_REDUCTION * 100.0)]
+			return "한 칸 내구도 체력의 %d%% · 실드 안에선 받는 피해 -%d%% · 깨져도 다시 충전" % [roundi(Balance.wall_hp_ratio(show) * Balance.WALL_PIECE_HP * 100.0), roundi(Balance.WALL_COVER_REDUCTION * 100.0)]
 		"turret":
 			return "옆·뒤로 오는 좀비 우선 · 화력의 %d%%로 자동 사격" % roundi(Balance.turret_ratio(show) * 100.0)
 		"mine":
-			return "밟으면 화력 x%.1f 폭발 · %d초 뒤 재설치" % [Balance.mine_mult(show), int(Balance.MINE_REARM)]
+			return "드론이 깔아 둔 폭뢰 · 밟으면 화력 x%.1f 폭발 · %d초 뒤 다시 투하" % [Balance.mine_mult(show), int(Balance.MINE_REARM)]
 		"wire":
 			return "지나가는 좀비 속도 -%d%% · 가시 피해 %.1f%%" % [roundi(Balance.wire_slow(show) * 100.0), Balance.wire_ratio(show) * 100.0]
 	return ""

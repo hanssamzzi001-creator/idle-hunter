@@ -1,9 +1,9 @@
-# 진지 models (2026-12-21)
-Built procedurally by Claude (three.js source: project files idle-hunter/art/jinji-v2/src, export.html).
-Textures: Poly Haven (CC0) hessian_230, rough_concrete, concrete_floor_damaged_01, metal_plate,
-green_metal_rust, weathered_planks, rusty_metal_02 (some desaturated), downscaled to 256 px.
-Tiers: 1-3 military (sandbags, HESCO, T-wall), 4-5 SF (energy shield wall, armored bulwark).
+# 진지 models
+## drone_t1..t5.glb (전투 드론, 2026-12-23)
+Built procedurally by Claude, no textures (three.js source: project files idle-hunter/art/drone-shield/src/dr.js, dartV3 / droneOnly; export_drone.html).
+Tiers: 1 plywood scrap dart, 2 olive military dart, 3 gunmetal + sand tactical, 4 white ceramic + navy SF, 5 black split twin-blade with crimson core.
+The 에너지 실드 and 전기장 are drawn in code (assets/shaders/energy_shield.gdshader, shock_field.gdshader).
 
-## props/ (camp supplies)
-ammo_box, barrel_03, wooden_military_crate, metal_jerrycan_green: Poly Haven (https://polyhaven.com/models), CC0. Simplified to ~15% and 256 px JPEG textures with gltf-transform.
-camp_ground.png: made for this game (procedural).
+## mine_t1..t4.glb (2026-12-21)
+Built procedurally by Claude (three.js source: project files idle-hunter/art/jinji-v2/src, export.html).
+Textures: Poly Haven (CC0) metal_plate, rusty_metal_02, green_metal_rust, downscaled to 256 px.

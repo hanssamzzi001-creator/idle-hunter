@@ -1072,7 +1072,7 @@ func _on_wall_broke(w: Wall) -> void:
 	if now - _wall_popup_at < 0.5:
 		return  # several pieces at once: one caption
 	_wall_popup_at = now
-	DamagePopup.spawn(_fx_layer, w.position + Vector2(0, -50), "방벽 붕괴!", Color("ffb4b4"), true)
+	DamagePopup.spawn(_fx_layer, w.position + Vector2(0, -50), "실드 붕괴!", Color("ffb4b4"), true)
 	_shake = 10.0
 
 
