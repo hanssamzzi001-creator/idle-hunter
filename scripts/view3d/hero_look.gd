@@ -518,6 +518,9 @@ func _worn_piece(slot: String, g: int) -> bool:
 		p.add_child(mi)
 		if slot == "helmet" and (g == 5 or g == 7):
 			mi.add_child(_helmet_extra(g))
+			if g == 5:
+				# Only the shell above is shown (see _helmet_extra).
+				mi.mesh = null
 	root.free()
 	return true
 
@@ -532,23 +535,32 @@ func _helmet_extra(g: int) -> MeshInstance3D:
 	gold.roughness = 0.3
 	gold.metallic_specular = 0.7
 	var x := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.1
+	sm.height = 0.2
+	sm.radial_segments = 20
+	sm.rings = 10
+	x.mesh = sm
 	if g == 5:
-		var sm := SphereMesh.new()
-		sm.radius = 0.1
-		sm.height = 0.2
-		sm.radial_segments = 16
-		sm.rings = 8
-		x.mesh = sm
-		# The scan's glass bubble is see-through: the gold dome is the
-		# whole helmet inside the white rim.
-		x.scale = Vector3(1.25, 1.18, 1.4)
-		x.position = Vector3(0, 0.1, 0.025)
-	else:
-		# A low fin along the crown, front to back, sunk into the shell.
-		var bm := PrismMesh.new()
-		bm.size = Vector3(0.032, 0.05, 0.15)
-		x.mesh = bm
-		x.position = Vector3(0, 0.222, 0.045)
+		# The scan's bubble was see-through glass with a loose rim: a clean
+		# white shell instead, the gold visor bulging out of its face.
+		var shell := StandardMaterial3D.new()
+		shell.albedo_color = Color("e9e6df")
+		shell.roughness = 0.55
+		x.material_override = shell
+		x.scale = Vector3(1.28, 1.2, 1.38)
+		x.position = Vector3(0, 0.1, 0.02)
+		var v := MeshInstance3D.new()
+		v.mesh = sm
+		v.material_override = gold
+		v.scale = Vector3(0.82, 0.68, 0.72)
+		v.position = Vector3(0, 0.0, 0.043) / x.scale
+		v.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		x.add_child(v)
+		return x
+	# SS: a rounded gold ridge along the crown, half sunk into the shell.
+	x.scale = Vector3(0.16, 0.38, 1.05)
+	x.position = Vector3(0, 0.215, 0.04)
 	x.material_override = gold
 	x.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return x

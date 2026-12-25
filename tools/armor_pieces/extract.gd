@@ -22,13 +22,13 @@ var _smooth := false
 const OVERRIDE := {
 	"knee:7": {"budget": 1400},
 	"boots:7": {"budget": 1600},
-	"armor:5": {"smooth": true, "tint": Color(0.37, 0.375, 0.385), "top": 1.58, "x": [-0.2, 0.2]},
+	"armor:5": {"smooth": true, "tint": Color(0.37, 0.375, 0.385), "top": 1.58, "x": [-0.2, 0.2], "z": [-0.15, 0.4]},
 	"shoulder:5": {"smooth": true, "tint": Color(0.37, 0.375, 0.385)},
 	"knee:5": {"budget": 1400, "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
 	"boots:5": {"budget": 1600, "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
 	"shoulder:3": {"top": 1.5, "z": [-0.07, 0.4]},
-	"armor:7": {"top": 1.62, "x": [-0.2, 0.2]},
-	"armor:3": {"z": [-0.07, 0.4]},
+	"armor:7": {"top": 1.62, "x": [-0.2, 0.2], "z": [-0.09, 0.4]},
+	"armor:3": {"z": [-0.11, 0.4]},
 	"helmet:5": {"z": [-0.4, 0.4]},
 	"helmet:7": {"tint": Color(0.2, 0.215, 0.235)},
 	"knee:0": {"orange": true},
@@ -221,7 +221,7 @@ func _make(slot: String, g: int) -> void:
 				continue
 		if front_only:
 			var fn: Vector3 = (wv[I[t + 1]] - wv[I[t]]).cross(wv[I[t + 2]] - wv[I[t]])
-			if fn.length() > 0.0 and fn.normalized().z < -0.15:
+			if fn.length() > 0.0 and fn.normalized().z < 0.2:
 				continue
 		if (drop_skin or drop_orange) and img:
 			var uv: Vector2 = (UV[I[t]] + UV[I[t + 1]] + UV[I[t + 2]]) / 3.0
@@ -290,6 +290,8 @@ func _make(slot: String, g: int) -> void:
 	m.metallic = mat.metallic if mat else 0.0
 	m.metallic_specular = 0.4
 	var fit := _fit(slot, g, P, pv, standalone)
+	pn = _smooth_normals(pv, pn, pi)
+	_flat = false
 	var out := Node3D.new()
 	out.name = "%s_g%d" % [slot, g]
 	for side in fit:
@@ -397,6 +399,20 @@ func _bake(img: Image, dv: PackedVector3Array, dn: PackedVector3Array, du: Packe
 				if best >= 0:
 					out.set_pixel(x, y, cols[best])
 					filled[y * size + x] = 1
+	# Texels no triangle reached take the average colour, not black (they
+	# showed as black specks through mip levels).
+	var mean := Color(0, 0, 0)
+	var nf := 0
+	for y in range(0, size, 4):
+		for x in range(0, size, 4):
+			if filled[y * size + x] == 1:
+				mean += out.get_pixel(x, y)
+				nf += 1
+	mean = mean / maxf(nf, 1)
+	for y in size:
+		for x in size:
+			if filled[y * size + x] == 0:
+				out.set_pixel(x, y, mean)
 	# Grow the islands a few texels so mip levels do not pull in black.
 	for it in 8:
 		var nxt := filled.duplicate()
@@ -645,6 +661,33 @@ func _fit_arm(slot: String, ov: Dictionary, pv: PackedVector3Array) -> Array:
 		res.append(["RightHand", (mirror * t).translated(-hero_bones["RightHand"]), ["x<", -wrist]])
 		res.append(["RightForeArm", (mirror * t).translated(-hero_bones["RightForeArm"]), ["x>=", -wrist]])
 	return res
+
+
+## Scan normals are noisy and split at every UV seam: shading looked
+## crumpled and seams showed as dotted lines. Area-weighted face normals,
+## shared by every vertex at the same spot, each face turned to agree with
+## the scan's own normals.
+func _smooth_normals(pv: PackedVector3Array, pn: PackedVector3Array, pi: PackedInt32Array) -> PackedVector3Array:
+	var key := {}
+	var acc := {}
+	for i in pv.size():
+		var k := Vector3i((pv[i] * 1000.0).round())
+		key[i] = k
+		if not acc.has(k):
+			acc[k] = Vector3.ZERO
+	for t in range(0, pi.size(), 3):
+		var a := pv[pi[t]]
+		var fnv := (pv[pi[t + 1]] - a).cross(pv[pi[t + 2]] - a)
+		if fnv.dot(pn[pi[t]] + pn[pi[t + 1]] + pn[pi[t + 2]]) < 0.0:
+			fnv = -fnv
+		for j in 3:
+			acc[key[pi[t + j]]] += fnv
+	var out := PackedVector3Array()
+	out.resize(pv.size())
+	for i in pv.size():
+		var v: Vector3 = acc[key[i]]
+		out[i] = v.normalized() if v.length() > 0.0 else pn[i]
+	return out
 
 
 func _emit(out: Node3D, side: Array, pv: PackedVector3Array, pn: PackedVector3Array, pu: PackedVector2Array, pi: PackedInt32Array, m: Material) -> void:
