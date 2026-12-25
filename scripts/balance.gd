@@ -974,7 +974,9 @@ const MISSILE_FLIGHT := 0.55
 
 
 static func missile_every(form: String) -> float:
-	return MINE_REARM / float(maxi(formation_count(form, "mine"), 1))
+	# x2 (밸런스 bot 12-23): missiles at the old rearm pace made stage 70
+	# 3.2 h -> 2.4 h; doubled it is back to 3.1 h.
+	return 2.0 * MINE_REARM / float(maxi(formation_count(form, "mine"), 1))
 
 ## Boss types alternate: tanks need firepower (turret, mines),
 ## chargers need survival (wall, wire).

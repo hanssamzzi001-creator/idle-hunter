@@ -579,8 +579,10 @@ func _follow(delta: float, snap := false) -> void:
 	# closer to the survivor.
 	var m := VIEW_C * (1.0 - 1.0 / zoom)
 	want.x = clampf(want.x, -20.0 - m.x, FloorMap.SIZE.x - 700.0 + m.x)
-	# Extra room past the bottom edge so the yard clears the bottom buttons.
-	want.y = clampf(want.y, -AREA_TOP - 20.0 - m.y, FloorMap.SIZE.y - AREA_BOTTOM + 420.0 + m.y)
+	# Extra room past the bottom edge so the yard clears the bottom buttons,
+	# and past the top so the survivor stays below the guide / backpack
+	# lines under the status bar (bug sweep 12-23: hidden at the map top).
+	want.y = clampf(want.y, -AREA_TOP - 130.0 - m.y, FloorMap.SIZE.y - AREA_BOTTOM + 420.0 + m.y)
 	scroll = want if snap else scroll.lerp(want, minf(delta * 4.0, 1.0))
 	_world2d.scale = Vector2.ONE * zoom
 	_world2d.position = VIEW_C - (scroll + VIEW_C) * zoom
@@ -1285,7 +1287,11 @@ func _approach_routes() -> Array:
 		var way := FloorMap.path(_origin, c)
 		if way.is_empty():
 			continue
-		var first: Vector2 = way[0] if way[0].distance_to(_origin) > 20.0 or way.size() == 1 else way[1]
+		var first: Vector2 = way.back()
+		for w in way:
+			if w.distance_to(_origin) > 20.0:
+				first = w
+				break
 		var d := (first - _origin).normalized()
 		if d == Vector2.ZERO:
 			continue
@@ -3060,6 +3066,9 @@ func _start_boss() -> void:
 	_hero_hp = _hero_hp_max
 	_refill_walls()
 	boss = _spawn_zombie(true, _boss_spawn_point())
+	_boss_anchor = Vector2.INF
+	_boss_still = 0.0
+	_boss_unseen = 0.0
 	_target = boss
 	boss_marks.clear()
 	if boss.is_final:
@@ -3116,11 +3125,82 @@ func _process_boss(delta: float) -> void:
 		return
 	if boss.is_final:
 		_process_final(delta)
+	_watch_boss(delta)
 	if _can_see(boss):
 		_boss_time -= delta
 	_emit_boss_update()
 	if _boss_time <= 0.0:
 		_end_boss(false)
+
+
+## Safety net (bug hunt 2026-12-23: on 27 of 480 ruin maps the boss got
+## stuck on a corner out of the gun's reach; its timer only runs while it
+## is seen, so idle hunting stopped for good). Out of sight and either not
+## getting anywhere for BOSS_STUCK_TIME or unseen for BOSS_UNSEEN_MAX, the
+## boss comes out at a free spot in plain sight of the survivor, inside the
+## gun's reach. The survivor never moves (idle rule).
+const BOSS_STUCK_TIME := 5.0
+const BOSS_UNSEEN_MAX := 20.0
+const BOSS_STUCK_RADIUS := 25.0
+var _boss_anchor := Vector2.INF
+var _boss_still := 0.0
+var _boss_unseen := 0.0
+## Times the boss was brought in by _watch_boss (tests / bug hunt).
+var boss_moves := 0
+
+
+func _watch_boss(delta: float) -> void:
+	if _can_see(boss) or boss.leap > 0.0 or boss.cast > 0.0:
+		_boss_unseen = 0.0
+		_boss_still = 0.0
+		_boss_anchor = boss.position
+		return
+	_boss_unseen += delta
+	if _boss_anchor == Vector2.INF or boss.position.distance_to(_boss_anchor) > BOSS_STUCK_RADIUS:
+		_boss_anchor = boss.position
+		_boss_still = 0.0
+	else:
+		_boss_still += delta
+	if _boss_still < BOSS_STUCK_TIME and _boss_unseen < BOSS_UNSEEN_MAX:
+		return
+	var at := _boss_entry_spot()
+	_boss_still = 0.0
+	_boss_unseen = 0.0
+	_boss_anchor = Vector2.INF
+	if at == Vector2.INF:
+		return
+	boss_moves += 1
+	boss.position = at
+	boss.goal = at
+	boss.reach = 0.0
+	if not boss.is_alert():
+		boss.alert()
+	Sfx.play("zombie_alert", -2.0)
+	_shake = maxf(_shake, 8.0)
+	DamagePopup.spawn(_fx_layer, at + Vector2(0, -70), "!", Color("ff3a40"), true)
+
+
+## A free spot in plain sight of the survivor, inside the gun's reach,
+## with a straight walk to them, as close as it can be to the way the boss
+## was coming from. INF when there is none.
+func _boss_entry_spot() -> Vector2:
+	var reach := GameState.weapon_range() * FloorMap.reach_mult()
+	var toward := (boss.position - hero.position).normalized()
+	if toward == Vector2.ZERO:
+		toward = _threat_dir
+	var fallback := Vector2.INF
+	for k in [0.75, 0.6, 0.45, 0.3]:
+		var r: float = maxf(reach * k, 90.0)
+		for i in 16:
+			var ang := toward.angle() + (float((i + 1) / 2) * (1.0 if i % 2 == 0 else -1.0)) * TAU / 16.0
+			var p := hero.position + Vector2.from_angle(ang) * r
+			if not FloorMap.is_free(p) or not FloorMap.line_clear(hero.position, p):
+				continue
+			if FloorMap._grid_clear(p, hero.position):
+				return p
+			if fallback == Vector2.INF:
+				fallback = p
+	return fallback
 
 
 func _emit_boss_update() -> void:
