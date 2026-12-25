@@ -49,7 +49,11 @@ uniform int hide_bits = 0;
 // Regions under a piece with holes (vests, trousers): kept, pulled in a
 // little so they show only through the gaps.
 uniform int shrink_bits = 0;
+// Regions under a chest piece: drawn as a dark under-suit, pulled in
+// further so the model's own vest and pouches stay under the plates.
+uniform int core_bits = 0;
 varying float hidden;
+varying float core;
 
 void vertex() {
 	leg_w = COLOR.r;
@@ -57,6 +61,10 @@ void vertex() {
 	hidden = (reg > 0 && ((hide_bits >> reg) & 1) == 1) ? 1.0 : 0.0;
 	if (reg > 0 && ((shrink_bits >> reg) & 1) == 1) {
 		VERTEX -= NORMAL * 0.02;
+	}
+	core = (reg > 0 && ((core_bits >> reg) & 1) == 1) ? 1.0 : 0.0;
+	if (core > 0.5) {
+		VERTEX -= NORMAL * 0.045;
 	}
 }
 
@@ -177,4 +185,10 @@ void fragment() {
 		em += line_col.rgb * line * line_amount * pulse;
 	}
 	EMISSION = em + vec3(flash);
+	if (core > 0.5) {
+		ALBEDO = vec3(0.075, 0.08, 0.09) * (0.8 + 0.4 * l);
+		ROUGHNESS = 0.85;
+		METALLIC = 0.0;
+		EMISSION = vec3(flash);
+	}
 }
