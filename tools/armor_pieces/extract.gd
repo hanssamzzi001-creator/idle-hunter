@@ -32,6 +32,8 @@ const OVERRIDE := {
 	"helmet:5": {"z": [-0.4, 0.4]},
 	"helmet:7": {"tint": Color(0.2, 0.215, 0.235)},
 	"knee:0": {"orange": true},
+	# The pad's side wing stood out past the leg.
+	"knee:3": {"front": 0.55},
 	"hands:4": {"from": 2, "tint": Color(0.16, 0.165, 0.17)},
 	"hands:0": {"dir": Vector3(0, 0, -1), "xmin": 0.0},
 	"hands:5": {"dir": Vector3(0, 1, 0), "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
@@ -224,7 +226,7 @@ func _make(slot: String, g: int) -> void:
 			# Side and back faces are the straps that hung loose.
 			# Godot winds front faces clockwise: this cross product points
 			# inward, so the outward normal is its negative.
-			if fn.length() > 0.0 and -fn.normalized().z < 0.2:
+			if fn.length() > 0.0 and -fn.normalized().z < float(ov.get("front", 0.2)):
 				continue
 		if (drop_skin or drop_orange) and img:
 			var uv: Vector2 = (UV[I[t]] + UV[I[t + 1]] + UV[I[t + 2]]) / 3.0
