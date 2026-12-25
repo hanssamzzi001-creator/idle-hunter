@@ -604,6 +604,14 @@ func _fit(slot: String, g: int, P: Dictionary, pv: PackedVector3Array, standalon
 		if top < 1.53:
 			sc.y *= (1.53 - hc.y) / maxf(top - hc.y, 0.01)
 			t = Transform3D(Basis.from_scale(sc), hc - sc_c * sc)
+	if slot == "knee" and pv.size() > 0:
+		# The pad on the knee's centre line: the band centre sat it a few
+		# cm to the outside, its wing standing past the leg.
+		var mx := 0.0
+		for v in pv:
+			mx += (t * v).x
+		mx /= pv.size()
+		t.origin.x += hero_bones["LeftLeg"].x - mx
 	match slot:
 		"helmet":
 			res.append(["Head", t.translated(-hero_bones["Head"]), null])
