@@ -189,8 +189,10 @@ func _make(slot: String, g: int) -> void:
 	var front_only := false
 	if key == "knee" and standalone:
 		# The pad itself: a trouser tube cut there gaped at its top edge.
-		y0 = maxf(y0, 0.4 * src_h / H)
-		y1 = minf(y1, 0.6 * src_h / H)
+		# Mostly below the joint: the pad rides the shin, so a part above it
+		# swung out of the thigh when crouching.
+		y0 = maxf(y0, 0.38 * src_h / H)
+		y1 = minf(y1, 0.565 * src_h / H)
 		front_only = true
 	var outer: bool = ov.get("outer", false)
 	var oz := 0.0
@@ -221,6 +223,7 @@ func _make(slot: String, g: int) -> void:
 				continue
 		if front_only:
 			var fn: Vector3 = (wv[I[t + 1]] - wv[I[t]]).cross(wv[I[t + 2]] - wv[I[t]])
+			# Side and back faces are the straps that hung loose.
 			if fn.length() > 0.0 and fn.normalized().z < 0.2:
 				continue
 		if (drop_skin or drop_orange) and img:
