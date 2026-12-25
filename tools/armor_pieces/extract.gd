@@ -32,7 +32,7 @@ const OVERRIDE := {
 	"hands:5": {"dir": Vector3(0, 1, 0), "tint": Color(0.4, 0.42, 0.45)},
 	"armor:0": {"skin": true, "top": 1.47},
 }
-const MAX_TEX := {"helmet": 512, "vest": 512, "shoulder": 256, "glove": 256, "knee": 256, "boots": 256}
+const MAX_TEX := {"helmet": 256, "vest": 256, "shoulder": 128, "glove": 128, "knee": 128, "boots": 128}
 
 var parts: Dictionary
 var src_dir := ""
@@ -672,5 +672,5 @@ func _emit(out: Node3D, side: Array, pv: PackedVector3Array, pn: PackedVector3Ar
 		st.generate_normals()
 	var mi := MeshInstance3D.new()
 	mi.name = bone
-	mi.mesh = st.commit()
+	mi.mesh = st.commit(null, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 	out.add_child(mi)
