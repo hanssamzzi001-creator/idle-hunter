@@ -17,19 +17,24 @@ const BUDGET := {"helmet": 1600, "vest": 2600, "shoulder": 700, "glove": 900, "k
 ## skin-coloured faces), top (vest top in the 1.85 m frame).
 var _tint := Color(0, 0, 0, 0)
 var _flat := false
+var _smooth := false
 
 const OVERRIDE := {
-	"shoulder:3": {"top": 1.5},
-	"armor:5": {"tint": Color(0.4, 0.42, 0.45), "outer": true},
-	"shoulder:5": {"tint": Color(0.4, 0.42, 0.45)},
-	"knee:5": {"tint": Color(0.4, 0.42, 0.45)},
-	"boots:5": {"tint": Color(0.4, 0.42, 0.45)},
-	"armor:7": {"top": 1.62},
+	"knee:7": {"budget": 1400},
+	"boots:7": {"budget": 1600},
+	"armor:5": {"smooth": true, "tint": Color(0.37, 0.375, 0.385), "top": 1.58, "x": [-0.2, 0.2]},
+	"shoulder:5": {"smooth": true, "tint": Color(0.37, 0.375, 0.385)},
+	"knee:5": {"budget": 1400, "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
+	"boots:5": {"budget": 1600, "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
+	"shoulder:3": {"top": 1.5, "z": [-0.07, 0.4]},
+	"armor:7": {"top": 1.62, "x": [-0.2, 0.2]},
+	"armor:3": {"z": [-0.07, 0.4]},
+	"helmet:5": {"z": [-0.4, 0.4]},
 	"helmet:7": {"tint": Color(0.2, 0.215, 0.235)},
 	"knee:0": {"orange": true},
 	"hands:4": {"from": 2, "tint": Color(0.16, 0.165, 0.17)},
 	"hands:0": {"dir": Vector3(0, 0, -1), "xmin": 0.0},
-	"hands:5": {"dir": Vector3(0, 1, 0), "tint": Color(0.4, 0.42, 0.45)},
+	"hands:5": {"dir": Vector3(0, 1, 0), "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
 	"armor:0": {"skin": true, "top": 1.47},
 }
 const MAX_TEX := {"helmet": 256, "vest": 256, "shoulder": 128, "glove": 128, "knee": 128, "boots": 128}
@@ -156,6 +161,11 @@ func _make(slot: String, g: int) -> void:
 			src_v.append(wv[i] * s0)
 	var ov: Dictionary = OVERRIDE.get("%s:%d" % [slot, g], {})
 	var armcut: bool = ov.get("armcut", false)
+	# Tighter cut boxes than the icon's (source units, like parts.json).
+	if ov.has("x"):
+		x0 = ov["x"][0]; x1 = ov["x"][1]
+	if ov.has("z"):
+		z0 = ov["z"][0]; z1 = ov["z"][1]
 	var arm := _src_arm() if armcut else []
 	var paired := slot in ["shoulder", "hands", "knee", "boots"]
 	if paired and standalone:
@@ -266,6 +276,7 @@ func _make(slot: String, g: int) -> void:
 	# The source atlases are hundreds of tiny islands, so a shrunk copy
 	# bleeds: unwrap the thin mesh afresh and bake the dense mesh's colours
 	# onto it (nearest dense vertex).
+	_smooth = OVERRIDE.get("%s:%d" % [slot, g], {}).get("smooth", false)
 	_tint = OVERRIDE.get("%s:%d" % [slot, g], {}).get("tint", Color(0, 0, 0, 0))
 	var baked := _bake(img, pv, pn, pu, pi, MAX_TEX[key], "%s_g%d" % [slot, g])
 	pv = baked[0]
@@ -387,7 +398,7 @@ func _bake(img: Image, dv: PackedVector3Array, dn: PackedVector3Array, du: Packe
 					out.set_pixel(x, y, cols[best])
 					filled[y * size + x] = 1
 	# Grow the islands a few texels so mip levels do not pull in black.
-	for it in 3:
+	for it in 8:
 		var nxt := filled.duplicate()
 		for y in size:
 			for x in size:
@@ -401,13 +412,13 @@ func _bake(img: Image, dv: PackedVector3Array, dn: PackedVector3Array, du: Packe
 						nxt[y * size + x] = 1
 						break
 		filled = nxt
-	# Recolour (keeps the shading): same cut, another finish for this grade.
+	# Recolour (keeps the shading; smooth: plate steel, scan blotches flattened): same cut, another finish for this grade.
 	if _tint.a > 0.0:
 		for y in size:
 			for x in size:
 				var c := out.get_pixel(x, y)
 				var l := c.get_luminance()
-				out.set_pixel(x, y, Color(_tint.r, _tint.g, _tint.b) * (0.5 + 1.6 * l))
+				out.set_pixel(x, y, Color(_tint.r, _tint.g, _tint.b) * ((1.3 + 0.7 * l) if _smooth else (0.5 + 1.6 * l)))
 	var tp := OUT + "tex/" + name + ".png"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT + "tex/"))
 	out.save_png(ProjectSettings.globalize_path(tp))

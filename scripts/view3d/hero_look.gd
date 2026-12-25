@@ -522,7 +522,7 @@ func _worn_piece(slot: String, g: int) -> bool:
 	return true
 
 
-## What the cut helmet lacks next to its bag icon: A's gold sun visor (the
+## What the cut helmet lacks next to its bag icon: A's gold visor dome (the
 ## scan's glass was a separate see-through part) and SS's gold crest.
 func _helmet_extra(g: int) -> MeshInstance3D:
 	var gold := StandardMaterial3D.new()
@@ -539,14 +539,16 @@ func _helmet_extra(g: int) -> MeshInstance3D:
 		sm.radial_segments = 16
 		sm.rings = 8
 		x.mesh = sm
-		x.scale = Vector3(0.98, 0.82, 0.8)
-		x.position = Vector3(0, 0.088, 0.068)
+		# The scan's glass bubble is see-through: the gold dome is the
+		# whole helmet inside the white rim.
+		x.scale = Vector3(1.25, 1.18, 1.4)
+		x.position = Vector3(0, 0.1, 0.025)
 	else:
 		# A low fin along the crown, front to back, sunk into the shell.
 		var bm := PrismMesh.new()
-		bm.size = Vector3(0.028, 0.045, 0.24)
+		bm.size = Vector3(0.032, 0.05, 0.15)
 		x.mesh = bm
-		x.position = Vector3(0, 0.232, 0.05)
+		x.position = Vector3(0, 0.222, 0.045)
 	x.material_override = gold
 	x.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return x

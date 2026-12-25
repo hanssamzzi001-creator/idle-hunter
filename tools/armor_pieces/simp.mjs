@@ -35,5 +35,23 @@ if (res.length > target * 3 * (target > 5000 ? 1.3 : 3.5)) {
     cell *= 1.15;
   }
 }
+// Drop loose crumbs (scan flecks, threads): pieces joined by position
+// that hold under 1.5% of the triangles.
+{
+  const key = (v) => Math.round(pos[v*3]*1000)+','+Math.round(pos[v*3+1]*1000)+','+Math.round(pos[v*3+2]*1000);
+  const id = new Map(), par = [];
+  const vid = (v) => { const k = key(v); let r = id.get(k); if (r === undefined) { r = par.length; par.push(r); id.set(k, r); } return r; };
+  const find = (a) => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+  const tv = [];
+  for (let i = 0; i < res.length; i += 3) {
+    const a = vid(res[i]), b2 = vid(res[i+1]), c = vid(res[i+2]);
+    tv.push(a); par[find(a)] = find(b2); par[find(b2)] = find(c);
+  }
+  const cnt = new Map();
+  for (const a of tv) { const r = find(a); cnt.set(r, (cnt.get(r) || 0) + 1); }
+  const min = Math.max(12, tv.length * 0.015), keep = [];
+  for (let t = 0; t < tv.length; t++) if (cnt.get(find(tv[t])) >= min) keep.push(res[t*3], res[t*3+1], res[t*3+2]);
+  if (keep.length > res.length * 0.5) res = Uint32Array.from(keep);
+}
 console.log('in', ni / 3, 'out', res.length / 3, 'err', err.toFixed(4));
 fs.writeFileSync(out, Buffer.from(res.buffer, res.byteOffset, res.byteLength));
