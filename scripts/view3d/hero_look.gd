@@ -211,7 +211,7 @@ const HIDES := {
 }
 const FULL_FACE := [3, 5, 6, 7, 8]
 ## Covered regions that stay drawn (pulled in) because the piece has gaps.
-const SHRINK_ONLY := [Region.KNEE]
+const SHRINK_ONLY := [Region.KNEE, Region.FOOT]
 
 
 static func _region(bone: String, y: float) -> int:
