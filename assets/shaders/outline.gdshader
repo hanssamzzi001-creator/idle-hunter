@@ -14,7 +14,10 @@ varying float hidden;
 
 void vertex() {
 	int reg = int(COLOR.g * 10.0 + 0.5);
-	hidden = (hide_bits != 0 && reg > 0 && ((hide_bits >> reg) & 1) == 1) ? 1.0 : 0.0;
+	// Pulled-in regions lose their outline too: its hull showed as a black
+	// blot through the gaps of the piece over them.
+	int gone = hide_bits | shrink_bits;
+	hidden = (gone != 0 && reg > 0 && ((gone >> reg) & 1) == 1) ? 1.0 : 0.0;
 	if (reg > 0 && ((shrink_bits >> reg) & 1) == 1) {
 		VERTEX -= NORMAL * 0.02;
 	}

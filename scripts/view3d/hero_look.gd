@@ -131,6 +131,8 @@ func apply(t: int, slots := {}) -> void:
 					hide |= 1 << r
 			if slot == "helmet" and g in FULL_FACE:
 				hide |= 1 << Region.FACE
+	if hide & (1 << Region.TORSO):
+		_torso_core()
 	_drop_hidden(hide)
 	for m in _mats:
 		m.set_shader_parameter("hide_bits", hide)
@@ -553,8 +555,8 @@ func _helmet_extra(g: int) -> MeshInstance3D:
 		var v := MeshInstance3D.new()
 		v.mesh = sm
 		v.material_override = gold
-		v.scale = Vector3(0.82, 0.68, 0.72)
-		v.position = Vector3(0, 0.0, 0.043) / x.scale
+		v.scale = Vector3(0.78, 0.6, 0.62)
+		v.position = Vector3(0, -0.004, 0.062) / x.scale
 		v.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		x.add_child(v)
 		return x
@@ -564,6 +566,29 @@ func _helmet_extra(g: int) -> MeshInstance3D:
 	x.material_override = gold
 	x.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return x
+
+
+## The body under a chest piece is cut away (its own gear stuck out
+## through the plates), so the gaps of the piece looked into an empty
+## shell. A dark under-suit core fills them: an oval column on the spine.
+func _torso_core() -> void:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color("1b1d20")
+	m.roughness = 0.9
+	var cm := CylinderMesh.new()
+	cm.top_radius = 1.0
+	cm.bottom_radius = 0.9
+	cm.height = 1.0
+	cm.radial_segments = 14
+	cm.rings = 1
+	var p := _part("mixamorig_Spine1", Vector3(0, 0.1, 0.02))
+	if p == null:
+		return
+	var x := MeshInstance3D.new()
+	x.mesh = cm
+	x.material_override = m
+	x.scale = Vector3(0.13, 0.32, 0.075)
+	p.add_child(x)
 
 
 ## One armour piece as its grade's kit (the same item the bag icon shows).

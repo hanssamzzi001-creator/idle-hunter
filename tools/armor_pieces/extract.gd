@@ -28,7 +28,7 @@ const OVERRIDE := {
 	"boots:5": {"budget": 1600, "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
 	"shoulder:3": {"top": 1.5, "z": [-0.07, 0.4]},
 	"armor:7": {"top": 1.62, "x": [-0.2, 0.2], "z": [-0.09, 0.4]},
-	"armor:3": {"z": [-0.11, 0.4]},
+	"armor:3": {"z": [-0.145, 0.4]},
 	"helmet:5": {"z": [-0.4, 0.4]},
 	"helmet:7": {"tint": Color(0.2, 0.215, 0.235)},
 	"knee:0": {"orange": true},
