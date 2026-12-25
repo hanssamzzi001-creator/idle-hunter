@@ -105,6 +105,13 @@ static func piece_tier(g: int) -> int:
 ## Without slots every piece follows the suit (debug herotier=N).
 func apply(t: int, slots := {}) -> void:
 	tier = clampi(t, 0, TIERS.size() - 1)
+	if not slots.is_empty():
+		# The suit under the armour follows the armour alone (not the gun),
+		# so a full S set wears the dark under-suit, not camo.
+		var gs := []
+		for slot in SLOTS:
+			gs.append(slots.get(slot, -1))
+		tier = tier_for(gs)
 	var d: Dictionary = TIERS[tier]
 	_body(d)
 	for n in _nodes:
@@ -112,10 +119,25 @@ func apply(t: int, slots := {}) -> void:
 	_nodes.clear()
 	_strobes.clear()
 	_spin.clear()
+	var hide := 0
+	var shrink := 0
 	for slot in SLOTS:
 		var g: int = int(slots.get(slot, tier * 2)) if not slots.is_empty() else (8 if tier == 4 else tier * 2)
-		if g >= 0:
-			_build_slot(slot, g)
+		if g >= 0 and _build_slot(slot, g):
+			for r in HIDES[slot]:
+				if r in SHRINK_ONLY:
+					shrink |= 1 << r
+				else:
+					hide |= 1 << r
+			if slot == "helmet" and g in FULL_FACE:
+				hide |= 1 << Region.FACE
+	_drop_hidden(hide)
+	for m in _mats:
+		m.set_shader_parameter("hide_bits", hide)
+		m.set_shader_parameter("shrink_bits", shrink)
+		if m.next_pass is ShaderMaterial:
+			(m.next_pass as ShaderMaterial).set_shader_parameter("hide_bits", hide)
+			(m.next_pass as ShaderMaterial).set_shader_parameter("shrink_bits", shrink)
 
 
 func _body(d: Dictionary) -> void:
@@ -167,13 +189,53 @@ func _body(d: Dictionary) -> void:
 ## Writes into vertex colour red how much each vertex rides the thighs and
 ## shins, for the shader (gear there gets the trouser camo). Done once per
 ## mesh; the colour channel is unused by the hero's materials.
+## Body regions a worn piece can cover (vertex colour green = region / 10;
+## the shader pulls a covered region in under the piece, see hide_bits).
+enum Region { NONE, HEAD_TOP, FACE, TORSO, UPPER_ARM, FOREARM, KNEE, FOOT, HAND }
+## Which regions each slot covers (by grade: full-face helmets cover the face).
+const HIDES := {
+	"helmet": [Region.HEAD_TOP], "armor": [Region.TORSO], "shoulder": [],
+	"hands": [Region.HAND], "knee": [Region.KNEE], "boots": [Region.FOOT],
+}
+const FULL_FACE := [3, 5, 6, 7, 8]
+## Covered regions that stay drawn (pulled in) because the piece has gaps.
+const SHRINK_ONLY := [Region.KNEE]
+
+
+static func _region(bone: String, y: float) -> int:
+	# y: rest height in the 1.85 m frame.
+	if bone.ends_with("Head") or bone.ends_with("HeadTop_End"):
+		return Region.HEAD_TOP if y > 1.69 else Region.FACE
+	if bone.ends_with("Neck"):
+		return Region.NONE
+	if (bone.contains("Spine") or bone.ends_with("Shoulder")) and y > 1.5:
+		return Region.NONE
+	if bone.contains("Spine") or bone.ends_with("Shoulder") or (bone.ends_with("Hips") and y > 0.98):
+		return Region.TORSO
+	if bone.ends_with("Arm") and not bone.ends_with("ForeArm"):
+		return Region.UPPER_ARM
+	if bone.contains("Hand"):
+		return Region.HAND
+	if bone.ends_with("ForeArm"):
+		return Region.FOREARM
+	if bone.ends_with("Leg") and not bone.ends_with("UpLeg"):
+		return Region.FOOT if y < 0.08 else Region.KNEE if y > 0.36 else Region.NONE
+	if bone.ends_with("UpLeg") and y < 0.6:
+		return Region.KNEE
+	if bone.ends_with("Foot") or bone.contains("Toe"):
+		return Region.FOOT if y < 0.1 else Region.NONE
+	return Region.NONE
+
+
 func _tag_legs(mi: MeshInstance3D) -> void:
 	var mesh := mi.mesh as ArrayMesh
 	if mesh == null or mi.skin == null or mesh.has_meta("legs_tagged"):
 		return
 	var leg := {}
+	var names := []
 	for i in mi.skin.get_bind_count():
 		var n := String(mi.skin.get_bind_name(i))
+		names.append(n)
 		if n.ends_with("UpLeg") or n.ends_with("Leg"):
 			leg[i] = true
 	var out := ArrayMesh.new()
@@ -181,16 +243,31 @@ func _tag_legs(mi: MeshInstance3D) -> void:
 		var arr := mesh.surface_get_arrays(s)
 		var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
 		var w: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
-		var nv: int = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var nv: int = verts.size()
 		var per := bones.size() / maxi(nv, 1)
+		var miny := 1e9
+		var maxy := -1e9
+		for v in verts:
+			miny = minf(miny, v.y)
+			maxy = maxf(maxy, v.y)
+		var ky := 1.85 / maxf(maxy - miny, 0.001)
 		var cols := PackedColorArray()
 		cols.resize(nv)
 		for v in nv:
 			var lw := 0.0
+			var top := 0
+			var topw := -1.0
 			for k in per:
-				if leg.has(bones[v * per + k]):
-					lw += w[v * per + k]
-			cols[v] = Color(lw, 0, 0, 1)
+				var b := bones[v * per + k]
+				var wk := w[v * per + k]
+				if leg.has(b):
+					lw += wk
+				if wk > topw:
+					topw = wk
+					top = b
+			var reg := _region(names[top] if top < names.size() else "", (verts[v].y - miny) * ky)
+			cols[v] = Color(lw, reg / 10.0, 0, 1)
 		arr[Mesh.ARRAY_COLOR] = cols
 		var flags := mesh.surface_get_format(s) & ~Mesh.ARRAY_FORMAT_COLOR
 		flags &= ~(Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_BONES | Mesh.ARRAY_FORMAT_WEIGHTS | Mesh.ARRAY_FORMAT_INDEX)
@@ -200,6 +277,57 @@ func _tag_legs(mi: MeshInstance3D) -> void:
 		out.surface_set_material(s, mesh.surface_get_material(s))
 	out.set_meta("legs_tagged", true)
 	mi.mesh = out
+
+
+## Body meshes without the triangles a worn piece covers, by hide mask
+## (shared: every hero has the same model). Keeps the fully dressed hero
+## lighter than the bare one; the shader discards the rest of a region.
+static var _trimmed := {}
+
+
+func _drop_hidden(hide: int) -> void:
+	for mi in ch._meshes:
+		var full: ArrayMesh = mi.get_meta("full_mesh") if mi.has_meta("full_mesh") else mi.mesh
+		if not mi.has_meta("full_mesh"):
+			mi.set_meta("full_mesh", full)
+		if hide == 0:
+			mi.mesh = full
+			continue
+		var key := "%d:%d" % [full.get_instance_id(), hide]
+		if not _trimmed.has(key):
+			_trimmed[key] = _trim(full, hide)
+		mi.mesh = _trimmed[key]
+
+
+static func _trim(full: ArrayMesh, hide: int) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for s in full.get_surface_count():
+		var arr := full.surface_get_arrays(s)
+		var cols: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var gone := PackedByteArray()
+		gone.resize(cols.size())
+		for v in cols.size():
+			var reg := int(cols[v].g * 10.0 + 0.5)
+			gone[v] = 1 if reg > 0 and (hide >> reg) & 1 == 1 else 0
+		var keep := PackedInt32Array()
+		keep.resize(idx.size())
+		var n := 0
+		for t in range(0, idx.size(), 3):
+			if gone[idx[t]] == 1 and gone[idx[t + 1]] == 1 and gone[idx[t + 2]] == 1:
+				continue
+			keep[n] = idx[t]
+			keep[n + 1] = idx[t + 1]
+			keep[n + 2] = idx[t + 2]
+			n += 3
+		if n == 0:
+			n = 3
+		keep.resize(n)
+		arr[Mesh.ARRAY_INDEX] = keep
+		var flags := full.surface_get_format(s) & ~(Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_BONES | Mesh.ARRAY_FORMAT_WEIGHTS | Mesh.ARRAY_FORMAT_INDEX | Mesh.ARRAY_FORMAT_COLOR)
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
+		out.surface_set_material(s, full.surface_get_material(s))
+	return out
 
 
 ## Hit flash for the shader body (Character3D.set_flash uses an overlay).
@@ -288,310 +416,570 @@ func _cyl(r: float, h: float, m: Material, pos: Vector3, parent: Node3D, rot := 
 	return _mesh(c, m, pos, parent, rot)
 
 
-## Materials of one piece tier: [main, trim, accent glow].
-func _piece_mats(pt: int) -> Array:
-	match pt:
+## Colours of each grade's kit, matching the bag icons (assets/ui/gear/
+## *_g0..8): F site worker, E firefighter, D army digital camo, C hazmat
+## suit, B tactical olive/coyote, A steel plate + gold-visor helmet, S white
+## and pink exo, SS gilded knight, SSS white and teal exo.
+func _kit(g: int) -> Dictionary:
+	match g:
 		0:
-			return [_mat(Color("5c4a36"), 0.95), _mat(Color("8c8a7a"), 0.95), _glow(Color("e0202a"), 1.0)]
+			return {"main": _mat(Color("e8661c"), 0.8), "trim": _mat(Color("d9dcd6"), 0.35, 0.3),
+				"dark": _mat(Color("1d1f22"), 0.85), "skin": _mat(Color("7a4a2a"), 0.8), "acc": _mat(Color("6fcfa8"), 0.85),
+				"hat": _mat(Color("f2f2ee"), 0.4), "shoe": _mat(Color("b07a44"), 0.8)}
 		1:
-			return [_mat(Color("5d6140"), 0.85), _mat(Color("2a2c22"), 0.8), _glow(Color("9fe870"), 1.0)]
+			return {"main": _mat(Color("15171b"), 0.7), "trim": _mat(Color("d6e84a"), 0.45),
+				"dark": _mat(Color("22305e"), 0.85), "skin": _mat(Color("c01c14"), 0.3), "acc": _mat(Color("e0a830"), 0.25, 0.5),
+				"hat": _mat(Color("c01c14"), 0.3), "shoe": _mat(Color("15171b"), 0.5)}
 		2:
-			return [_mat(Color("8a6c48"), 0.8), _mat(Color("1b1c1f"), 0.55), _glow(Color("ff8a2a"), 2.2)]
+			return {"main": _mat(Color("6c7560"), 0.9), "trim": _mat(Color("3d4434"), 0.9),
+				"dark": _mat(Color("1d1f1a"), 0.8), "skin": _mat(Color("8c9480"), 0.9), "acc": _mat(Color("4a5240"), 0.9),
+				"hat": _mat(Color("6c7560"), 0.9), "shoe": _mat(Color("4d5636"), 0.85)}
 		3:
-			return [_mat(Color("c21f2d"), 0.12), _mat(Color("15161a"), 0.35, 0.3), _glow(Color("33d6ff"), 2.0)]
-	return [_mat(Color("2a2c32"), 0.12, 0.55), _mat(Color("c49a45"), 0.25, 0.45), _glow(Color("e8c06a"), 1.2)]
+			return {"main": _mat(Color("eceae4"), 0.6), "trim": _mat(Color("f06a1a"), 0.55),
+				"dark": _mat(Color("202224"), 0.5), "skin": _mat(Color("9a9ea4"), 0.5), "acc": _mat(Color("d02020"), 0.4),
+				"hat": _mat(Color("2a2c2e"), 0.5), "shoe": _mat(Color("eceae4"), 0.6)}
+		4:
+			return {"main": _mat(Color("8a7450"), 0.85), "trim": _mat(Color("4e5634"), 0.85),
+				"dark": _mat(Color("1b1c1f"), 0.6), "skin": _mat(Color("e0742a"), 0.5), "acc": _mat(Color("5c6440"), 0.85),
+				"hat": _mat(Color("6e7046"), 0.8), "shoe": _mat(Color("b8956a"), 0.85)}
+		5:
+			return {"main": _mat(Color("b8bcc2"), 0.25, 0.7), "trim": _mat(Color("c49a45"), 0.3, 0.6),
+				"dark": _mat(Color("3a3c40"), 0.4, 0.5), "skin": _mat(Color("6a4428"), 0.8), "acc": _mat(Color("d8a640"), 0.12, 0.8),
+				"hat": _mat(Color("f0f0ec"), 0.35), "shoe": _mat(Color("b8bcc2"), 0.25, 0.7)}
+		6:
+			return {"main": _mat(Color("eeeae8"), 0.3), "trim": _mat(Color("e0607e"), 0.35),
+				"dark": _mat(Color("26232a"), 0.4), "skin": _mat(Color("8a8088"), 0.4), "acc": _mat(Color("101014"), 0.1),
+				"hat": _mat(Color("eeeae8"), 0.3), "shoe": _mat(Color("eeeae8"), 0.3)}
+		7:
+			return {"main": _mat(Color("8c9096"), 0.28, 0.75), "trim": _mat(Color("d0a24a"), 0.25, 0.7),
+				"dark": _mat(Color("2a2d33"), 0.35, 0.6), "skin": _mat(Color("1f3fa8"), 0.6), "acc": _mat(Color("0c0c0e"), 0.2),
+				"hat": _mat(Color("4a4e56"), 0.25, 0.7), "shoe": _mat(Color("8c9096"), 0.28, 0.75)}
+	return {"main": _mat(Color("f4f6f6"), 0.22), "trim": _glow(Color("27d3cf"), 1.3),
+		"dark": _mat(Color("16181c"), 0.4), "skin": _mat(Color("2aa8a4"), 0.35), "acc": _mat(Color("1fb8b4"), 0.1, 0.3),
+		"hat": _mat(Color("f4f6f6"), 0.22), "shoe": _mat(Color("f4f6f6"), 0.22)}
 
 
-## One armour piece in the shape of its grade. The second grade of each
-## pair (E, C, A, SS) adds one more fitting, so every step shows.
-func _build_slot(slot: String, g: int) -> void:
-	var pt := piece_tier(g)
-	var plus := g % 2 == 1 and g < 8
-	var ms := _piece_mats(pt)
-	var main: Material = ms[0]
-	var trim: Material = ms[1]
-	var glow: Material = ms[2]
+## Hemisphere (helmet dome, pauldron).
+func _dome(r: float, m: Material, pos: Vector3, parent: Node3D, scl := Vector3.ONE, rot := Vector3.ZERO) -> MeshInstance3D:
+	var d := SphereMesh.new()
+	d.radius = r
+	d.height = r
+	d.is_hemisphere = true
+	d.radial_segments = 18
+	d.rings = 6
+	return _mesh(d, m, pos, parent, rot, scl)
+
+
+## Open elliptic tube round the torso or a limb (no caps, so the neck and
+## the top-down view stay clear).
+func _tube(rx: float, rz: float, h: float, m: Material, pos: Vector3, parent: Node3D, top := 1.0, rot := Vector3.ZERO) -> MeshInstance3D:
+	var c := CylinderMesh.new()
+	c.top_radius = top
+	c.bottom_radius = 1.0
+	c.height = 1.0
+	c.radial_segments = 16
+	c.cap_top = false
+	c.cap_bottom = false
+	return _mesh(c, m, pos, parent, rot, Vector3(rx, h, rz))
+
+
+const PIECE_DIR := "res://assets/models/armor/"
+
+
+## Worn piece cut from the CC0 model its bag icon was drawn from
+## (tools/armor_pieces/extract.gd): one mesh per bone it rides.
+func _worn_piece(slot: String, g: int) -> bool:
+	var path := PIECE_DIR + "%s_g%d.scn" % [slot, g]
+	if not ResourceLoader.exists(path):
+		return false
+	var root: Node = (load(path) as PackedScene).instantiate()
+	for c in root.get_children():
+		var mi := c as MeshInstance3D
+		if mi == null:
+			continue
+		var p := _part("mixamorig_" + mi.name, Vector3.ZERO)
+		if p == null:
+			continue
+		root.remove_child(mi)
+		mi.owner = null
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		var src := mi.mesh.surface_get_material(0) as BaseMaterial3D
+		if src:
+			# Two-sided: thinning can flip a few faces, and the cut edges
+			# show the inside. No outline pass: the cut meshes' normals are
+			# too noisy for the pushed-out hull (it streaked them black).
+			var m := src.duplicate() as BaseMaterial3D
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+			# Scan normals are noisy: shiny metal mirrored the backdrop in
+			# shards across the plate. Satin instead.
+			m.metallic = minf(m.metallic, 0.25)
+			m.roughness = maxf(m.roughness, 0.55)
+			mi.material_override = m
+		p.add_child(mi)
+		if slot == "helmet" and (g == 5 or g == 7):
+			mi.add_child(_helmet_extra(g))
+	root.free()
+	return true
+
+
+## What the cut helmet lacks next to its bag icon: A's gold sun visor (the
+## scan's glass was a separate see-through part) and SS's gold crest.
+func _helmet_extra(g: int) -> MeshInstance3D:
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color("c49a45")
+	# Not full metal: with no sky to reflect, metal renders black.
+	gold.metallic = 0.35
+	gold.roughness = 0.3
+	gold.metallic_specular = 0.7
+	var x := MeshInstance3D.new()
+	if g == 5:
+		var sm := SphereMesh.new()
+		sm.radius = 0.1
+		sm.height = 0.2
+		sm.radial_segments = 16
+		sm.rings = 8
+		x.mesh = sm
+		x.scale = Vector3(0.98, 0.82, 0.8)
+		x.position = Vector3(0, 0.088, 0.068)
+	else:
+		# A low fin along the crown, front to back, sunk into the shell.
+		var bm := PrismMesh.new()
+		bm.size = Vector3(0.028, 0.045, 0.24)
+		x.mesh = bm
+		x.position = Vector3(0, 0.232, 0.05)
+	x.material_override = gold
+	x.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return x
+
+
+## One armour piece as its grade's kit (the same item the bag icon shows).
+## Returns true when the piece was cut from its model (it then covers its
+## body region, which the shader pulls in).
+func _build_slot(slot: String, g: int) -> bool:
+	g = clampi(g, 0, 8)
+	if _worn_piece(slot, g):
+		return true
+	var k := _kit(g)
+	var main: Material = k["main"]
+	var trim: Material = k["trim"]
+	var dark: Material = k["dark"]
 	match slot:
 		"helmet":
-			var h := _part("mixamorig_Head", Vector3(0, 0.16, 0.0))
-			if h == null:
-				return
-			# A shell over the head in the grade's shape and finish (the
-			# model's own helmet is a texture, so the shell reads first).
-			if pt >= 1:
-				var dome := SphereMesh.new()
-				dome.radius = 0.165 if pt != 2 else 0.155
-				dome.height = dome.radius
-				dome.is_hemisphere = true
-				dome.radial_segments = 18
-				dome.rings = 6
-				_mesh(dome, main, Vector3(0, -0.03, -0.02), h, Vector3.ZERO, Vector3(1.0, 0.95 if pt != 2 else 0.85, 1.16))
-			match pt:
-				0:
-					# Scrap: a rag tied round the head, knot at the back,
-					# taped goggles.
-					_cyl(0.165, 0.045, main, Vector3(0, -0.04, -0.02), h)
-					_box(Vector3(0.05, 0.09, 0.035), main, Vector3(0.03, -0.04, -0.135), h, Vector3(0, 0, 0.4))
-					for x in [-0.04, 0.04]:
-						_cyl(0.026, 0.024, _mat(Color("1a2026"), 0.2), Vector3(x, -0.06, 0.135), h, Vector3(PI / 2, 0, 0))
-				1:
-					# Army steel pot: a flat brim and goggles on the front.
-					var brim := CylinderMesh.new()
-					brim.top_radius = 0.18
-					brim.bottom_radius = 0.185
-					brim.height = 0.014
-					brim.radial_segments = 18
-					_mesh(brim, main, Vector3(0, -0.03, -0.035), h, Vector3.ZERO, Vector3(1.0, 1.0, 1.1))
-					for x in [-0.045, 0.045]:
-						_cyl(0.028, 0.026, _mat(Color("1a2026"), 0.2), Vector3(x, 0.03, 0.15), h, Vector3(PI / 2 - 0.4, 0, 0))
-					_box(Vector3(0.16, 0.018, 0.02), _mat(Color("a89a6e"), 0.9), Vector3(0, 0.03, 0.14), h, Vector3(-0.4, 0, 0))
-				2:
-					# Special ops high-cut: flip-down quad NVG, headset cups,
-					# side rails, IR strobe on the back.
-					var nv := Node3D.new()
-					nv.position = Vector3(0, 0.015, 0.16)
-					nv.rotation = Vector3(-0.2, 0, 0)
-					h.add_child(nv)
-					_box(Vector3(0.13, 0.04, 0.04), trim, Vector3.ZERO, nv)
-					for x in [-0.05, -0.018, 0.018, 0.05]:
-						var tube := _cyl(0.016, 0.06, trim, Vector3(x, -0.005, 0.04), nv, Vector3(PI / 2, 0, 0))
-						_cyl(0.013, 0.01, glow, Vector3(0, 0.031, 0), tube)
-					for x in [-0.15, 0.15]:
-						_cyl(0.05, 0.05, trim, Vector3(x, -0.07, 0), h, Vector3(0, 0, PI / 2))
-						_box(Vector3(0.012, 0.03, 0.14), trim, Vector3(x * 0.93, 0.0, 0), h)
-					var sm := _glow(Color("ff8a2a"), 0.2)
-					_strobes.append(sm)
-					_box(Vector3(0.03, 0.022, 0.026), sm, Vector3(0, 0.1, -0.13), h)
-				3:
-					# Exo: closed ceramic helmet, glowing visor slit, ridge,
-					# carbon jaw guard.
-					_box(Vector3(0.17, 0.03, 0.03), glow, Vector3(0, -0.04, 0.16), h)
-					_box(Vector3(0.035, 0.03, 0.3), trim, Vector3(0, 0.14, -0.01), h)
-					_box(Vector3(0.14, 0.04, 0.05), trim, Vector3(0, -0.15, 0.12), h, Vector3(0.3, 0, 0))
-				4:
-					# Prototype: chrome helmet, tall gold crest, warm visor,
-					# chrome cheek plates.
-					_box(Vector3(0.15, 0.025, 0.03), glow, Vector3(0, -0.04, 0.16), h)
-					_box(Vector3(0.025, 0.08, 0.3), trim, Vector3(0, 0.15, -0.02), h)
-					for x in [-0.13, 0.13]:
-						_box(Vector3(0.025, 0.12, 0.12), main, Vector3(x, -0.1, 0.04), h)
-			if plus:
-				# Helmet light on the left side.
-				_cyl(0.018, 0.07, trim if pt > 0 else main, Vector3(0.15, -0.02, 0.04), h, Vector3(PI / 2, 0, 0))
+			_helmet(g, k)
 		"armor":
-			match pt:
-				0:
-					# Scrap: blanket roll on the back, cloth satchel.
-					var back := _part("mixamorig_Spine2", Vector3(0, 0.12, -0.17))
-					if back:
-						_cyl(0.06, 0.34, _mat(Color("6b5a3e"), 0.95), Vector3.ZERO, back, Vector3(0, 0, PI / 2))
-						for x in [-0.1, 0.1]:
-							_cyl(0.064, 0.02, _mat(Color("4a3222"), 0.95), Vector3(x, 0, 0), back, Vector3(0, 0, PI / 2))
-					var hip := _part("mixamorig_Hips", Vector3(0.17, -0.02, 0.02))
-					if hip:
-						_box(Vector3(0.06, 0.13, 0.16), main, Vector3.ZERO, hip)
-				1:
-					# Army: magazine pouches across the chest, canteen.
-					var chest := _part("mixamorig_Spine2", Vector3(0, -0.07, 0.225))
-					if chest:
-						for x in [-0.1, -0.034, 0.034, 0.1]:
-							_box(Vector3(0.054, 0.12, 0.05), main, Vector3(x, -0.01, 0.01), chest)
-							_box(Vector3(0.05, 0.03, 0.054), _mat(Color("8f8a5c"), 0.85), Vector3(x, 0.05, 0.012), chest)
-					var hip := _part("mixamorig_Hips", Vector3(-0.17, -0.02, -0.03))
-					if hip:
-						_cyl(0.045, 0.13, main, Vector3.ZERO, hip)
-				2:
-					# Special ops: plate carrier with flap and admin pouch.
-					var chest := _part("mixamorig_Spine2", Vector3(0, -0.02, 0.17))
-					if chest:
-						_box(Vector3(0.28, 0.26, 0.05), main, Vector3.ZERO, chest)
-						_box(Vector3(0.24, 0.08, 0.06), _mat(Color("6e5538"), 0.85), Vector3(0, -0.07, 0.01), chest)
-						_box(Vector3(0.1, 0.07, 0.065), trim, Vector3(0, 0.07, 0.008), chest)
-				3:
-					# Exo: two rounded ceramic pectoral shells either side of a
-					# carbon spine, segmented carbon-and-ceramic belly bands
-					# (one flat panel read as a red square on the chest).
-					var chest := _part("mixamorig_Spine2", Vector3(0, -0.01, 0.2))
-					if chest:
-						for sx in [-1.0, 1.0]:
-							_sphere(0.085, 0.085, main, Vector3(0.075 * sx, 0.03, -0.02), chest, Vector3(1.0, 0.9, 0.45))
-						_box(Vector3(0.03, 0.26, 0.05), trim, Vector3(0, -0.03, 0.0), chest)
-						for k in 3:
-							_box(Vector3(0.2 - k * 0.02, 0.03, 0.04), trim if k % 2 == 0 else main, Vector3(0, -0.09 - k * 0.04, -0.015), chest)
-					var back := _part("mixamorig_Spine2", Vector3(0, 0.02, -0.2))
-					if back:
-						_box(Vector3(0.24, 0.3, 0.06), trim, Vector3.ZERO, back)
-						for x in [-0.07, 0.07]:
-							_box(Vector3(0.025, 0.24, 0.02), main, Vector3(x, 0.0, -0.04), back)
-				4:
-					# Prototype: chrome breastplate with a gold chevron,
-					# gold-ribbed back plate, gold collar.
-					var chest := _part("mixamorig_Spine2", Vector3(0, -0.01, 0.2))
-					if chest:
-						_sphere(0.18, 0.2, main, Vector3(0, 0, -0.04), chest, Vector3(1.0, 1.25, 0.45))
-						for sx in [-1.0, 1.0]:
-							_box(Vector3(0.14, 0.018, 0.02), trim, Vector3(0.055 * sx, 0.02, 0.045), chest, Vector3(0, 0, -0.5 * sx))
-					var back := _part("mixamorig_Spine2", Vector3(0, 0.02, -0.2))
-					if back:
-						_box(Vector3(0.26, 0.32, 0.05), main, Vector3.ZERO, back)
-						for y in [0.15, -0.15]:
-							_box(Vector3(0.27, 0.02, 0.055), trim, Vector3(0, y, 0), back)
-						_box(Vector3(0.02, 0.26, 0.056), trim, Vector3.ZERO, back)
-					var neck := _part("mixamorig_Neck", Vector3(0, -0.02, 0.0))
-					if neck:
-						var ring := TorusMesh.new()
-						ring.inner_radius = 0.075
-						ring.outer_radius = 0.1
-						ring.rings = 20
-						ring.ring_segments = 6
-						_mesh(ring, trim, Vector3.ZERO, neck)
-			if plus:
-				# A radio pouch on the left of the chest.
-				var r := _part("mixamorig_Spine2", Vector3(0.12, 0.1, 0.2))
-				if r:
-					_box(Vector3(0.05, 0.09, 0.04), trim, Vector3.ZERO, r)
-					_cyl(0.005, 0.14, trim, Vector3(0.0, 0.1, -0.01), r)
+			# Torso shell: chest half on Spine2, belly half on Spine1, so the
+			# vest bends with the body (crouch, aim).
+			var up := _part("mixamorig_Spine2", Vector3(0, 0.02, 0.03))
+			var lo := _part("mixamorig_Spine1", Vector3(0, -0.06, 0.035))
+			if up == null or lo == null:
+				return false
+			_vest(g, k, up, lo)
 		"shoulder":
-			# On the chest, not the arms: the aiming pose swung arm parts
-			# onto the chest as flat squares.
 			for sx in [-1.0, 1.0]:
-				var a := _part("mixamorig_Spine2", Vector3(0.2 * sx, 0.13 if pt >= 3 else 0.12, -0.01))
-				if a == null:
-					continue
-				match pt:
-					0:
-						# Rag wrapping and a strap.
-						_box(Vector3(0.13, 0.035, 0.14), main, Vector3.ZERO, a, Vector3(0, 0, -0.3 * sx))
-						_box(Vector3(0.02, 0.035, 0.13), trim, Vector3(0.03 * sx, 0.005, 0), a, Vector3(0, 0, -0.3 * sx))
-					1:
-						# Canvas shoulder pads, stitched edge.
-						_box(Vector3(0.14, 0.04, 0.16), main, Vector3.ZERO, a, Vector3(0, 0, -0.32 * sx))
-						_box(Vector3(0.124, 0.012, 0.02), trim, Vector3(0, 0.01, 0.065), a, Vector3(0, 0, -0.32 * sx))
-					2:
-						# Hard coyote pads with a glowing IR patch.
-						_box(Vector3(0.15, 0.045, 0.17), main, Vector3.ZERO, a, Vector3(0, 0, -0.35 * sx))
-						_box(Vector3(0.07, 0.008, 0.04), glow, Vector3(0.0, 0.024, 0.0), a, Vector3(0, 0, -0.35 * sx))
-					3:
-						# Gloss ceramic guards, carbon edge.
-						_box(Vector3(0.15, 0.045, 0.17), main, Vector3.ZERO, a, Vector3(0, 0, -0.35 * sx))
-						_box(Vector3(0.155, 0.02, 0.02), trim, Vector3(0, 0.0, 0.08), a, Vector3(0, 0, -0.35 * sx))
-						_box(Vector3(0.1, 0.03, 0.12), main, Vector3(0.05 * sx, -0.035, 0), a, Vector3(0, 0, -0.7 * sx))
-					4:
-						# Chrome domes ringed in gold.
-						_sphere(0.095, 0.08, main, Vector3.ZERO, a, Vector3(1.0, 0.7, 1.1))
-						var t := TorusMesh.new()
-						t.inner_radius = 0.078
-						t.outer_radius = 0.088
-						t.rings = 24
-						t.ring_segments = 6
-						_mesh(t, trim, Vector3(0, -0.005, 0), a, Vector3.ZERO, Vector3(1.0, 1.0, 1.1))
-				if plus:
-					_box(Vector3(0.05, 0.01, 0.06), trim, Vector3(0, 0.03, 0.0), a, Vector3(0, 0, -0.35 * sx))
+				var a := _part("mixamorig_Spine2", Vector3(0.215 * sx, 0.15, -0.025))
+				if a:
+					_pauldron(g, k, a, sx)
 		"hands":
-			# Rest pose is a T-pose: forearms and hands run along x.
 			for fa in [["mixamorig_LeftForeArm", "mixamorig_LeftHand", 1.0], ["mixamorig_RightForeArm", "mixamorig_RightHand", -1.0]]:
 				var sx: float = fa[2]
-				var f := _part(fa[0], Vector3(0.12 * sx, 0.0, 0))
-				var hd := _part(fa[1], Vector3(0.045 * sx, 0.0, 0))
-				match pt:
-					0:
-						# Cloth wraps round the wrist and palm.
-						if f:
-							for x in [0.07, 0.11]:
-								_cyl(0.048, 0.03, main, Vector3(x * sx, 0, 0), f, Vector3(0, 0, PI / 2))
-						if hd:
-							_box(Vector3(0.06, 0.05, 0.1), trim, Vector3(-0.01 * sx, 0, 0), hd)
-					1:
-						# Leather work gloves with a cuff.
-						if hd:
-							_box(Vector3(0.1, 0.05, 0.1), main, Vector3.ZERO, hd)
-						if f:
-							_cyl(0.052, 0.06, main, Vector3(0.12 * sx, 0, 0), f, Vector3(0, 0, PI / 2))
-					2:
-						# Tactical gloves: black, hard coyote knuckles, wrist strap.
-						if hd:
-							_box(Vector3(0.1, 0.05, 0.1), trim, Vector3.ZERO, hd)
-							_box(Vector3(0.035, 0.025, 0.09), main, Vector3(0.03 * sx, 0.03, 0), hd)
-						if f:
-							_cyl(0.054, 0.06, main, Vector3(0.12 * sx, 0, 0), f, Vector3(0, 0, PI / 2))
-					3:
-						# Ceramic forearm guards over carbon gloves.
-						if f:
-							_box(Vector3(0.18, 0.085, 0.085), main, Vector3.ZERO, f)
-						if hd:
-							_box(Vector3(0.1, 0.05, 0.1), trim, Vector3.ZERO, hd)
-					4:
-						# Chrome gauntlets, gold cuffs, chrome gloves.
-						if f:
-							_cyl(0.058, 0.19, main, Vector3.ZERO, f, Vector3(0, 0, PI / 2))
-							_cyl(0.062, 0.025, trim, Vector3(0.09 * sx, 0, 0), f, Vector3(0, 0, PI / 2))
-						if hd:
-							_box(Vector3(0.1, 0.05, 0.1), main, Vector3.ZERO, hd)
-				if plus and f:
-					_box(Vector3(0.06, 0.014, 0.05), glow if pt >= 2 else trim, Vector3(0.0, 0.055, 0), f)
+				var f := _part(fa[0], Vector3(0.17 * sx, 0.0, 0.0))
+				var hd := _part(fa[1], Vector3(0.06 * sx, -0.01, 0.0))
+				if f and hd:
+					_glove(g, k, f, hd, sx)
 		"knee":
-			# Shin bones start at the knee; +Z is the front.
 			for leg in ["mixamorig_LeftLeg", "mixamorig_RightLeg"]:
-				var k := _part(leg, Vector3(0, 0.0, 0.065))
-				if k == null:
-					continue
-				match pt:
-					0:
-						# A patch of cloth tied over the knee.
-						_box(Vector3(0.12, 0.12, 0.025), main, Vector3.ZERO, k)
-						_box(Vector3(0.15, 0.02, 0.03), trim, Vector3(0, -0.035, -0.01), k)
-					1:
-						# Rubber knee pads.
-						_sphere(0.07, 0.07, main, Vector3(0, 0, -0.01), k, Vector3(1.0, 1.2, 0.6))
-						_box(Vector3(0.14, 0.02, 0.06), trim, Vector3(0, -0.04, -0.03), k)
-					2:
-						# Hard-cap pads with a strap above and below.
-						_sphere(0.075, 0.075, trim, Vector3(0, 0, -0.005), k, Vector3(1.0, 1.25, 0.6))
-						for y in [0.06, -0.06]:
-							_box(Vector3(0.14, 0.02, 0.05), main, Vector3(0, y, -0.03), k)
-					3:
-						# Pointed ceramic knee guard over a shin plate.
-						_box(Vector3(0.12, 0.12, 0.045), main, Vector3(0, 0.0, 0.0), k, Vector3(0, 0, PI / 4))
-						_box(Vector3(0.08, 0.26, 0.03), trim, Vector3(0, -0.17, -0.01), k)
-					4:
-						# Chrome greave with a gold knee ring.
-						_box(Vector3(0.1, 0.32, 0.035), main, Vector3(0, -0.15, -0.01), k)
-						_sphere(0.06, 0.06, trim, Vector3(0, 0.0, 0.0), k, Vector3(1.0, 1.0, 0.6))
-				if plus:
-					_box(Vector3(0.03, 0.03, 0.02), trim, Vector3(0, 0.07, 0.01), k)
+				var kn := _part(leg, Vector3(0, 0.0, 0.0))
+				if kn:
+					_kneepiece(g, k, kn)
 		"boots":
-			# Foot bones start at the ankle; the toes point +Z, the sole -Y.
 			for foot in ["mixamorig_LeftFoot", "mixamorig_RightFoot"]:
 				var b := _part(foot, Vector3(0, 0.0, 0.0))
-				if b == null:
-					continue
-				match pt:
-					0:
-						# Rags wound round the ankle and over the toes.
-						for y in [0.0, 0.05]:
-							_cyl(0.07, 0.035, main, Vector3(0, y, 0), b)
-						_box(Vector3(0.11, 0.06, 0.12), trim, Vector3(0, -0.05, 0.1), b)
-					1:
-						# Olive canvas gaiters over the boot tops.
-						_cyl(0.074, 0.16, main, Vector3(0, 0.05, 0), b)
-						_cyl(0.078, 0.02, trim, Vector3(0, 0.12, 0), b)
-					2:
-						# Black tactical boots: a high shaft, coyote toe cap.
-						_cyl(0.074, 0.14, trim, Vector3(0, 0.04, 0), b)
-						_box(Vector3(0.115, 0.08, 0.2), trim, Vector3(0, -0.05, 0.07), b)
-						_box(Vector3(0.11, 0.05, 0.07), main, Vector3(0, -0.05, 0.17), b)
-					3:
-						# Ceramic boots with a shin plate on carbon soles.
-						_cyl(0.078, 0.16, main, Vector3(0, 0.05, 0), b)
-						_box(Vector3(0.12, 0.085, 0.22), main, Vector3(0, -0.05, 0.08), b)
-						_box(Vector3(0.125, 0.025, 0.24), trim, Vector3(0, -0.095, 0.08), b)
-					4:
-						# Chrome sabatons with a gold ankle band.
-						_cyl(0.078, 0.16, main, Vector3(0, 0.05, 0), b)
-						_box(Vector3(0.12, 0.085, 0.22), main, Vector3(0, -0.05, 0.08), b)
-						_cyl(0.082, 0.03, trim, Vector3(0, 0.0, 0), b)
-				if plus:
-					_box(Vector3(0.025, 0.03, 0.05), trim if pt > 0 else main, Vector3(0.075, 0.03, 0.0), b)
+				if b:
+					_boot(g, k, b)
+	return false
+
+
+func _helmet(g: int, k: Dictionary) -> void:
+	var h := _part("mixamorig_Head", Vector3(0, 0.16, 0.0))
+	if h == null:
+		return
+	var hat: Material = k["hat"]
+	var trim: Material = k["trim"]
+	var dark: Material = k["dark"]
+	var acc: Material = k["acc"]
+	var dome_at := Vector3(0, -0.03, -0.02)
+	var dome_s := Vector3(1.0, 0.95, 1.16)
+	match g:
+		0:
+			# White site hard hat: full brim, peak, centre ridge.
+			_dome(0.165, hat, dome_at, h, Vector3(1.0, 1.0, 1.12))
+			_cyl(0.205, 0.016, hat, dome_at + Vector3(0, 0.0, 0.015), h)
+			_box(Vector3(0.03, 0.03, 0.3), hat, Vector3(0, 0.14, -0.02), h)
+		1:
+			# Fire helmet: red dome, long rear brim, gold face shield.
+			_dome(0.165, hat, dome_at, h, dome_s)
+			_box(Vector3(0.3, 0.014, 0.16), hat, Vector3(0, -0.06, -0.2), h, Vector3(-0.35, 0, 0))
+			_box(Vector3(0.05, 0.07, 0.03), acc, Vector3(0, 0.08, 0.17), h, Vector3(-0.4, 0, 0))
+			_sphere(0.12, 0.24, acc, Vector3(0, -0.07, 0.12), h, Vector3(1.15, 0.65, 0.5))
+		2:
+			# Army digital-camo helmet with NVG mount and cover band.
+			_dome(0.162, hat, dome_at, h, Vector3(1.0, 0.88, 1.14))
+			_cyl(0.168, 0.025, k["trim"], dome_at + Vector3(0, 0.03, 0), h)
+			_box(Vector3(0.06, 0.05, 0.03), dark, Vector3(0, 0.05, 0.18), h, Vector3(-0.3, 0, 0))
+			for x in [-0.16, 0.16]:
+				_box(Vector3(0.015, 0.03, 0.12), dark, Vector3(x, 0.0, 0), h)
+		3:
+			# Hazmat: black hood and gas mask, two round lenses, filter.
+			_dome(0.17, hat, dome_at, h, Vector3(1.0, 1.05, 1.16))
+			_sphere(0.11, 0.22, hat, Vector3(0, -0.11, 0.1), h, Vector3(1.0, 0.95, 0.75))
+			for x in [-0.045, 0.045]:
+				_cyl(0.03, 0.02, _mat(Color("3a4048"), 0.1, 0.4), Vector3(x, -0.06, 0.18), h, Vector3(PI / 2, 0, 0))
+			_cyl(0.035, 0.05, dark, Vector3(0, -0.17, 0.19), h, Vector3(PI / 2 + 0.4, 0, 0))
+		4:
+			# Tactical high-cut: olive shell, side rails, NVG shroud, cups.
+			_dome(0.158, hat, dome_at, h, Vector3(1.0, 0.82, 1.14))
+			for x in [-0.15, 0.15]:
+				_box(Vector3(0.014, 0.03, 0.15), k["trim"], Vector3(x, -0.01, 0), h)
+				_cyl(0.05, 0.045, dark, Vector3(x * 1.02, -0.08, 0), h, Vector3(0, 0, PI / 2))
+			_box(Vector3(0.07, 0.04, 0.035), dark, Vector3(0, 0.03, 0.17), h, Vector3(-0.3, 0, 0))
+			_box(Vector3(0.05, 0.03, 0.04), k["main"], Vector3(0, 0.08, -0.15), h)
+		5:
+			# White space helmet with a big gold visor.
+			_dome(0.175, hat, dome_at, h, Vector3(1.05, 1.05, 1.16))
+			_tube(0.175, 0.2, 0.12, hat, Vector3(0, -0.09, -0.02), h)
+			_sphere(0.13, 0.26, acc, Vector3(0, -0.06, 0.1), h, Vector3(1.0, 0.85, 0.62))
+			_box(Vector3(0.36, 0.03, 0.04), _mat(Color("dadad4"), 0.5), Vector3(0, 0.03, 0.12), h)
+		6:
+			# White exo helmet, black visor, pink seams.
+			_dome(0.17, hat, dome_at, h, Vector3(1.0, 1.0, 1.18))
+			_tube(0.17, 0.195, 0.13, hat, Vector3(0, -0.095, -0.02), h, 0.95)
+			_sphere(0.115, 0.23, acc, Vector3(0, -0.06, 0.12), h, Vector3(1.0, 0.55, 0.55))
+			_box(Vector3(0.02, 0.025, 0.32), trim, Vector3(0, 0.15, -0.02), h)
+			for x in [-0.17, 0.17]:
+				_box(Vector3(0.012, 0.11, 0.03), trim, Vector3(x, -0.08, 0.08), h)
+		7:
+			# Gunmetal knight helm, black eye slot, tall gold crest.
+			_dome(0.172, hat, dome_at, h, Vector3(1.0, 1.05, 1.16))
+			_tube(0.172, 0.198, 0.14, hat, Vector3(0, -0.1, -0.02), h, 0.95)
+			_box(Vector3(0.2, 0.025, 0.03), acc, Vector3(0, -0.05, 0.19), h)
+			_box(Vector3(0.025, 0.12, 0.32), trim, Vector3(0, 0.17, -0.05), h, Vector3(-0.2, 0, 0))
+			_box(Vector3(0.03, 0.14, 0.03), trim, Vector3(0, -0.1, 0.19), h)
+		8:
+			# Smooth white exo helmet, teal visor band.
+			_dome(0.17, hat, dome_at, h, Vector3(1.0, 1.05, 1.2))
+			_tube(0.17, 0.2, 0.14, hat, Vector3(0, -0.1, -0.02), h, 0.92)
+			_sphere(0.12, 0.24, k["acc"], Vector3(0, -0.06, 0.11), h, Vector3(1.05, 0.5, 0.6))
+			_box(Vector3(0.012, 0.012, 0.3), trim, Vector3(0.05, 0.13, -0.02), h)
+			_box(Vector3(0.012, 0.012, 0.3), trim, Vector3(-0.05, 0.13, -0.02), h)
+
+
+func _vest(g: int, k: Dictionary, up: Node3D, lo: Node3D) -> void:
+	var main: Material = k["main"]
+	var trim: Material = k["trim"]
+	var dark: Material = k["dark"]
+	var skin: Material = k["skin"]
+	var acc: Material = k["acc"]
+	var top_rx := 0.245
+	var top_rz := 0.225
+	match g:
+		0:
+			# Orange hi-vis vest with silver reflective bands.
+			_tube(top_rx, top_rz, 0.3, main, Vector3(0, -0.02, 0), up, 0.85)
+			_tube(0.23, 0.205, 0.24, main, Vector3.ZERO, lo)
+			for y in [-0.05, 0.06]:
+				_tube(0.233, 0.208, 0.03, trim, Vector3(0, y, 0), lo)
+			for x in [-0.09, 0.09]:
+				_box(Vector3(0.035, 0.3, 0.02), trim, Vector3(x, -0.03, 0.225), up)
+		1:
+			# Navy shirt under a black plate carrier with stripes.
+			_tube(top_rx - 0.005, top_rz - 0.005, 0.28, dark, Vector3(0, -0.02, 0), up, 0.85)
+			_tube(0.225, 0.2, 0.24, dark, Vector3.ZERO, lo)
+			_box(Vector3(0.32, 0.26, 0.06), main, Vector3(0, -0.06, 0.225), up)
+			_box(Vector3(0.3, 0.26, 0.05), main, Vector3(0, -0.04, -0.215), up)
+			for x in [-0.09, 0.0, 0.09]:
+				_box(Vector3(0.07, 0.1, 0.05), main, Vector3(x, -0.03, 0.26), lo)
+			_box(Vector3(0.32, 0.025, 0.065), trim, Vector3(0, -0.15, 0.228), up)
+		2, 4:
+			# Plate carrier: digital camo (D) or coyote over olive (B),
+			# magazine pouches, cummerbund.
+			var under: Material = main if g == 2 else acc
+			_tube(top_rx, top_rz, 0.28, under, Vector3(0, -0.02, 0), up, 0.85)
+			_tube(0.235, 0.21, 0.22, main, Vector3(0, 0.0, 0), lo)
+			_box(Vector3(0.3, 0.27, 0.07), main, Vector3(0, -0.05, 0.23), up)
+			_box(Vector3(0.3, 0.27, 0.06), main, Vector3(0, -0.04, -0.22), up)
+			for x in [-0.1, -0.033, 0.033, 0.1]:
+				_box(Vector3(0.058, 0.11, 0.05), trim, Vector3(x, -0.02, 0.27), lo)
+			if g == 4:
+				_box(Vector3(0.12, 0.06, 0.04), trim, Vector3(0.0, 0.03, 0.27), up)
+				_box(Vector3(0.24, 0.04, 0.03), dark, Vector3(0, 0.08, 0.27), up)
+		3:
+			# Hazmat suit: white chest, control box, orange shoulder bands.
+			_tube(top_rx + 0.005, top_rz, 0.3, main, Vector3(0, -0.02, 0), up, 0.85)
+			_tube(0.235, 0.21, 0.26, main, Vector3.ZERO, lo)
+			_box(Vector3(0.14, 0.1, 0.05), k["skin"], Vector3(0, -0.06, 0.235), up)
+			for x in [-0.035, 0.035]:
+				_cyl(0.016, 0.02, k["acc"], Vector3(x, -0.06, 0.265), up, Vector3(PI / 2, 0, 0))
+			for sx in [-1.0, 1.0]:
+				_box(Vector3(0.06, 0.035, 0.42), trim, Vector3(0.13 * sx, 0.12, 0.0), up)
+			_tube(0.238, 0.213, 0.04, dark, Vector3(0, -0.12, 0), lo)
+		5:
+			# Steel cuirass with a ridge and overlapping fauld lames.
+			_sphere(0.25, 0.5, main, Vector3(0, -0.04, 0.03), up, Vector3(1.0, 0.75, 0.88))
+			_box(Vector3(0.02, 0.3, 0.03), main, Vector3(0, -0.04, 0.235), up, Vector3(0.12, 0, 0))
+			for i in 4:
+				_tube(0.235 + i * 0.008, 0.21 + i * 0.008, 0.06, main if i % 2 == 0 else k["dark"], Vector3(0, 0.02 - i * 0.055, 0), lo, 0.95)
+			_tube(0.21, 0.19, 0.02, trim, Vector3(0, 0.1, 0.03), up, 0.9)
+		6:
+			# White exo chest plates with pink edges over a dark suit.
+			_tube(top_rx - 0.01, top_rz - 0.01, 0.28, dark, Vector3(0, -0.02, 0), up, 0.85)
+			_tube(0.22, 0.2, 0.24, dark, Vector3.ZERO, lo)
+			for sx in [-1.0, 1.0]:
+				_box(Vector3(0.15, 0.2, 0.06), main, Vector3(0.075 * sx, -0.02, 0.22), up, Vector3(0, 0.25 * sx, 0.12 * sx))
+				_box(Vector3(0.012, 0.2, 0.062), trim, Vector3(0.148 * sx, -0.02, 0.2), up, Vector3(0, 0.25 * sx, 0.12 * sx))
+			for i in 3:
+				_box(Vector3(0.2 - i * 0.03, 0.045, 0.05), main, Vector3(0, 0.02 - i * 0.06, 0.215), lo)
+			_box(Vector3(0.3, 0.3, 0.05), main, Vector3(0, -0.04, -0.22), up)
+		7:
+			# Gilded knight: steel cuirass, blue tabard with a gold sun.
+			_sphere(0.25, 0.5, main, Vector3(0, -0.04, 0.03), up, Vector3(1.0, 0.75, 0.88))
+			_box(Vector3(0.2, 0.42, 0.02), skin, Vector3(0, -0.12, 0.25), up)
+			_box(Vector3(0.2, 0.2, 0.02), skin, Vector3(0, -0.06, 0.225), lo)
+			var sun := _cyl(0.05, 0.012, trim, Vector3(0, -0.06, 0.262), up, Vector3(PI / 2, 0, 0))
+			for i in 8:
+				var a := TAU * i / 8.0
+				_box(Vector3(0.012, 0.05, 0.01), trim, Vector3(cos(a), sin(a), 0) * 0.07 + Vector3(0, -0.06, 0.262), up, Vector3(0, 0, a - PI / 2))
+			_tube(0.212, 0.192, 0.025, trim, Vector3(0, 0.1, 0.03), up, 0.9)
+			for x in [-0.11, 0.11]:
+				_box(Vector3(0.012, 0.42, 0.024), trim, Vector3(x, -0.12, 0.252), up)
+			for i in 3:
+				_tube(0.235 + i * 0.008, 0.21 + i * 0.008, 0.06, main, Vector3(0, 0.0 - i * 0.06, 0), lo, 0.95)
+		8:
+			# Sculpted white exo shell with teal light lines.
+			_tube(top_rx, top_rz, 0.3, main, Vector3(0, -0.02, 0), up, 0.8)
+			_tube(0.225, 0.2, 0.24, main, Vector3.ZERO, lo, 1.02)
+			_sphere(0.2, 0.4, main, Vector3(0, -0.02, 0.1), up, Vector3(1.0, 0.7, 0.7))
+			for sx in [-1.0, 1.0]:
+				_box(Vector3(0.012, 0.22, 0.012), trim, Vector3(0.09 * sx, -0.04, 0.235), up, Vector3(0, 0, 0.3 * sx))
+			_box(Vector3(0.16, 0.012, 0.012), trim, Vector3(0, -0.06, 0.228), lo)
+			_tube(0.228, 0.203, 0.03, dark, Vector3(0, -0.1, 0), lo)
+
+
+func _pauldron(g: int, k: Dictionary, a: Node3D, sx: float) -> void:
+	var main: Material = k["main"]
+	var trim: Material = k["trim"]
+	var dark: Material = k["dark"]
+	var tilt := Vector3(0, 0, -0.35 * sx)
+	match g:
+		0:
+			# Brown leather pauldron: three stitched layers, rivets.
+			var leather: Material = k["skin"]
+			for i in 3:
+				_dome(0.1 - i * 0.008, leather, Vector3(0.025 * i * sx, -0.03 * i, 0), a, Vector3(1.0, 0.45, 1.05), tilt * (1.0 + i * 0.4))
+			for z in [-0.05, 0.05]:
+				_sphere(0.012, 0.024, trim, Vector3(0.0, 0.045, z), a)
+		1:
+			# Black turnout sleeve top with a yellow-silver band.
+			_dome(0.1, main, Vector3.ZERO, a, Vector3(1.0, 0.6, 1.05), tilt)
+			_tube(0.085, 0.085, 0.035, trim, Vector3(0.05 * sx, -0.06, 0), a, 1.0, Vector3(0, 0, PI / 2))
+		2, 4:
+			# Padded camo / olive shoulder pad with a strap.
+			_dome(0.1, k["main"] if g == 2 else k["acc"], Vector3.ZERO, a, Vector3(1.0, 0.55, 1.05), tilt)
+			_box(Vector3(0.04, 0.012, 0.18), dark, Vector3(-0.02 * sx, 0.04, 0), a, tilt)
+			if g == 4:
+				_box(Vector3(0.06, 0.006, 0.05), k["trim"], Vector3(0.025 * sx, 0.035, 0.03), a, tilt)
+		3:
+			# Puffy white suit shoulder with an orange joint ring.
+			_dome(0.11, main, Vector3.ZERO, a, Vector3(1.0, 0.75, 1.05), tilt)
+			_tube(0.088, 0.088, 0.04, trim, Vector3(0.06 * sx, -0.06, 0), a, 1.0, Vector3(0, 0, PI / 2))
+		5:
+			# Steel pauldron: three lames, gold edges.
+			for i in 3:
+				_dome(0.11 - i * 0.008, main, Vector3(0.03 * i * sx, -0.035 * i, 0), a, Vector3(1.0, 0.5, 1.1), tilt * (1.0 + i * 0.35))
+				_tube(0.105 - i * 0.008, 0.115 - i * 0.008, 0.012, trim, Vector3(0.03 * i * sx, -0.035 * i, 0), a, 1.0, tilt * (1.0 + i * 0.35))
+		6:
+			# Angular white plate, pink edge, dark joint under it.
+			_dome(0.085, dark, Vector3(0.02 * sx, -0.03, 0), a, Vector3(1.0, 0.8, 1.0), tilt)
+			_box(Vector3(0.16, 0.035, 0.18), main, Vector3(0.01 * sx, 0.02, 0), a, tilt)
+			_box(Vector3(0.162, 0.012, 0.03), trim, Vector3(0.01 * sx, 0.02, 0.08), a, tilt)
+		7:
+			# Big gilded pauldron with a raised gold rim and boss.
+			_dome(0.125, trim, Vector3.ZERO, a, Vector3(1.0, 0.6, 1.1), tilt)
+			_dome(0.09, main, Vector3(0.0, 0.005, 0), a, Vector3(1.0, 0.75, 1.1), tilt)
+			_sphere(0.022, 0.044, trim, Vector3(0.0, 0.07, 0), a)
+		8:
+			# Smooth white cap with a teal light seam.
+			_dome(0.11, main, Vector3.ZERO, a, Vector3(1.0, 0.6, 1.1), tilt)
+			_tube(0.1, 0.115, 0.012, trim, Vector3(0, 0.02, 0), a, 1.0, tilt)
+
+
+func _glove(g: int, k: Dictionary, f: Node3D, hd: Node3D, sx: float) -> void:
+	# f: on the forearm near the wrist; hd: on the back of the hand. The
+	# forearm runs along x in the rest pose.
+	var main: Material = k["main"]
+	var trim: Material = k["trim"]
+	var dark: Material = k["dark"]
+	var along := Vector3(0, 0, PI / 2)
+	var hand := Vector3(0.12, 0.06, 0.11)
+	match g:
+		0:
+			# Garden gloves: mint knit back, grey dipped palm, cuff.
+			_box(hand, k["acc"], Vector3.ZERO, hd)
+			_box(Vector3(0.12, 0.025, 0.112), _mat(Color("6e7072"), 0.9), Vector3(0, -0.028, 0), hd)
+			_tube(0.06, 0.06, 0.06, k["acc"], Vector3(0.06 * sx, 0, 0), f, 1.0, along)
+		1:
+			# Black firefighter gloves, yellow-silver cuff stripe.
+			_box(hand, main, Vector3.ZERO, hd)
+			_tube(0.065, 0.065, 0.09, main, Vector3(0.05 * sx, 0, 0), f, 1.0, along)
+			_tube(0.068, 0.068, 0.025, trim, Vector3(0.03 * sx, 0, 0), f, 1.0, along)
+		2:
+			# Black combat gloves, camo sleeve cuff.
+			_box(hand, dark, Vector3.ZERO, hd)
+			_tube(0.068, 0.068, 0.1, main, Vector3(0.0, 0, 0), f, 1.0, along)
+		3:
+			# Puffy white suit gloves and cuff.
+			_box(hand + Vector3(0.01, 0.02, 0.01), main, Vector3.ZERO, hd)
+			_tube(0.075, 0.075, 0.12, main, Vector3(0.04 * sx, 0, 0), f, 1.0, along)
+			_tube(0.078, 0.078, 0.02, k["trim"], Vector3(0.1 * sx, 0, 0), f, 1.0, along)
+		4:
+			# Black glove under an orange forearm guard.
+			_box(hand, dark, Vector3.ZERO, hd)
+			_box(Vector3(0.2, 0.05, 0.1), k["skin"], Vector3(0.0, 0.05, 0), f)
+			_box(Vector3(0.05, 0.03, 0.1), dark, Vector3(0.0, 0.08, 0), f)
+		5:
+			# Steel gauntlet: lamed back of hand, brown leather cuff.
+			for i in 3:
+				_box(Vector3(0.045, 0.065, 0.115), k["main"], Vector3((-0.03 + i * 0.035) * sx, 0.004 * i, 0), hd)
+			_tube(0.075, 0.075, 0.08, k["skin"], Vector3(0.06 * sx, 0, 0), f, 1.15, along)
+		6:
+			# White forearm plate with a pink line, black glove.
+			_box(hand, dark, Vector3.ZERO, hd)
+			_box(Vector3(0.07, 0.03, 0.09), main, Vector3(0, 0.035, 0), hd)
+			_box(Vector3(0.22, 0.075, 0.1), main, Vector3(-0.02 * sx, 0.01, 0), f)
+			_box(Vector3(0.222, 0.012, 0.102), trim, Vector3(-0.02 * sx, -0.01, 0), f)
+		7:
+			# Gold-and-steel gauntlet with a flared gold cuff.
+			_box(hand, k["main"], Vector3.ZERO, hd)
+			_box(Vector3(0.05, 0.03, 0.1), trim, Vector3(0.02 * sx, 0.035, 0), hd)
+			_tube(0.068, 0.068, 0.16, k["main"], Vector3(-0.02 * sx, 0, 0), f, 1.0, along)
+			_tube(0.072, 0.09, 0.05, trim, Vector3(0.06 * sx, 0, 0), f, 1.0, Vector3(0, 0, -PI / 2 * sx))
+		8:
+			# White armoured hand and forearm with a teal seam.
+			_box(hand, dark, Vector3.ZERO, hd)
+			_box(Vector3(0.09, 0.035, 0.1), main, Vector3(0, 0.03, 0), hd)
+			_tube(0.07, 0.07, 0.2, main, Vector3(-0.02 * sx, 0, 0), f, 0.9, along)
+			_box(Vector3(0.18, 0.012, 0.012), trim, Vector3(-0.02 * sx, 0.07, 0), f)
+
+
+func _kneepiece(g: int, k: Dictionary, kn: Node3D) -> void:
+	# Knee joint at the bone origin; shin runs down -y, front is +z.
+	var main: Material = k["main"]
+	var trim: Material = k["trim"]
+	var dark: Material = k["dark"]
+	var shin := Vector3(0, -0.14, 0.01)
+	var pad := Vector3(0, 0.0, 0.11)
+	match g:
+		0:
+			# Orange work trousers, black knee patch.
+			_tube(0.1, 0.11, 0.28, main, shin, kn, 1.0)
+			_box(Vector3(0.12, 0.12, 0.03), dark, pad, kn)
+		1:
+			# Black turnout trousers with a reflective band.
+			_tube(0.1, 0.11, 0.28, main, shin, kn, 1.0)
+			_tube(0.103, 0.113, 0.04, trim, shin + Vector3(0, -0.07, 0), kn)
+			_tube(0.104, 0.114, 0.012, _mat(Color("c8ccd0"), 0.3, 0.4), shin + Vector3(0, -0.07, 0), kn)
+		2:
+			# Digital-camo trousers, rounded camo knee pad.
+			_tube(0.1, 0.11, 0.26, main, shin, kn)
+			_sphere(0.075, 0.15, k["skin"], pad, kn, Vector3(1.0, 1.1, 0.55))
+		3:
+			# White suit leg with a big orange knee pad.
+			_tube(0.105, 0.115, 0.28, main, shin, kn)
+			_sphere(0.08, 0.16, trim, pad, kn, Vector3(1.0, 1.25, 0.6))
+		4:
+			# Olive hard-cap knee pad with straps.
+			_sphere(0.075, 0.15, k["acc"], pad, kn, Vector3(1.0, 1.15, 0.55))
+			for y in [0.05, -0.05]:
+				_tube(0.1, 0.11, 0.02, dark, Vector3(0, y, 0.01), kn)
+		5:
+			# Steel knee cop and greave.
+			_sphere(0.075, 0.15, main, pad, kn, Vector3(1.05, 1.0, 0.6))
+			_tube(0.1, 0.11, 0.24, main, shin + Vector3(0, -0.04, 0), kn, 0.9)
+			_tube(0.102, 0.112, 0.015, trim, Vector3(0, -0.06, 0.01), kn)
+		6:
+			# White knee and shin plates, pink edges.
+			_box(Vector3(0.12, 0.12, 0.05), main, pad, kn, Vector3(0, 0, PI / 4))
+			_box(Vector3(0.1, 0.22, 0.04), main, Vector3(0, -0.17, 0.1), kn)
+			_box(Vector3(0.102, 0.012, 0.042), trim, Vector3(0, -0.06, 0.1), kn)
+		7:
+			# Gold sun knee cop on a steel greave.
+			_tube(0.1, 0.11, 0.26, main, shin + Vector3(0, -0.03, 0), kn, 0.9)
+			_sphere(0.08, 0.16, trim, pad, kn, Vector3(1.05, 1.0, 0.6))
+			_box(Vector3(0.02, 0.22, 0.03), trim, Vector3(0, -0.17, 0.105), kn)
+		8:
+			# White leg shell with a teal stripe.
+			_tube(0.1, 0.115, 0.3, main, shin, kn, 0.92)
+			_sphere(0.07, 0.14, main, pad, kn, Vector3(1.0, 1.05, 0.6))
+			_box(Vector3(0.012, 0.24, 0.012), trim, Vector3(0, -0.16, 0.12), kn)
+
+
+func _boot(g: int, k: Dictionary, b: Node3D) -> void:
+	# Foot bone at the ankle; toes +z, sole -y.
+	var shoe: Material = k["shoe"]
+	var trim: Material = k["trim"]
+	var dark: Material = k["dark"]
+	var foot_size := Vector3(0.13, 0.1, 0.27)
+	var foot_at := Vector3(0, -0.075, 0.06)
+	match g:
+		0:
+			# Tan leather work boots, padded collar.
+			_box(foot_size, shoe, foot_at, b)
+			_tube(0.08, 0.08, 0.08, shoe, Vector3(0, 0.0, -0.01), b)
+			_tube(0.085, 0.085, 0.025, _mat(Color("d6b480"), 0.8), Vector3(0, 0.045, -0.01), b)
+		1:
+			# Black rubber boots, blue cuff.
+			_box(foot_size, shoe, foot_at, b)
+			_tube(0.085, 0.085, 0.18, shoe, Vector3(0, 0.06, -0.01), b)
+			_tube(0.088, 0.088, 0.03, k["dark"], Vector3(0, 0.15, -0.01), b)
+		2:
+			# Olive combat boots, high laced shaft.
+			_box(foot_size, shoe, foot_at, b)
+			_tube(0.082, 0.082, 0.16, shoe, Vector3(0, 0.05, -0.01), b)
+			_box(Vector3(0.135, 0.02, 0.28), dark, foot_at + Vector3(0, -0.045, 0), b)
+		3:
+			# Chunky white suit boots, orange band.
+			_box(foot_size + Vector3(0.02, 0.02, 0.01), shoe, foot_at, b)
+			_tube(0.09, 0.09, 0.16, shoe, Vector3(0, 0.05, -0.01), b)
+			_tube(0.093, 0.093, 0.03, trim, Vector3(0, 0.0, -0.01), b)
+		4:
+			# Tan desert boots.
+			_box(foot_size, shoe, foot_at, b)
+			_tube(0.082, 0.082, 0.15, shoe, Vector3(0, 0.045, -0.01), b)
+			_box(Vector3(0.135, 0.02, 0.28), _mat(Color("6a5434"), 0.8), foot_at + Vector3(0, -0.045, 0), b)
+		5:
+			# Steel sabatons: lames over the toes, gold bands.
+			_tube(0.088, 0.088, 0.16, shoe, Vector3(0, 0.05, -0.01), b, 0.95)
+			for i in 4:
+				_box(Vector3(0.13, 0.09 - i * 0.012, 0.07), shoe, foot_at + Vector3(0, -0.005 * i, -0.08 + i * 0.065), b)
+			_tube(0.091, 0.091, 0.02, trim, Vector3(0, 0.0, -0.01), b)
+		6:
+			# White exo boots, black band, pink trim.
+			_box(foot_size, shoe, foot_at, b)
+			_tube(0.088, 0.088, 0.16, shoe, Vector3(0, 0.05, -0.01), b)
+			_tube(0.091, 0.091, 0.04, dark, Vector3(0, 0.01, -0.01), b)
+			_box(Vector3(0.132, 0.012, 0.272), trim, foot_at + Vector3(0, -0.04, 0), b)
+		7:
+			# Steel boots with gold bands and toe cap.
+			_box(foot_size, shoe, foot_at, b)
+			_tube(0.088, 0.088, 0.17, shoe, Vector3(0, 0.055, -0.01), b, 0.95)
+			for y in [0.0, 0.1]:
+				_tube(0.091, 0.091, 0.02, trim, Vector3(0, y, -0.01), b)
+			_box(Vector3(0.12, 0.08, 0.05), trim, foot_at + Vector3(0, 0.005, 0.12), b)
+		8:
+			# Smooth white exo boots, teal light line.
+			_box(foot_size, shoe, foot_at, b)
+			_tube(0.088, 0.088, 0.17, shoe, Vector3(0, 0.055, -0.01), b, 0.92)
+			_tube(0.09, 0.09, 0.012, trim, Vector3(0, 0.03, -0.01), b)
+			_box(Vector3(0.132, 0.03, 0.272), dark, foot_at + Vector3(0, -0.04, 0), b)
 
 
 ## Rising specks of light around the body (top tier only).

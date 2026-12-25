@@ -42,9 +42,22 @@ uniform float flash = 0.0;
 // HeroLook._tag_legs). Gear there (the exo leg struts) takes the trouser
 // camo: in the gear colour the strut by the leg read as a second gun.
 varying float leg_w;
+// Body regions under a worn armour piece (bit n = region n, vertex colour
+// green * 10, set by HeroLook._tag_legs): not drawn, so the
+// model's own helmet, vest, gloves, pads and boots stay under the piece.
+uniform int hide_bits = 0;
+// Regions under a piece with holes (vests, trousers): kept, pulled in a
+// little so they show only through the gaps.
+uniform int shrink_bits = 0;
+varying float hidden;
 
 void vertex() {
 	leg_w = COLOR.r;
+	int reg = int(COLOR.g * 10.0 + 0.5);
+	hidden = (reg > 0 && ((hide_bits >> reg) & 1) == 1) ? 1.0 : 0.0;
+	if (reg > 0 && ((shrink_bits >> reg) & 1) == 1) {
+		VERTEX -= NORMAL * 0.02;
+	}
 }
 
 // Twill weave: 2x2 cells of fibres turning 90 degrees, with a sheen
@@ -94,6 +107,9 @@ vec3 hexcell(vec2 p) {
 }
 
 void fragment() {
+	if (hidden > 0.5) {
+		discard;
+	}
 	vec3 a = texture(albedo_tex, UV).rgb;
 	float l = dot(a, vec3(0.299, 0.587, 0.114));
 	vec3 col = a;
