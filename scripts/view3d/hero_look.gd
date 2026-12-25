@@ -583,13 +583,39 @@ func _helmet_extra(g: int) -> MeshInstance3D:
 		x.material_override = shell
 		x.scale = Vector3(1.28, 1.2, 1.38)
 		x.position = Vector3(0, 0.1, 0.02)
+		# Icon: a big gold dome visor framed by a white rim, ear discs.
 		var v := MeshInstance3D.new()
 		v.mesh = sm
 		v.material_override = gold
-		v.scale = Vector3(0.78, 0.6, 0.62)
-		v.position = Vector3(0, -0.004, 0.062) / x.scale
+		v.scale = Vector3(0.9, 0.8, 0.78)
+		v.position = Vector3(0, 0.004, 0.034)
 		v.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		x.add_child(v)
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.084
+		tm.outer_radius = 0.1
+		tm.rings = 20
+		tm.ring_segments = 6
+		var rim := MeshInstance3D.new()
+		rim.mesh = tm
+		rim.material_override = shell
+		rim.rotation = Vector3(PI / 2 - 0.2, 0, 0)
+		rim.scale = Vector3(0.92, 1.0, 0.8)
+		rim.position = Vector3(0, 0.006, 0.05)
+		x.add_child(rim)
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.028
+		cm.bottom_radius = 0.032
+		cm.height = 0.022
+		cm.radial_segments = 12
+		cm.rings = 1
+		for sx in [-1.0, 1.0]:
+			var e := MeshInstance3D.new()
+			e.mesh = cm
+			e.material_override = shell
+			e.rotation = Vector3(0, 0, PI / 2)
+			e.position = Vector3(sx * 0.097, -0.01, -0.005)
+			x.add_child(e)
 		return x
 	# SS: a rounded gold ridge along the crown, half sunk into the shell.
 	x.scale = Vector3(0.16, 0.38, 1.05)
