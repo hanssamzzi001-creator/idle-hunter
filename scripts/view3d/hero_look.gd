@@ -66,6 +66,8 @@ var _nodes: Array[Node] = []
 var _strobes: Array[StandardMaterial3D] = []
 var _spin: Array[Node3D] = []
 var _t := 0.0
+var _core_col := Color(0.3, 0.3, 0.3)
+static var _mean_cache := {}
 
 
 ## Tier from the worn gear: the average grade of the gun and the six
@@ -121,6 +123,7 @@ func apply(t: int, slots := {}) -> void:
 	_spin.clear()
 	var hide := 0
 	var shrink := 0
+	_core_col = Color(0.3, 0.3, 0.3)
 	for slot in SLOTS:
 		var g: int = int(slots.get(slot, tier * 2)) if not slots.is_empty() else (8 if tier == 4 else tier * 2)
 		if g >= 0 and _build_slot(slot, g):
@@ -143,6 +146,7 @@ func apply(t: int, slots := {}) -> void:
 		m.set_shader_parameter("hide_bits", hide)
 		m.set_shader_parameter("shrink_bits", shrink)
 		m.set_shader_parameter("core_bits", core)
+		m.set_shader_parameter("core_col", _core_col)
 		if m.next_pass is ShaderMaterial:
 			(m.next_pass as ShaderMaterial).set_shader_parameter("hide_bits", hide)
 			(m.next_pass as ShaderMaterial).set_shader_parameter("shrink_bits", shrink | core)
@@ -496,6 +500,25 @@ const PIECE_DIR := "res://assets/models/armor/"
 
 ## Worn piece cut from the CC0 model its bag icon was drawn from
 ## (tools/armor_pieces/extract.gd): one mesh per bone it rides.
+## Mean colour of a piece's texture (cached): the under-suit seen through
+## the vest's gaps takes it, so the gaps read as more of the vest.
+static func _mean_col(t: Texture2D, tint: Color) -> Color:
+	if t == null:
+		return tint
+	var key := t.get_instance_id()
+	if _mean_cache.has(key):
+		return _mean_cache[key]
+	var img := t.get_image()
+	var c := Color(0.3, 0.3, 0.3)
+	if img:
+		if img.is_compressed():
+			img.decompress()
+		img.resize(1, 1, Image.INTERPOLATE_BILINEAR)
+		c = img.get_pixel(0, 0) * tint
+	_mean_cache[key] = c
+	return c
+
+
 func _worn_piece(slot: String, g: int) -> bool:
 	var path := PIECE_DIR + "%s_g%d.scn" % [slot, g]
 	if not ResourceLoader.exists(path):
@@ -512,6 +535,8 @@ func _worn_piece(slot: String, g: int) -> bool:
 		mi.owner = null
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		var src := mi.mesh.surface_get_material(0) as BaseMaterial3D
+		if src and slot == "armor":
+			_core_col = _mean_col(src.albedo_texture, src.albedo_color)
 		if src:
 			# Two-sided: thinning can flip a few faces, and the cut edges
 			# show the inside. No outline pass: the cut meshes' normals are

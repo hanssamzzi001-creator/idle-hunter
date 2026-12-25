@@ -52,6 +52,7 @@ uniform int shrink_bits = 0;
 // Regions under a chest piece: drawn as a dark under-suit, pulled in
 // further so the model's own vest and pouches stay under the plates.
 uniform int core_bits = 0;
+uniform vec4 core_col : source_color = vec4(0.3, 0.3, 0.3, 1.0);
 varying float hidden;
 varying float core;
 
@@ -69,7 +70,12 @@ void vertex() {
 		hidden = 1.0;
 	}
 	if (core > 0.5) {
-		VERTEX -= NORMAL * 0.045;
+		// Pulled in a little, then pushed back along the view ray: it keeps
+		// its outline on screen but loses the depth test to any plate up to
+		// ~9 cm in front of it (a deeper normal pull folded it inside out).
+		VERTEX -= NORMAL * 0.02;
+		vec3 eye = (inverse(MODELVIEW_MATRIX) * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+		VERTEX -= normalize(eye - VERTEX) * 0.09;
 	}
 }
 
@@ -191,7 +197,7 @@ void fragment() {
 	}
 	EMISSION = em + vec3(flash);
 	if (core > 0.5) {
-		ALBEDO = col * 0.45;
+		ALBEDO = core_col.rgb * (0.55 + 0.35 * l);
 		ROUGHNESS = 0.85;
 		METALLIC = 0.0;
 		EMISSION = vec3(flash);
