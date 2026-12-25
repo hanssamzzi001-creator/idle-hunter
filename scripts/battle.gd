@@ -1287,7 +1287,11 @@ func _approach_routes() -> Array:
 		var way := FloorMap.path(_origin, c)
 		if way.is_empty():
 			continue
-		var first: Vector2 = way[0] if way[0].distance_to(_origin) > 20.0 or way.size() == 1 else way[1]
+		var first: Vector2 = way.back()
+		for w in way:
+			if w.distance_to(_origin) > 20.0:
+				first = w
+				break
 		var d := (first - _origin).normalized()
 		if d == Vector2.ZERO:
 			continue
