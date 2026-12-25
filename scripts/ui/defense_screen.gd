@@ -4,7 +4,7 @@ extends MenuScreen
 ## set up the same way on every floor, turned toward where the zombies
 ## come from. Below, each kind of 진지 is built and upgraded with gold.
 
-const ICONS := {"wall": "shield", "turret": "drone", "mine": "mine", "wire": "zap"}
+const ICONS := {"wall": "shield", "turret": "drone", "mine": "missile", "wire": "zap"}
 const CARD := Vector2(310, 250)
 const PREVIEW := Vector2(282, 150)
 const PIECE := 40.0
@@ -61,7 +61,8 @@ func _add_card(key: String, pos: Vector2) -> void:
 	var hi := Vector2.ZERO
 	var kinds := {}
 	for c in cells:
-		if str(cells[c]) == "turret":
+		# Drones and their abilities fly with the survivor: only shields stand.
+		if str(cells[c]) != "wall":
 			continue
 		spots[c] = Balance.camp_spot(key, c)
 		kinds[c] = str(cells[c])
@@ -182,7 +183,11 @@ func refresh() -> void:
 	var parts: Array[String] = []
 	for kind in Balance.DEFENSES:
 		var n := Balance.drone_count(maxi(int(gs.defenses.get("turret", 0)), 1)) if kind == "turret" else Balance.formation_count(gs.formation, kind)
-		if n > 0:
+		if kind == "wire" or kind == "mine":
+			# Drone abilities: no pieces on the ground, just on or off.
+			if int(gs.defenses.get(kind, 0)) > 0:
+				parts.append(_short(kind))
+		elif n > 0:
 			parts.append("%s %d" % [_short(kind), n])
 	_summary.text = "%s: %s" % [Balance.FORMATIONS[gs.formation]["name"], " · ".join(parts)]
 

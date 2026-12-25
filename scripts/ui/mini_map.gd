@@ -61,13 +61,26 @@ func _draw() -> void:
 	if FloorMap.YARD.has_area():
 		draw_rect(_rect(FloorMap.YARD), Color(0.16, 0.16, 0.18, 0.9))
 	var here := FloorMap.room_of(battle.hero.position)
-	for i in FloorMap.ROOMS.size():
+	if not RuinMap.spec.is_empty():
+		# Ruins: the walls and rubble themselves, not a grid of rooms.
+		var o := _rect(Rect2(Vector2.ZERO, Vector2.ONE)).position
+		var k := _rect(Rect2(Vector2.ZERO, FloorMap.SIZE)).size / FloorMap.SIZE
+		# Drawn at full size and scaled down: shrunk points lie too close together to fill.
+		draw_set_transform(o, 0.0, k)
+		for f in RuinMap.spec["floors"]:
+			draw_colored_polygon(f["pts"], Color(0.42, 0.42, 0.45, 0.9))
+		draw_set_transform(Vector2.ZERO)
+		for h in RuinMap.spec["heaps"]:
+			draw_circle(o + (h["c"] as Vector2) * k, (h["r"] as Vector2).length() * 0.55 * k.x, Color(0.3, 0.29, 0.28, 0.9))
+		for w in RuinMap.spec["walls"]:
+			draw_polyline(Transform2D(0.0, k, 0.0, o) * (w["pts"] as PackedVector2Array), Color(0.85, 0.85, 0.88), 1.0)
+	for i in (FloorMap.ROOMS.size() if RuinMap.spec.is_empty() else 0):
 		var rr := _rect(FloorMap.ROOMS[i])
 		var lit := battle.room_cleared(i)
 		draw_rect(rr, Color(0.62, 0.62, 0.65, 0.9) if lit else Color(0.13, 0.13, 0.15, 0.95))
-	for i in FloorMap.ROOMS.size():
+	for i in (FloorMap.ROOMS.size() if RuinMap.spec.is_empty() else 0):
 		draw_rect(_rect(FloorMap.ROOMS[i]), Color(0.45, 0.45, 0.48), false, 1.0)
-	if here >= 0 and here < FloorMap.ROOMS.size():
+	if RuinMap.spec.is_empty() and here >= 0 and here < FloorMap.ROOMS.size():
 		draw_rect(_rect(FloorMap.ROOMS[here]), Color(1, 1, 1, 0.9), false, 1.5)
 	# Camp: small grey square; boss: red dot; survivor: white dot + heading.
 	var camp := _to_map(FloorMap.START_SPOT)
