@@ -63,6 +63,11 @@ void vertex() {
 		VERTEX -= NORMAL * 0.02;
 	}
 	core = (reg > 0 && ((core_bits >> reg) & 1) == 1) ? 1.0 : 0.0;
+	if (core > 0.5 && is_gear) {
+		// The model's own vest, collar and pouches stuck out above and
+		// behind the plates: only the shirt under them stays.
+		hidden = 1.0;
+	}
 	if (core > 0.5) {
 		VERTEX -= NORMAL * 0.045;
 	}
@@ -186,7 +191,7 @@ void fragment() {
 	}
 	EMISSION = em + vec3(flash);
 	if (core > 0.5) {
-		ALBEDO = vec3(0.075, 0.08, 0.09) * (0.8 + 0.4 * l);
+		ALBEDO = col * 0.45;
 		ROUGHNESS = 0.85;
 		METALLIC = 0.0;
 		EMISSION = vec3(flash);
