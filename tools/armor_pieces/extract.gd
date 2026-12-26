@@ -36,31 +36,25 @@ const OVERRIDE := {
 	"boots:7": {"smooth": true},
 	"helmet:7": {"smooth": true},
 	"hands:7": {"armcut": true, "smooth": true},
-	"shoulder:3": {"top": 1.5, "z": [-0.07, 0.4], "clean": 4},
-	"armor:3": {"z": [-0.145, 0.4], "clean": 4},
 	"helmet:5": {"z": [-0.4, 0.4]},
 	"knee:0": {"orange": true},
-	# C, S, SSS: scan dirt cut down to a few paint colours.
-	"hands:3": {"clean": 4},
-	"boots:3": {"clean": 4},
-	"armor:6": {"clean": 5},
-	"shoulder:6": {"clean": 5},
-	"hands:6": {"clean": 5},
-	"knee:6": {"clean": 5},
-	"boots:6": {"clean": 5},
-	"helmet:6": {"clean": 5},
-	"armor:8": {"clean": 5},
-	"shoulder:8": {"clean": 5},
-	"hands:8": {"clean": 5},
-	"knee:8": {"clean": 5},
-	"boots:8": {"clean": 5},
-	"helmet:8": {"clean": 5},
+	# C, S, SSS: clean CC0 models (sf_*, octa_*), see FLAT.
+	"hands:3": {"armcut": true},
+	"hands:6": {"armcut": true},
+	"hands:8": {"armcut": true},
+	"shoulder:8": {"k": 0.6},
+	"knee:3": {"front": 0.3},
+	"knee:6": {"front": 0.3},
+	"knee:8": {"front": 0.3},
 	# The pad's side wing stood out past the leg.
-	"knee:3": {"front": 0.55, "clean": 4},
 	"hands:4": {"from": 2, "tint": Color(0.16, 0.165, 0.17)},
 	"hands:0": {"dir": Vector3(0, 0, -1), "xmin": 0.0},
 	"armor:0": {"skin": true, "top": 1.47},
 }
+## Clean modelled sources: cut with their own UVs and texture (no thinning
+## or bake). pknight = flat palette; octa_* = OGA "Octaminator", sf_* = OGA
+## "Sci-fi soldier" (CC0), repainted per grade (tools/armor_pieces/README.md).
+const FLAT := ["pknight", "sf_c", "sf_s", "sf_sss", "octa_s", "octa_sss"]
 const MAX_TEX := {"helmet": 256, "vest": 256, "shoulder": 128, "glove": 128, "knee": 128, "boots": 128}
 
 var parts: Dictionary
@@ -202,7 +196,7 @@ func _make(slot: String, g: int) -> void:
 	# Arm pieces: only the shoulder cap and the hand/forearm.
 	# Faces, necks and bare arms come with helmet and vest cuts; boots and
 	# gloves have tan leather that reads as skin.
-	var drop_skin: bool = standalone and mn != "pknight" and (key in ["helmet", "shoulder"] or ov.get("skin", false))
+	var drop_skin: bool = standalone and not mn in FLAT and (key in ["helmet", "shoulder"] or ov.get("skin", false))
 	if key != "vest" and ov.has("top") and standalone:
 		y1 = minf(y1, ov["top"] * src_h / H)
 	if key == "vest" and standalone:
@@ -283,7 +277,7 @@ func _make(slot: String, g: int) -> void:
 	# Thin it out with meshoptimizer (keeps UV seams; Godot's LOD welding
 	# smeared the texture across them). simp.mjs needs `npm i meshoptimizer`
 	# next to it: pass mo=<that folder>.
-	var flat: bool = mn == "pknight"
+	var flat: bool = mn in FLAT
 	if flat:
 		_flat_piece(slot, g, P, pv, pn, pu, pi, img, standalone, OVERRIDE.get("%s:%d" % [slot, g], {}))
 		return
@@ -355,10 +349,32 @@ func _flat_piece(slot: String, g: int, P: Dictionary, pv: PackedVector3Array, pn
 				var gold := c.r - c.b > 0.3
 				pal.set_pixel(x, y, Color(tint.r, tint.g, tint.b) * (0.75 if gold else 0.6 + 1.1 * l))
 	var m := StandardMaterial3D.new()
-	m.albedo_texture = ImageTexture.create_from_image(pal)
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	m.roughness = 0.45
-	m.metallic = 0.25
+	if P.get("model", "") == "pknight":
+		m.albedo_texture = ImageTexture.create_from_image(pal)
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	else:
+		# A painted atlas: only the piece's own UV box, saved beside the
+		# baked textures (imported, so it stays small in the pack).
+		var u0 := Vector2(1, 1)
+		var u1 := Vector2(0, 0)
+		for u in pu:
+			u0 = u0.min(u)
+			u1 = u1.max(u)
+		var W := pal.get_width()
+		var H2 := pal.get_height()
+		var r := Rect2i(Vector2i(maxi(int(u0.x * W) - 2, 0), maxi(int(u0.y * H2) - 2, 0)), Vector2i.ZERO)
+		r.end = Vector2i(mini(int(ceil(u1.x * W)) + 2, W), mini(int(ceil(u1.y * H2)) + 2, H2))
+		var crop := pal.get_region(r)
+		var side: int = MAX_TEX["glove" if slot == "hands" else ("vest" if slot == "armor" else slot)] * 2
+		var k := minf(1.0, float(side) / maxf(crop.get_width(), crop.get_height()))
+		crop.resize(maxi(int(crop.get_width() * k), 4), maxi(int(crop.get_height() * k), 4), Image.INTERPOLATE_LANCZOS)
+		for i in pu.size():
+			pu[i] = Vector2((pu[i].x * W - r.position.x) / r.size.x, (pu[i].y * H2 - r.position.y) / r.size.y)
+		var tp := OUT + "tex/%s_g%d.png" % [slot, g]
+		crop.save_png(ProjectSettings.globalize_path(tp))
+		m.albedo_texture = load(tp) if ResourceLoader.exists(tp) else ImageTexture.create_from_image(crop)
+	m.roughness = 0.45 if P.get("model", "") == "pknight" else 0.6
+	m.metallic = 0.25 if P.get("model", "") == "pknight" else 0.15
 	m.metallic_specular = 0.6
 	print("   flat tris ", pi.size() / 3)
 	var fit := _fit(slot, g, P, pv, standalone)
@@ -729,6 +745,25 @@ func _fit(slot: String, g: int, P: Dictionary, pv: PackedVector3Array, standalon
 		print("   prop helmet ", pb, " scale ", k)
 		res.append(["Head", Transform3D(Basis.from_scale(Vector3.ONE * k), o).translated(-hero_bones["Head"]), null])
 		return res
+	var ov: Dictionary = OVERRIDE.get("%s:%d" % [slot, g], {})
+	if ov.has("box"):
+		# Not built like a person (octa: robot torso, tentacle legs): the
+		# band slabs measured the wrong parts, so the piece's own bounds go
+		# onto a box on the hero instead.
+		var pb := AABB(pv[0], Vector3.ZERO)
+		for v in pv:
+			pb = pb.expand(v)
+		var tb: AABB = ov["box"]
+		var bsc := tb.size / pb.size
+		var bt := Transform3D(Basis.from_scale(bsc), tb.get_center() - pb.get_center() * bsc)
+		print("   box ", slot, " ", pb, " -> ", tb)
+		match slot:
+			"helmet":
+				res.append(["Head", bt.translated(-hero_bones["Head"]), null])
+			"armor":
+				res.append(["Spine2", bt.translated(-hero_bones["Spine2"]), ["y>", 1.2]])
+				res.append(["Spine1", bt.translated(-hero_bones["Spine1"]), ["y<=", 1.34]])
+		return res
 	var b: Array = BANDS[slot]
 	var hs := _slab(hero_v, b[0], b[1], b[2], b[3], b[4])
 	var ss := _slab(src_v, b[0], b[1], b[2], b[3], b[4])
@@ -759,7 +794,7 @@ func _fit(slot: String, g: int, P: Dictionary, pv: PackedVector3Array, standalon
 	match slot:
 		"helmet":
 			res.append(["Head", t.translated(-hero_bones["Head"]), null])
-		"armor" when P.get("model", "") == "pknight":
+		"armor" when P.get("model", "") in FLAT:
 			# A smooth plate: the two halves overlap by 14 cm, so bending
 			# the spine slides one over the other instead of opening a gap.
 			res.append(["Spine2", t.translated(-hero_bones["Spine2"]), ["y>", 1.2]])
@@ -809,7 +844,8 @@ func _fit_arm(slot: String, ov: Dictionary, pv: PackedVector3Array) -> Array:
 	var hero_dir := (hero_tip - hs).normalized()
 	var q := Quaternion(d, hero_dir)
 	var R := Basis(q)
-	var grow := 1.12
+	# k: a source whose arms are far bulkier than a person's (octa).
+	var grow := 1.12 * float(ov.get("k", 1.0))
 	var t := Transform3D(R.scaled_local(Vector3.ONE * grow), Vector3.ZERO)
 	# Fingertip onto the hero's fingertip.
 	var src_tip := c + d * tip
