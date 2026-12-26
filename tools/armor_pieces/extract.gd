@@ -37,7 +37,11 @@ const OVERRIDE := {
 	"helmet:7": {"smooth": true},
 	"hands:7": {"armcut": true, "smooth": true},
 	"helmet:5": {"z": [-0.4, 0.4]},
-	"knee:0": {"orange": true},
+	"knee:0": {"orange": true, "front": 0.3, "z": [0.0, 0.5]},
+	# Back straps of the pads read as round blotches behind the knee.
+	"knee:1": {"front": 0.3, "z": [0.0, 0.5]},
+	"knee:2": {"front": 0.3, "z": [0.0, 0.5]},
+	"knee:4": {"front": 0.3, "z": [0.0, 0.5]},
 	# C, S, SSS: clean CC0 models (sf_*, octa_*), see FLAT.
 	"hands:3": {"armcut": true},
 	"hands:6": {"armcut": true},
