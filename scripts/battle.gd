@@ -1079,7 +1079,7 @@ var _wall_popup_at := -10.0
 
 func _on_wall_broke(w: Wall) -> void:
 	if siege_on and not _wall_standing():
-		announce("진지 붕괴!", Color("ff5a60"))
+		announce("실드 붕괴!", Color("ff5a60"))
 	_shake = 10.0
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - _wall_popup_at < 0.5:

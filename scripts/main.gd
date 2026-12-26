@@ -474,7 +474,7 @@ func _build_hud() -> void:
 	# 88 px: about 48 dp on phones, the smallest comfortable touch target.
 	_char_button = _hud_button("person", "캐릭터", Vector2(58, y - 4), 88)
 	_bag_button = _hud_button("bag", "가방", Vector2(156, y - 4), 88)
-	_defense_button = _hud_button("shield", "진지", Vector2(254, y - 4), 88)
+	_defense_button = _hud_button("drone", "드론", Vector2(254, y - 4), 88)
 	_points_badge = UiKit.badge(_char_button)
 	_mode_button = Button.new()
 	UiKit.place(_mode_button, Vector2(648 - 44, 938 - 44 + UiKit.EXTRA_H), Vector2(88, 88))

@@ -191,7 +191,7 @@ func _build_locks() -> void:
 		lock.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		UiKit.place(lock, b.position, b.size)
 		# Its name under the lock, so the player knows what is coming.
-		var cap := UiKit.label(str({"char": "캐릭터", "bag": "가방", "camp": "진지"}[f]), 16, Color(1, 1, 1, 0.55))
+		var cap := UiKit.label(str({"char": "캐릭터", "bag": "가방", "camp": "드론"}[f]), 16, Color(1, 1, 1, 0.55))
 		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		UiKit.place(cap, Vector2(0, b.size.y * 0.52), Vector2(b.size.x, 24))
@@ -204,7 +204,7 @@ func _build_locks() -> void:
 
 ## "가방: '첫 보스 처치' 하면 열려요" from the guide step that opens it.
 func _unlock_hint(f: String) -> String:
-	var name := str({"char": "캐릭터", "bag": "가방", "camp": "진지"}.get(f, ""))
+	var name := str({"char": "캐릭터", "bag": "가방", "camp": "드론"}.get(f, ""))
 	for st in Guide.STEPS:
 		if str(st.get("open", "")) == f:
 			var t := str(st["text"])

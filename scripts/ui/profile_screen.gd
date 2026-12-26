@@ -461,7 +461,7 @@ func _build_rebirth() -> void:
 		lines.append("%d스테이지에 닿으면 환생할 수 있어요 (지금 %s)" % [Balance.REBIRTH_FROM, Balance.stage_label(gs.max_stage)])
 	lines.append("포인트 = (최고 스테이지 ÷ 10)²  ·  100스테이지면 100점")
 	lines.append("유지: 도감 · 업적 · 환생 상점 · 엔딩 기록")
-	lines.append("초기화: 스테이지 · 레벨 · 골드 · 고철 · 장비 · 진지")
+	lines.append("초기화: 스테이지 · 레벨 · 골드 · 고철 · 장비 · 드론")
 	var kept := gs.kept_items()
 	if kept.is_empty():
 		lines.append("보관함이 없으면 장비는 모두 사라져요")

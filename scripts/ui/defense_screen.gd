@@ -17,17 +17,17 @@ var _summary: Label
 func _init() -> void:
 	super()
 	action.visible = false
-	var title := UiKit.label("진지 진형", 32)
+	var title := UiKit.label("드론 진형", 32)
 	title.position = at(40, 124)
 	add_child(title)
 	# The how-to sits on a long press of the title (이드: less text).
 	title.mouse_filter = Control.MOUSE_FILTER_STOP
-	UiKit.add_tip(title, "진형 하나만 고르면 층마다 그 모양으로 자동 설치. 진지 강화는 진형 속 같은 진지를 모두 강하게 해요")
+	UiKit.add_tip(title, "진형 하나만 고르면 드론과 실드가 그 모양으로 요원을 지켜요. 강화하면 진형 속 같은 종류가 모두 강해져요")
 	var n := 0
 	for key in Balance.FORMATION_ORDER:
 		_add_card(key, at(40 + (n % 2) * 330, 214 + (n / 2) * 262))
 		n += 1
-	var up := UiKit.label("진지 강화", 26)
+	var up := UiKit.label("드론 강화", 26)
 	up.position = at(40, 734)
 	add_child(up)
 	n = 0
