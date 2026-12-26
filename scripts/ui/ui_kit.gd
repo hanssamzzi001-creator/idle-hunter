@@ -266,18 +266,28 @@ static func part_effect(slot: String, lv: int) -> String:
 
 ## Its one key number, for the short row (full text on a long press).
 static func defense_stat(key: String, lv: int) -> String:
-	var show := maxi(lv, 1)
+	# Each number names what it is a share of, and shows what the next
+	# upgrade makes it (release check 12-26: "내구 18%" said nothing).
+	var now := _stat_value(key, maxi(lv, 1))
+	var head: String = {"wall": "1장에 요원 체력의 ", "turret": "합계 요원 화력의 ", "mine": "공격력 ", "wire": "좀비 속도 "}.get(key, "")
+	if lv <= 0:
+		return head + now
+	var nxt := _stat_value(key, lv + 1)
+	return head + now + ("" if nxt == now else " → " + nxt)
+
+
+static func _stat_value(key: String, lv: int) -> String:
 	match key:
 		"wall":
-			return "내구 %d%%" % roundi(Balance.wall_hp_ratio(show) * Balance.WALL_PIECE_HP * 100.0)
+			return "%d%%" % roundi(Balance.wall_hp_ratio(lv) * Balance.WALL_PIECE_HP * 100.0)
 		"turret":
 			var gs := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("GameState")
 			var form: String = str(gs.formation) if gs else "front"
-			return "화력 %d%%" % roundi(Balance.turret_ratio(show) * Balance.formation_count(form, "turret") * 100.0)
+			return "%d%%" % roundi(Balance.turret_ratio(lv) * Balance.formation_count(form, "turret") * 100.0)
 		"mine":
-			return "폭발 x%.1f" % Balance.mine_mult(show)
+			return "x%.1f" % Balance.mine_mult(lv)
 		"wire":
-			return "감속 %d%%" % roundi(Balance.wire_slow(show) * 100.0)
+			return "-%d%%" % roundi(Balance.wire_slow(lv) * 100.0)
 	return ""
 
 
