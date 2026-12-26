@@ -103,7 +103,7 @@ func refresh() -> void:
 			_build_rebirth()
 			var gs := GameState
 			if not gs.can_rebirth():
-				action.text = "%d스테이지부터 환생" % Balance.REBIRTH_FROM
+				action.text = "%s부터 환생" % Balance.stage_label(Balance.REBIRTH_FROM)
 				action.disabled = true
 			else:
 				action.text = ("한 번 더 누르면 환생" if _confirm else "환생하기  +%d점" % gs.rebirth_gain())
@@ -458,8 +458,8 @@ func _build_rebirth() -> void:
 	if gs.can_rebirth():
 		lines.append("지금 환생하면 +%d점  (이번 최고 %s)" % [gs.rebirth_gain(), Balance.stage_label(gs.max_stage)])
 	else:
-		lines.append("%d스테이지에 닿으면 환생할 수 있어요 (지금 %s)" % [Balance.REBIRTH_FROM, Balance.stage_label(gs.max_stage)])
-	lines.append("포인트 = (최고 스테이지 ÷ 10)²  ·  100스테이지면 100점")
+		lines.append("%s에 닿으면 환생할 수 있어요 (지금 %s)" % [Balance.stage_label(Balance.REBIRTH_FROM), Balance.stage_label(gs.max_stage)])
+	lines.append("멀리 갈수록 포인트가 커져요  ·  %s에서 %d점" % [Balance.stage_label(Balance.FINAL_STAGE), Balance.rebirth_points(Balance.FINAL_STAGE)])
 	lines.append("유지: 도감 · 업적 · 환생 상점 · 엔딩 기록")
 	lines.append("초기화: 스테이지 · 레벨 · 골드 · 고철 · 장비 · 드론")
 	var kept := gs.kept_items()
@@ -476,7 +476,7 @@ func _build_rebirth() -> void:
 		info.add_child(l)
 	col.add_child(info)
 	if _confirm:
-		col.add_child(UiKit.label("환생하면 지금 런은 처음부터 다시 시작해요. 아래 버튼을 한 번 더 누르세요.", 20, UiKit.ACCENT))
+		col.add_child(UiKit.label("환생하면 1-1부터 다시 시작해요. 아래 버튼을 한 번 더 누르세요.", 20, UiKit.ACCENT))
 	for key in Balance.REBIRTH_ORDER:
 		col.add_child(_rebirth_row(key))
 
@@ -493,9 +493,15 @@ func _rebirth_row(key: String) -> Panel:
 	var title := UiKit.label("%s  Lv.%d" % [e["name"], lv], 24)
 	title.position = Vector2(20, 10)
 	p.add_child(title)
-	var now := "없음" if lv == 0 else Balance.rebirth_effect_text(key, lv)
-	var next := "최대" if at_max else Balance.rebirth_effect_text(key, lv + 1)
-	var desc := UiKit.label("%s  →  %s" % [now, next], 20, Color("c8c8d0"))
+	# "지금 → 다음" reads as nothing to something; show what one more level gives.
+	var desc_t := ""
+	if at_max:
+		desc_t = ("지금: " + Balance.rebirth_effect_text(key, lv)) if lv > 0 else "더 멀리 가면 열려요"
+	elif lv == 0:
+		desc_t = "사면: " + Balance.rebirth_effect_text(key, 1)
+	else:
+		desc_t = "지금 %s  →  다음 %s" % [Balance.rebirth_effect_text(key, lv), Balance.rebirth_effect_text(key, lv + 1)]
+	var desc := UiKit.label(desc_t, 20, Color("c8c8d0"))
 	desc.position = Vector2(20, 56)
 	p.add_child(desc)
 	var b := Button.new()

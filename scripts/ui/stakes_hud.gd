@@ -121,8 +121,8 @@ func _refresh_line() -> void:
 	var left := Balance.to_safe_house(gs.stage)
 	_bag_icon.visible = true
 	_line_text.position.x = 42
-	var where := "보스 뒤 확보" if left == 0 else "확보 %d층" % left
-	_line_text.text = ("비어 있음" if gs.pack_empty() else Battle.pack_text(gs.pack)) + "  ·  " + where
+	var where := "이번 보스를 잡으면 가방으로" if left == 0 else "%d층 뒤 가방으로" % left
+	_line_text.text = ("배낭 비어 있음" if gs.pack_empty() else "배낭 " + Battle.pack_text(gs.pack)) + "  ·  " + where
 	_line_text.add_theme_color_override("font_color", Color("f2e2b0"))
 	UiKit.fit_font(_line_text, 19)
 	# Fills up toward the safe house.

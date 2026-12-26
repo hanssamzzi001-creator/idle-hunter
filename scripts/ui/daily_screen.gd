@@ -49,7 +49,13 @@ func _process(_delta: float) -> void:
 
 
 func refresh() -> void:
+	# 일일 미션 opens with the guide (1-5); before that only 출석 works (release polish 8).
+	var daily_open := Guide.is_open("daily")
+	if not daily_open:
+		_tab = 1
 	style_tabs(_tabs, _tab)
+	_tabs[0].disabled = not daily_open
+	_tabs[0].add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.3))
 	for c in _page.get_children():
 		c.queue_free()
 	_timer = null
@@ -174,8 +180,8 @@ func _attend() -> void:
 		head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		UiKit.place(head, Vector2(0, 10), Vector2(sz.x, 26))
 		card.add_child(head)
-		var icn := "chest" if r.has("box") else ("gear" if r.has("scrap") else "coin")
-		var tex := UiKit.icon(icn, 64 if not big else 80, UiKit.WHITE if icn == "gear" else UiKit.GOLD, 2.0)
+		var icn := "chest" if r.has("box") else ("scrap" if r.has("scrap") else "coin")
+		var tex := UiKit.icon(icn, 64 if not big else 80, Color("9fb4c8") if icn == "scrap" else UiKit.GOLD, 2.0)
 		var ic := UiKit.art_rect(tex, 64 if not big else 80)
 		ic.position = Vector2((sz.x - ic.size.x) / 2.0, 44)
 		card.add_child(ic)

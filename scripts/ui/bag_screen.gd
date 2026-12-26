@@ -231,7 +231,13 @@ func _build_card(it: Dictionary) -> void:
 	for c in _body.get_children():
 		c.queue_free()
 	if it.is_empty():
-		var none := UiKit.label("%s 없음 · 보스·방 안 장비 상자에서 얻어요" % Balance.ITEM_NAMES.get(_slot(), "장비"), 24, UiKit.DIM)
+		var nm: String = Balance.ITEM_NAMES.get(_slot(), "장비")
+		var n_bag := 0
+		for o in gs.items:
+			if str(o["kind"]) == _slot():
+				n_bag += 1
+		var none := UiKit.label(("%s 없음 · 아래 가방에서 눌러서 입어요 (%d개)" % [nm, n_bag]) if n_bag > 0
+			else "%s 없음 · 보스·방 안 장비 상자에서 얻어요" % nm, 24, Color("7ee08a") if n_bag > 0 else UiKit.DIM)
 		none.position = Vector2(24, 30)
 		_body.add_child(none)
 		_card.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 22, 0, 2, UiKit.LINE))
@@ -476,6 +482,9 @@ func _stat_bar(it: Dictionary, slot: String, y: float) -> Control:
 	var txt := _stat_text(key, slot, lv, it)
 	if picked and nxt > lv:
 		txt += "  →  " + _stat_text(key, slot, nxt, it)
+	elif slot == "weapon" and _part == "" and gs.is_worn(int(it["id"])) and int(it["level"]) < gs.item_cap(it):
+		# 레벨 업 raises damage too: show what the next level gives (release polish 2).
+		txt += "  →  " + _stat_text(key, slot, lv, it, int(it["level"]) + 1)
 	var vl := RichTextLabel.new()
 	vl.bbcode_enabled = true
 	vl.fit_content = true
@@ -490,7 +499,7 @@ func _stat_bar(it: Dictionary, slot: String, y: float) -> Control:
 
 
 ## The value a part gives at a level, as shown on the card.
-func _stat_text(key: String, slot: String, lv: int, it: Dictionary) -> String:
+func _stat_text(key: String, slot: String, lv: int, it: Dictionary, gun_lv := -1) -> String:
 	match Balance.part_role(key, slot):
 		"reach":
 			return "+%d%%" % roundi(minf(lv * Balance.REACH_PER_LEVEL, Balance.REACH_CAP) * 100.0)
@@ -498,7 +507,10 @@ func _stat_text(key: String, slot: String, lv: int, it: Dictionary) -> String:
 			return "+%d%%" % roundi(minf(lv * Balance.BLAST_PER_LEVEL, Balance.BLAST_CAP) * 100.0)
 	match slot:
 		"weapon":
-			return "+%d%%" % roundi(lv * Balance.BARREL_DMG_PER_LEVEL * 100.0)
+			# The gun's own level counts too, so 레벨 업 moves this number.
+			var glv := int(it["level"]) if gun_lv < 0 else gun_lv
+			var m := (1.0 + Balance.GUN_LEVEL_BONUS * glv) * Balance.barrel_mult(lv)
+			return "+%d%%" % roundi((m - 1.0) * 100.0)
 		"gloves":
 			return "%d발 · %.2f초" % [Balance.mag_size(key, lv), Balance.reload_time(key, lv)]
 		"ring":
@@ -622,7 +634,7 @@ func _build_sets() -> void:
 			p.add_child(pip)
 		var txt := ""
 		if locked:
-			txt = "스테이지 %d부터 나와요" % int(Balance.SETS[k]["unlock"])
+			txt = "%s부터 나와요" % Balance.stage_label(int(Balance.SETS[k]["unlock"]))
 		elif step > 0:
 			txt = str(Balance.SETS[k]["tiers"][step - 1])
 		else:

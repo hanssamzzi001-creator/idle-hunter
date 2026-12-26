@@ -186,12 +186,12 @@ func _build_locks() -> void:
 			var sb := UiKit.box(Color(0.05, 0.05, 0.06, 1.0), int(b.size.x / 2.0), 0, 3, Color(1, 1, 1, 0.3))
 			sb.content_margin_top = b.size.y * 0.16
 			lock.add_theme_stylebox_override(st, sb)
-		lock.icon = UiKit.icon("lock", 26, Color(1, 1, 1, 0.6), 2.2)
+		lock.icon = UiKit.icon("lock", 26, Color(1, 1, 1, 0.8), 2.2)
 		lock.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lock.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		UiKit.place(lock, b.position, b.size)
 		# Its name under the lock, so the player knows what is coming.
-		var cap := UiKit.label(str({"char": "캐릭터", "bag": "가방", "camp": "드론"}[f]), 16, Color(1, 1, 1, 0.55))
+		var cap := UiKit.label(str({"char": "캐릭터", "bag": "가방", "camp": "드론"}[f]), 17, Color(1, 1, 1, 0.85))
 		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		UiKit.place(cap, Vector2(0, b.size.y * 0.52), Vector2(b.size.x, 24))

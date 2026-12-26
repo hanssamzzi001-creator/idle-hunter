@@ -560,7 +560,7 @@ const REBIRTH_SHOP := {
 	"hp": {"name": "체력", "per": 0.10, "cost": "pct", "max": 0, "fmt": "체력 +%d%%"},
 	"gold": {"name": "골드 획득", "per": 0.10, "cost": "pct", "max": 0, "fmt": "골드 +%d%%"},
 	"exp": {"name": "경험치", "per": 0.10, "cost": "pct", "max": 0, "fmt": "경험치 +%d%%"},
-	"start": {"name": "시작 스테이지", "per": 5, "cost": 3, "max": 0, "fmt": "%d스테이지에서 시작"},
+	"start": {"name": "시작 스테이지", "per": 5, "cost": 3, "max": 0, "fmt": "%s에서 시작"},
 	"cd": {"name": "스킬 쿨타임", "per": 0.02, "cost": 1, "max": 15, "fmt": "쿨타임 -%d%%"},
 	"camp": {"name": "드론 시작 레벨", "per": 1, "cost": 1, "max": 20, "fmt": "드론·실드 +%d레벨로 시작"},
 	"keep": {"name": "보관함", "per": 1, "cost": [15, 30], "max": 2, "fmt": "장비 %d개 유지"},
@@ -590,7 +590,7 @@ static func rebirth_effect_text(key: String, lv: int) -> String:
 		"atk", "hp", "gold", "exp", "cd":
 			return e["fmt"] % roundi(v * 100.0)
 		"start":
-			return e["fmt"] % (1 + int(v))
+			return e["fmt"] % stage_label(1 + int(v))
 	return e["fmt"] % int(v)
 
 
