@@ -1198,6 +1198,21 @@ func _test_floor_counter() -> void:
 	check(st.floor_counter == "" and st.counter_mult(false) == 1.0, "walker floors have no counter")
 	st.set_floor_zombies([FakeZ.new("brute")], false)
 	check(st.floor_counter == "", "no counter when no counter gun is owned")
+	# 이드 12-26: an automatic swap never takes a lower grade gun.
+	var hi := _new_state()
+	var hp: Dictionary = hi.worn_item("gun")
+	hp["grade"] = 5
+	hp["level"] = 40
+	var low: Dictionary = hi.new_item("gun", "smg", 2)
+	hi.items.append(low)
+	hi.set_floor_zombies(zs, true)
+	check(hi.weapon == "pistol", "idle counter swap keeps a higher grade gun in hand")
+	var low2: Dictionary = hi.new_item("gun", "rifle", 1, 30)
+	hi.items.append(low2)
+	check(not hi._wear_if_better(low2) and hi.weapon == "pistol", "a lower grade pickup is not worn by itself")
+	hi.equip_item(int(low["id"]))
+	check(hi.weapon == "smg", "the player can still hold a lower grade gun")
+	hi.free()
 	st.free()
 
 
