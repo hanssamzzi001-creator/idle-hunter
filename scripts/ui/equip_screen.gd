@@ -172,7 +172,9 @@ func _build_view() -> void:
 	_vp.add_child(_pivot)
 	_hero = Character3D.new(BattleView3D.HERO_SCENE, BattleView3D.HERO_HEIGHT)
 	_pivot.add_child(_hero)
-	_hero.play("idle", 0.0)
+	# Stands still (no idle sway: 이드 2026-12-26), only the turntable
+	# turns. The idle clip's first frame is a natural upright stance.
+	_hero.play("idle", 0.0, 0.0)
 
 
 func _on_view_input(e: InputEvent) -> void:
@@ -221,7 +223,7 @@ func _process(delta: float) -> void:
 		if _framed == 3:
 			_frame_hero()
 	_idle_t += delta
-	if not _drag and _idle_t > 2.5:
+	if not _drag and _idle_t > 1.0:
 		_yaw += delta * 0.35  # slow turntable when left alone
 	_pivot.rotation.y = _yaw
 

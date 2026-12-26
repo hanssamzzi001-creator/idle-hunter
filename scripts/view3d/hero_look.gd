@@ -220,7 +220,7 @@ const FULL_FACE := [3, 5, 6, 7, 8]
 const SHRINK_ONLY := [Region.KNEE, Region.FOOT]
 ## Plate sabatons (A, SS) that close over the whole foot: the hero's own shoe
 ## goes, else its toe showed in front of the plate.
-const FULL_BOOTS := [5, 7]
+const FULL_BOOTS := [3, 5, 6, 7, 8]
 ## The model's own straps, hoses and pouches (gear surface) dropped under a
 ## piece although the cloth there stays: left in, they lay over the plates
 ## and the armour read as see-through.
@@ -573,6 +573,11 @@ func _worn_piece(slot: String, g: int) -> bool:
 			m.roughness = maxf(m.roughness, 0.55)
 			mi.material_override = m
 		p.add_child(mi)
+		if slot == "helmet" and g in [6, 8]:
+			# The soldier's helmet is cut for a bigger head: smaller, so it
+			# sits on the neck like a helmet, not a bucket.
+			mi.scale = Vector3.ONE * 0.86
+			mi.position.y += 0.012
 		if slot == "helmet" and g == 5:
 			mi.add_child(_helmet_extra(g))
 			if g == 5:
@@ -655,6 +660,7 @@ func _helmet_extra(g: int) -> MeshInstance3D:
 func _build_slot(slot: String, g: int) -> bool:
 	g = clampi(g, 0, 8)
 	if _worn_piece(slot, g):
+		ArmorDress.new(self).add(slot, g)
 		return true
 	var k := _kit(g)
 	var main: Material = k["main"]
