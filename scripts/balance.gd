@@ -24,6 +24,32 @@ const WAKE_PACK := 6
 ## first minutes teach the game before the packs arrive.
 static func wake_pack(stage: int) -> int:
 	return 3 if stage <= 2 else 4 if stage <= 6 else WAKE_PACK
+
+
+## 몰려오는 무리 (Battle._process_wave): none before WAVE_FROM (the first
+## floors teach the game), then a bunch of wave_size zombies every
+## WAVE_EVERY s, growing to WAVE_MAX; from WAVE_TWO_SIDES from two sides,
+## up to WAVE_TO.
+const WAVE_FROM := 6
+const WAVE_TWO_SIDES := 12
+## Past this the floors are hard enough by themselves (bot: waves on every
+## floor slowed stage 90 by ~2 h).
+const WAVE_TO := 40
+const WAVE_FIRST := 8.0
+const WAVE_EVERY := 16.0
+## Share of the usual wake pack that still trickles in between waves.
+const WAVE_TRICKLE := 0.34
+const WAVE_WARN := 2.5
+const WAVE_MAX := 12
+## The quickest of the bunch sprint (x SCREAM_BOOST) for this long.
+const WAVE_SPRINTERS := 3
+const WAVE_SPRINT_TIME := 6.0
+
+
+static func wave_size(stage: int) -> int:
+	if stage < WAVE_FROM or stage > WAVE_TO:
+		return 0
+	return mini(6 + (stage - WAVE_FROM) / 3, WAVE_MAX)
 const TURRET_RANGE := 320.0
 ## The survivor takes this long to bring the gun onto a new target.
 ## Laser sight: the gun swings toward its target this fast (rad/s) and
@@ -988,8 +1014,8 @@ static func missile_every(form: String) -> float:
 
 ## Boss types alternate: tanks need firepower (turret, mines),
 ## chargers need survival (wall, wire).
-const BOSS_TANK := {"name": "탱커", "hp": 1.4, "atk": 0.7}
-const BOSS_CHARGER := {"name": "돌격", "hp": 0.85, "atk": 1.6}
+const BOSS_TANK := {"name": "탱커", "hp": 1.5, "atk": 0.8}
+const BOSS_CHARGER := {"name": "돌격", "hp": 0.9, "atk": 1.0}
 ## The final boss (stage 100, then every 100th stage): its own look and
 ## three phases of telegraphed attacks (red circles on the floor that
 ## fill up before they hit). Same hp as the charger it replaces; its

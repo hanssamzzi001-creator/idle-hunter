@@ -361,6 +361,8 @@ func _new_floor() -> void:
 	_pack_gear()
 	_threat_dir = Vector2.UP
 	_wake_timer = 2.0
+	_wave_t = Balance.WAVE_FIRST
+	_wave_dirs.clear()
 	start_grace = 0.0 if in_boss else Balance.START_GRACE
 	_grace_shown = -1
 	if "tour" in OS.get_cmdline_user_args():
@@ -760,14 +762,94 @@ func _wake_zombies(delta: float) -> void:
 			sleeping.append(z)
 	if sleeping.is_empty():
 		return
+	if _process_wave(delta, sleeping):
+		return
 	# Sooner when nothing is coming.
 	_wake_timer -= delta * (2.0 if awake == 0 else 1.0)
 	if _wake_timer <= 0.0:
 		_wake_timer = WAKE_INTERVAL * _rng.randf_range(0.8, 1.2)
 		sleeping.shuffle()
 		var pack := roundi(Balance.wake_pack(GameState.stage) * (float(Balance.DANGER["wake"]) if danger else 1.0))
+		# With waves on, the trickle between them is thinner (the floor's
+		# zombies come mostly in the bunches).
+		if Balance.wave_size(GameState.stage) > 0:
+			pack = maxi(1, roundi(pack * Balance.WAVE_TRICKLE))
 		for i in mini(pack, sleeping.size()):
 			_alert(sleeping[i])
+
+
+## 몰려오는 무리 (balance 2026-12-26): from Balance.WAVE_FROM, every
+## WAVE_EVERY s a bigger bunch wakes at once from one side (two sides from
+## WAVE_TWO_SIDES), a few of them sprinting; warned WAVE_WARN s before with
+## a banner. The zombies are the floor's own sleeping ones, so no more are
+## alive than before (phone load), only together. The survivor still never
+## moves by itself. _process_wave is true on the frame the wave is called.
+var _wave_t := 0.0
+var _wave_dirs: Array[Vector2] = []
+## Waves sent this run (tests / bot).
+var waves_sent := 0
+
+
+func _process_wave(delta: float, sleeping: Array[Zombie]) -> bool:
+	var n := Balance.wave_size(GameState.stage)
+	if n <= 0:
+		return false
+	var was := _wave_t
+	_wave_t -= delta
+	if was > Balance.WAVE_WARN and _wave_t <= Balance.WAVE_WARN:
+		_wave_dirs = _pick_wave_dirs(sleeping)
+		if _wave_dirs.is_empty():
+			_wave_t = Balance.WAVE_EVERY
+			return false
+		announce("좀비 무리가 몰려온다!" if _wave_dirs.size() == 1 else "양쪽에서 무리가 몰려온다!", Color("ff6b70"))
+	if _wave_t > 0.0:
+		return false
+	_wave_t = Balance.WAVE_EVERY * _rng.randf_range(0.8, 1.2)
+	if _wave_dirs.is_empty():
+		return false
+	if danger:
+		n = roundi(n * float(Balance.DANGER["wake"]))
+	var picked: Array[Zombie] = []
+	var per := ceili(float(n) / _wave_dirs.size())
+	for d in _wave_dirs:
+		var cand: Array = []
+		for z in sleeping:
+			if z.is_alert() or picked.has(z):
+				continue
+			cand.append([-(z.position - hero.position).normalized().dot(d), z])
+		cand.sort_custom(func(a, b): return a[0] < b[0])
+		for c in cand.slice(0, per):
+			picked.append(c[1])
+	# The quick ones (runners first) sprint at the front of the bunch.
+	picked.sort_custom(func(a, b): return a.speed > b.speed)
+	for i in picked.size():
+		_alert(picked[i], false)
+		if i < Balance.WAVE_SPRINTERS:
+			picked[i].boost = Balance.WAVE_SPRINT_TIME
+	_wave_dirs.clear()
+	waves_sent += 1
+	return true
+
+
+## One side, or two far apart, where sleeping zombies are (the side of a
+## random sleeper; the second side is the sleeper furthest round from it).
+func _pick_wave_dirs(sleeping: Array[Zombie]) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	if sleeping.is_empty():
+		return out
+	var first := (sleeping[_rng.randi() % sleeping.size()].position - hero.position).normalized()
+	out.append(first)
+	if GameState.stage >= Balance.WAVE_TWO_SIDES and sleeping.size() >= 4:
+		var best := 1.0
+		var second := Vector2.ZERO
+		for z in sleeping:
+			var d := (z.position - hero.position).normalized()
+			if d.dot(first) < best:
+				best = d.dot(first)
+				second = d
+		if best < 0.5:
+			out.append(second)
+	return out
 
 
 func _process_floor(delta: float) -> void:
