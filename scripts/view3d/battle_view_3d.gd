@@ -1405,6 +1405,8 @@ const TIER_STEPS := [5, 10, 20, 40]
 ## 전투 드론 (12-23, replaces the turret models): hover height and nose-barrel
 ## muzzle per tier, model metres (drone_t1..5.glb from tools/jinji_models/dr.js).
 const DRONE_HOVER := 1.95
+## Speed (px/s) at which a flying drone dips its nose the most.
+const DRONE_FLY_TOP := 400.0
 const DRONE_TIP := [Vector3(0, -0.06, -0.4), Vector3(0, -0.07, -0.56), Vector3(0, -0.08, -0.56), Vector3(0.12, -0.04, -0.45), Vector3(0, -0.04, -0.82)]
 ## 에너지 실드 panel height (model m), colours, and the level where the amber
 ## grid becomes cyan hex cells (shield and shock field alike).
@@ -1633,7 +1635,7 @@ func _sync_defenses(delta: float) -> void:
 		var head_node: Node3D = p["head"]
 		if head_node:
 			head_node.position.y = DRONE_HOVER + sin(_time * 2.2 + float(id % 7)) * 0.05
-			_aim_turret_head(p, tu)
+			_fly_turret_head(p, tu, delta)
 			(p["gun"] as Node3D).position.z = tu.recoil * 0.08
 			(p["gun"] as Node3D).rotation.z = sin(_time * 1.7 + float(id % 5)) * 0.06
 			light.global_position = (p["tip"] as Node3D).global_position
@@ -2437,6 +2439,35 @@ func aim_point(z: Zombie) -> Vector2:
 ## Point the barrel (-Z) so that, on screen, it lies on the line from the muzzle
 ## to the aim point (shots are drawn tip -> aim in screen space): the aim's
 ## screen ray meets the muzzle's height at the spot the head faces.
+## How a drone carries itself between shots: nose turned smoothly onto its
+## target while it has one, else along where it flies, dipping the nose with
+## speed and banking into turns.
+func _fly_turret_head(p: Dictionary, tu: Turret, delta: float) -> void:
+	var head_node: Node3D = p["head"]
+	var want := head_node.rotation
+	var rate := 7.0
+	var aiming := tu.aim_hold > 0.0 and tu.aim_at != Vector2.INF
+	if aiming:
+		var keep := head_node.rotation
+		_aim_turret_head(p, tu)
+		want = head_node.rotation
+		head_node.rotation = keep
+		rate = 16.0
+	var speed := tu.vel.length()
+	if not aiming and speed > 30.0:
+		var d := ground(tu.position + tu.vel) - ground(tu.position)
+		want.y = atan2(-d.x, -d.z)
+		want.x = -0.28 * clampf(speed / DRONE_FLY_TOP, 0.0, 1.0)
+	elif not aiming:
+		want.x = 0.0
+	var prev_yaw := head_node.rotation.y
+	var k := minf(delta * rate, 1.0)
+	var yaw := lerp_angle(prev_yaw, want.y, k)
+	var turn := wrapf(yaw - prev_yaw, -PI, PI) / maxf(delta, 0.001)
+	var bank := clampf(-turn * 0.12, -0.5, 0.5)
+	head_node.rotation = Vector3(lerpf(head_node.rotation.x, want.x, k), yaw, lerpf(head_node.rotation.z, bank, minf(delta * 5.0, 1.0)))
+
+
 func _aim_turret_head(p: Dictionary, tu: Turret) -> void:
 	var head_node: Node3D = p["head"]
 	var aim2d: Vector2 = tu.aim_at if tu.aim_at != Vector2.INF else tu.position + Vector2(0, -14) + Vector2.from_angle(tu.aim_angle) * 200.0

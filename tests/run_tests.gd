@@ -7,6 +7,8 @@ var _checks := 0
 
 
 func _initialize() -> void:
+	GameClock.persist = false
+	GameClock.reset()
 	_test_format()
 	_test_curves()
 	_test_progress()
@@ -39,6 +41,8 @@ func _initialize() -> void:
 	_test_floor_counter()
 	_test_curve_shape()
 	_test_cover_reach()
+	_test_safe_save()
+	_test_game_clock()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -1198,6 +1202,21 @@ func _test_floor_counter() -> void:
 	check(st.floor_counter == "" and st.counter_mult(false) == 1.0, "walker floors have no counter")
 	st.set_floor_zombies([FakeZ.new("brute")], false)
 	check(st.floor_counter == "", "no counter when no counter gun is owned")
+	# 이드 12-26: an automatic swap never takes a lower grade gun.
+	var hi := _new_state()
+	var hp: Dictionary = hi.worn_item("gun")
+	hp["grade"] = 5
+	hp["level"] = 40
+	var low: Dictionary = hi.new_item("gun", "smg", 2)
+	hi.items.append(low)
+	hi.set_floor_zombies(zs, true)
+	check(hi.weapon == "pistol", "idle counter swap keeps a higher grade gun in hand")
+	var low2: Dictionary = hi.new_item("gun", "rifle", 1, 30)
+	hi.items.append(low2)
+	check(not hi._wear_if_better(low2) and hi.weapon == "pistol", "a lower grade pickup is not worn by itself")
+	hi.equip_item(int(low["id"]))
+	check(hi.weapon == "smg", "the player can still hold a lower grade gun")
+	hi.free()
 	st.free()
 
 
@@ -1246,3 +1265,99 @@ func _test_cover_reach() -> void:
 	check(not Balance.cover_blocks(Vector2(10, -1570), 30.0), "cover ignores a far zombie in its strip")
 	check(not Balance.cover_blocks(Vector2(10, 40), 30.0), "cover ignores a zombie behind it")
 	check(not Balance.cover_blocks(Vector2(60, -60), 30.0), "cover ignores a zombie beside it")
+
+
+## A save killed half-way must never wipe progress (2026-12-26 출시 준비).
+func _test_safe_save() -> void:
+	var p := "user://test_safe.json"
+	SafeFile.remove(p)
+	check(SafeFile.read_json(p) == null, "no save -> nothing to read")
+	check(SafeFile.write_json(p, {"v": 1}), "first save writes")
+	check(SafeFile.write_json(p, {"v": 2}), "second save writes")
+	check(int(SafeFile.read_json(p)["v"]) == 2, "reads the newest save")
+	check(not FileAccess.file_exists(p + SafeFile.TMP), "no temp file left after a save")
+	check(int(JSON.parse_string(FileAccess.get_file_as_string(p + SafeFile.BAK))["v"]) == 1, "previous save kept as backup")
+	# App killed while writing the main file: half a file on disk.
+	var f := FileAccess.open(p, FileAccess.WRITE)
+	f.store_string("{\"v\": 3, \"ite")
+	f.close()
+	check(int(SafeFile.read_json(p)["v"]) == 1, "broken main file falls back to the backup")
+	# Killed after the temp copy finished but before the swap.
+	DirAccess.remove_absolute(p)
+	var t := FileAccess.open(p + SafeFile.TMP, FileAccess.WRITE)
+	t.store_string(JSON.stringify({"v": 4}))
+	t.close()
+	check(SafeFile.exists(p) and int(SafeFile.read_json(p)["v"]) == 4, "finished temp copy is used when the main file is gone")
+	check(SafeFile.write_json(p, {"v": 5}) and int(SafeFile.read_json(p)["v"]) == 5, "saving again recovers cleanly")
+	# An old-style save (plain file, no backup) still loads.
+	SafeFile.remove(p)
+	var o := FileAccess.open(p, FileAccess.WRITE)
+	o.store_string(JSON.stringify({"v": 9}))
+	o.close()
+	check(int(SafeFile.read_json(p)["v"]) == 9, "old save file loads as before")
+	SafeFile.remove(p)
+	# Whole game state through the safe file.
+	var a := _new_state()
+	a.level = 11
+	a.gold = 777.0
+	check(SafeFile.write_json(p, a.to_dict()), "game state saves through SafeFile")
+	var b := _new_state()
+	b.from_dict(SafeFile.read_json(p))
+	check(b.level == 11 and is_equal_approx(b.gold, 777.0), "game state loads back through SafeFile")
+	SafeFile.remove(p)
+	a.free()
+	b.free()
+
+
+## Moving the phone clock forward and back only borrows time.
+func _test_game_clock() -> void:
+	var t0 := 1_800_000_000
+	GameClock.reset()
+	GameClock.fake_system = t0
+	check(GameClock.now() == t0, "clock follows the phone normally")
+	GameClock.fake_system = t0 + 600
+	check(GameClock.now() == t0 + 600, "clock moves forward with the phone")
+	# Player sets the phone 12 h ahead, collects, then sets it back.
+	GameClock.fake_system = t0 + 600 + 12 * 3600
+	var ahead := GameClock.now()
+	GameClock.fake_system = t0 + 700
+	check(GameClock.now() == ahead, "clock never goes backwards")
+	check(GameClock.debt() == ahead - (t0 + 700), "rollback shows as debt")
+	# Real time passes: game time stays frozen until the debt is used up.
+	GameClock.fake_system = t0 + 700 + 6 * 3600
+	check(GameClock.now() == ahead, "no new time while the debt lasts")
+	GameClock.fake_system = t0 + 600 + 12 * 3600 + 100
+	check(GameClock.now() == t0 + 700 + 12 * 3600 and GameClock.debt() == 0, "time runs again once the debt is used up")
+	# Offline reward: forward+back pays nothing more.
+	GameClock.reset()
+	GameClock.fake_system = t0
+	var st := _new_state()
+	st.stage = 20
+	st.last_save_unix = GameClock.now()
+	GameClock.fake_system = t0 + 12 * 3600
+	st.check_offline()
+	var paid: float = float(st.pending_offline.get("gold", 0.0))
+	st.claim_offline(1.0)
+	GameClock.fake_system = t0 + 60
+	st.check_offline()
+	check(paid > 0.0 and st.pending_offline.is_empty(), "rolled-back clock gives no offline reward")
+	GameClock.fake_system = t0 + 6 * 3600
+	st.check_offline()
+	check(st.pending_offline.is_empty(), "the borrowed hours are not paid twice")
+	# Old save with a time ahead of the phone (moved before this fix).
+	GameClock.reset()
+	GameClock.fake_system = t0
+	GameClock.note_seen(t0 + 3600)
+	check(GameClock.now() == t0 + 3600 and GameClock.debt() == 3600, "old save time ahead of the phone becomes debt")
+	# Daily dates use the game clock.
+	GameClock.reset()
+	GameClock.fake_system = t0
+	var daily: Node = root.get_node("Daily")
+	var d1: String = daily.today()
+	GameClock.fake_system = t0 + 3 * 86400
+	var d3: String = daily.today()
+	GameClock.fake_system = t0
+	check(d1 != d3 and daily.today() == d3, "daily date does not go back when the clock does")
+	st.free()
+	GameClock.fake_system = -1
+	GameClock.reset()

@@ -22,7 +22,7 @@ const FEATURES := ["char", "bag", "camp", "daily", "attend"]
 const CARDS := {
 	"char": ["캐릭터", "person", "레벨이 오르면 포인트가 생겨요.\n화력·체력·명중에 나눠 올리세요."],
 	"bag": ["가방", "bag", "좀비와 보스가 떨어뜨린 총·방어구를\n끼고 강화해요. 같은 것 3개로 합성하면\n등급이 올라요."],
-	"camp": ["진지", "shield", "실드·드론·전기 충격·미사일을 골드로\n강화해요. 드론이 요원을 따라다녀요."],
+	"camp": ["드론", "drone", "드론·실드·전기 충격·미사일을 골드로\n강화해요. 드론이 요원을 따라다녀요."],
 	"daily": ["일일 미션", "list", "매일 다섯 가지 미션을 하고\n점수 상자를 열어요. 밤 12시에 새로 바뀌어요."],
 	"attend": ["출석", "calendar", "하루 한 번 들어오면 보상을 받아요.\n7일째엔 보스급 장비 상자.\n빠진 날이 있어도 처음으로 안 돌아가요."],
 }
@@ -38,7 +38,7 @@ const STEPS := [
 	{"text": "스테이지 %s 도달", "check": "stage", "goal": 3, "reward": {"hunt": 5}, "open": "attend"},
 	{"text": "출석 보상 받기", "check": "attend", "goal": 1, "reward": {"scrap": 10}, "point": "attend"},
 	{"text": "스테이지 %s 도달", "check": "stage", "goal": 4, "reward": {"hunt": 5}, "open": "camp"},
-	{"text": "진지에서 강화하기", "check": "camp", "goal": 1, "reward": {"scrap": 15}, "point": "camp"},
+	{"text": "드론 강화하기", "check": "camp", "goal": 1, "reward": {"scrap": 15}, "point": "camp"},
 	{"text": "스테이지 %s 도달", "check": "stage", "goal": 5, "reward": {"hunt": 8}, "open": "daily"},
 	{"text": "일일 미션 보상 받기", "check": "mission", "goal": 1, "reward": {"box": false}, "point": "daily"},
 ]
