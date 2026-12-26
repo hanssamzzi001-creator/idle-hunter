@@ -532,11 +532,14 @@ static func monster_hp(stage: int) -> float:
 
 
 ## Past LATE_EASE_FROM every enemy number grows a little slower, so gear
-## that tops out near S still reaches the final boss in about a day (bot:
-## ~17 h with 0.95). After the ending it winds back to the full curve
-## (101-110 were ~80 s each with SSS gear).
-const LATE_EASE_FROM := 80
-const LATE_EASE := 0.95
+## that tops out near S still reaches the final boss. After the ending it
+## winds back to the full curve at LATE_WIND per 2 stages.
+## 12-26 (bug hunt: 66-79 took 147-198 min, 36-57 downs): the ease starts
+## at 66 instead of 80, at a rate that leaves stage 100 where it was
+## (0.9702^34 = 0.95^20). Bot from the 65 save: 80 in 102-112 min (was 170).
+const LATE_EASE_FROM := 66
+const LATE_EASE := 0.9702
+const LATE_WIND := 0.95
 
 
 static func late_ease(stage: int) -> float:
@@ -545,7 +548,7 @@ static func late_ease(stage: int) -> float:
 	# again by stage 140): bot from 101 climbs to ~108 in about 2 h, then
 	# maxed gear walls it and 환생 is the way on.
 	if stage > FINAL_STAGE:
-		e = minf(e / pow(LATE_EASE, (stage - FINAL_STAGE) / 2.0), 1.0)
+		e = minf(e / pow(LATE_WIND, (stage - FINAL_STAGE) / 2.0), 1.0)
 	return e
 
 
@@ -1025,8 +1028,8 @@ static func missile_every(form: String) -> float:
 
 ## Boss types alternate: tanks need firepower (turret, mines),
 ## chargers need survival (wall, wire).
-const BOSS_TANK := {"name": "탱커", "hp": 1.5, "atk": 0.8}
-const BOSS_CHARGER := {"name": "돌격", "hp": 0.9, "atk": 1.0}
+const BOSS_TANK := {"name": "탱커", "hp": 1.4, "atk": 0.8}
+const BOSS_CHARGER := {"name": "돌격", "hp": 0.85, "atk": 1.0}
 ## The final boss (stage 100, then every 100th stage): its own look and
 ## three phases of telegraphed attacks (red circles on the floor that
 ## fill up before they hit). Same hp as the charger it replaces; its
