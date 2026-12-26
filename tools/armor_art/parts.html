@@ -23,6 +23,8 @@ const fill=new THREE.DirectionalLight('#9fb0c8',.6);fill.position.set(60,-20,60)
 const rim=new THREE.DirectionalLight(gr===6?'#ff4b55':gr===7?'#8fd8ff':'#ffffff',gr>=6?3.5:1.6);rim.position.set(30,40,-90);sc.add(rim);
 const gun=new THREE.Group();
 const gm=(await new GLTFLoader().loadAsync('m/'+mn+(mn.endsWith('.gltf')?'':'.glb'))).scene;
+// pknight: UV row = source part (0 helmet,1 breastplate,2 shoulders,3 gauntlets,4 legs,5 shoes,6 belt).
+if(P.rows)gm.traverse(o=>{if(!o.isMesh)return;let g=o.geometry;const uv=g.attributes.uv;const ix=g.index.array;const k=[];for(let t=0;t<ix.length;t+=3){const r=Math.floor((uv.getY(ix[t])+uv.getY(ix[t+1])+uv.getY(ix[t+2]))/3*8);if(P.rows.includes(r))k.push(ix[t],ix[t+1],ix[t+2]);}g.setIndex(k);o.geometry=g.toNonIndexed();});
 const R=P;
 const planes=R.x?[new THREE.Plane(new THREE.Vector3(0,1,0),-R.y[0]),new THREE.Plane(new THREE.Vector3(0,-1,0),R.y[1]),new THREE.Plane(new THREE.Vector3(1,0,0),-R.x[0]),new THREE.Plane(new THREE.Vector3(-1,0,0),R.x[1])]:[];
 if(R.z){planes.push(new THREE.Plane(new THREE.Vector3(0,0,1),-R.z[0]),new THREE.Plane(new THREE.Vector3(0,0,-1),R.z[1]));}

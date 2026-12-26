@@ -123,10 +123,13 @@ func apply(t: int, slots := {}) -> void:
 	_spin.clear()
 	var hide := 0
 	var shrink := 0
+	var gear := 0
 	_core_col = Color(0.3, 0.3, 0.3)
 	for slot in SLOTS:
 		var g: int = int(slots.get(slot, tier * 2)) if not slots.is_empty() else (8 if tier == 4 else tier * 2)
 		if g >= 0 and _build_slot(slot, g):
+			for r in GEAR_HIDES.get(slot, []):
+				gear |= 1 << r
 			for r in HIDES[slot]:
 				if r in SHRINK_ONLY:
 					shrink |= 1 << r
@@ -140,15 +143,18 @@ func apply(t: int, slots := {}) -> void:
 	var core := 0
 	if hide & (1 << Region.TORSO):
 		hide &= ~(1 << Region.TORSO)
-		core = 1 << Region.TORSO
-	_drop_hidden(hide)
+		# The collar too: the shirt there poked out through the plates'
+		# neck line and read as see-through armour.
+		core = (1 << Region.TORSO) | (1 << Region.COLLAR)
+	_drop_hidden(hide, core | gear)
 	for m in _mats:
-		m.set_shader_parameter("hide_bits", hide)
+		var on_gear: bool = m.get_shader_parameter("is_gear") == true
+		m.set_shader_parameter("hide_bits", hide | (gear if on_gear else 0))
 		m.set_shader_parameter("shrink_bits", shrink)
 		m.set_shader_parameter("core_bits", core)
 		m.set_shader_parameter("core_col", _core_col)
 		if m.next_pass is ShaderMaterial:
-			(m.next_pass as ShaderMaterial).set_shader_parameter("hide_bits", hide)
+			(m.next_pass as ShaderMaterial).set_shader_parameter("hide_bits", hide | (gear if on_gear else 0))
 			(m.next_pass as ShaderMaterial).set_shader_parameter("shrink_bits", shrink | core)
 
 
@@ -203,7 +209,7 @@ func _body(d: Dictionary) -> void:
 ## mesh; the colour channel is unused by the hero's materials.
 ## Body regions a worn piece can cover (vertex colour green = region / 10;
 ## the shader pulls a covered region in under the piece, see hide_bits).
-enum Region { NONE, HEAD_TOP, FACE, TORSO, UPPER_ARM, FOREARM, KNEE, FOOT, HAND }
+enum Region { NONE, HEAD_TOP, FACE, TORSO, UPPER_ARM, FOREARM, KNEE, FOOT, HAND, COLLAR }
 ## Which regions each slot covers (by grade: full-face helmets cover the face).
 const HIDES := {
 	"helmet": [Region.HEAD_TOP], "armor": [Region.TORSO], "shoulder": [],
@@ -212,6 +218,12 @@ const HIDES := {
 const FULL_FACE := [3, 5, 6, 7, 8]
 ## Covered regions that stay drawn (pulled in) because the piece has gaps.
 const SHRINK_ONLY := [Region.KNEE, Region.FOOT]
+## The model's own straps, hoses and pouches (gear surface) dropped under a
+## piece although the cloth there stays: left in, they lay over the plates
+## and the armour read as see-through.
+const GEAR_HIDES := {
+	"armor": [Region.COLLAR, Region.UPPER_ARM], "shoulder": [Region.UPPER_ARM, Region.COLLAR],
+}
 
 
 static func _region(bone: String, y: float) -> int:
@@ -221,7 +233,7 @@ static func _region(bone: String, y: float) -> int:
 	if bone.ends_with("Neck"):
 		return Region.NONE
 	if (bone.contains("Spine") or bone.ends_with("Shoulder")) and y > 1.5:
-		return Region.NONE
+		return Region.COLLAR
 	if bone.contains("Spine") or bone.ends_with("Shoulder") or (bone.ends_with("Hips") and y > 0.98):
 		return Region.TORSO
 	if bone.ends_with("Arm") and not bone.ends_with("ForeArm"):
@@ -297,31 +309,38 @@ func _tag_legs(mi: MeshInstance3D) -> void:
 static var _trimmed := {}
 
 
-func _drop_hidden(hide: int) -> void:
+func _drop_hidden(hide: int, gear_hide: int = 0) -> void:
+	gear_hide |= hide
 	for mi in ch._meshes:
 		var full: ArrayMesh = mi.get_meta("full_mesh") if mi.has_meta("full_mesh") else mi.mesh
 		if not mi.has_meta("full_mesh"):
 			mi.set_meta("full_mesh", full)
-		if hide == 0:
+		if gear_hide == 0:
 			mi.mesh = full
 			continue
-		var key := "%d:%d" % [full.get_instance_id(), hide]
+		var key := "%d:%d:%d" % [full.get_instance_id(), hide, gear_hide]
 		if not _trimmed.has(key):
-			_trimmed[key] = _trim(full, hide)
+			_trimmed[key] = _trim(full, hide, gear_hide)
 		mi.mesh = _trimmed[key]
 
 
-static func _trim(full: ArrayMesh, hide: int) -> ArrayMesh:
+## gear_hide applies to the vest/pouch surface ("body1"): under a chest
+## piece its triangles are discarded anyway (see core_bits), so they go.
+static func _trim(full: ArrayMesh, hide: int, gear_hide: int) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	for s in full.get_surface_count():
 		var arr := full.surface_get_arrays(s)
+		var sm := full.surface_get_material(s) as BaseMaterial3D
+		var mask := hide
+		if sm and sm.albedo_texture and "body1" in sm.albedo_texture.resource_path:
+			mask = gear_hide
 		var cols: PackedColorArray = arr[Mesh.ARRAY_COLOR]
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 		var gone := PackedByteArray()
 		gone.resize(cols.size())
 		for v in cols.size():
 			var reg := int(cols[v].g * 10.0 + 0.5)
-			gone[v] = 1 if reg > 0 and (hide >> reg) & 1 == 1 else 0
+			gone[v] = 1 if reg > 0 and (mask >> reg) & 1 == 1 else 0
 		var keep := PackedInt32Array()
 		keep.resize(idx.size())
 		var n := 0
@@ -549,7 +568,7 @@ func _worn_piece(slot: String, g: int) -> bool:
 			m.roughness = maxf(m.roughness, 0.55)
 			mi.material_override = m
 		p.add_child(mi)
-		if slot == "helmet" and (g == 5 or g == 7):
+		if slot == "helmet" and g == 5:
 			mi.add_child(_helmet_extra(g))
 			if g == 5:
 				# Only the shell above is shown (see _helmet_extra).

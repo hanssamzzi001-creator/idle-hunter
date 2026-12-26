@@ -18,25 +18,47 @@ const BUDGET := {"helmet": 1600, "vest": 2600, "shoulder": 700, "glove": 900, "k
 var _tint := Color(0, 0, 0, 0)
 var _flat := false
 var _smooth := false
+# Colours a scan texture is cut down to (0 = keep): dirt specks and blotches
+# read as torn paper; a few flat paint colours read as plates.
+var _clean := 0
 
 const OVERRIDE := {
-	"knee:7": {"budget": 1400},
-	"boots:7": {"budget": 1600},
-	"armor:5": {"smooth": true, "tint": Color(0.37, 0.375, 0.385), "top": 1.58, "x": [-0.2, 0.2], "z": [-0.15, 0.4]},
+	# A: the plate knight (OpenGameArt "Knight", CC0) in plain two-tone steel.
+	"armor:5": {"smooth": true, "tint": Color(0.37, 0.375, 0.385)},
 	"shoulder:5": {"smooth": true, "tint": Color(0.37, 0.375, 0.385)},
-	"knee:5": {"budget": 1400, "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
-	"boots:5": {"budget": 1600, "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
-	"shoulder:3": {"top": 1.5, "z": [-0.07, 0.4]},
-	"armor:7": {"top": 1.62, "x": [-0.2, 0.2], "z": [-0.09, 0.4]},
-	"armor:3": {"z": [-0.145, 0.4]},
+	"knee:5": {"front": 0.3, "tint": Color(0.37, 0.375, 0.385)},
+	"boots:5": {"smooth": true, "tint": Color(0.37, 0.375, 0.385)},
+	"hands:5": {"armcut": true, "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
+	# SS: the same knight in its own silver and gold.
+	"armor:7": {"smooth": true},
+	"shoulder:7": {"smooth": true},
+	"knee:7": {"front": 0.3},
+	"boots:7": {"smooth": true},
+	"helmet:7": {"smooth": true},
+	"hands:7": {"armcut": true, "smooth": true},
+	"shoulder:3": {"top": 1.5, "z": [-0.07, 0.4], "clean": 4},
+	"armor:3": {"z": [-0.145, 0.4], "clean": 4},
 	"helmet:5": {"z": [-0.4, 0.4]},
-	"helmet:7": {"tint": Color(0.2, 0.215, 0.235)},
 	"knee:0": {"orange": true},
+	# C, S, SSS: scan dirt cut down to a few paint colours.
+	"hands:3": {"clean": 4},
+	"boots:3": {"clean": 4},
+	"armor:6": {"clean": 5},
+	"shoulder:6": {"clean": 5},
+	"hands:6": {"clean": 5},
+	"knee:6": {"clean": 5},
+	"boots:6": {"clean": 5},
+	"helmet:6": {"clean": 5},
+	"armor:8": {"clean": 5},
+	"shoulder:8": {"clean": 5},
+	"hands:8": {"clean": 5},
+	"knee:8": {"clean": 5},
+	"boots:8": {"clean": 5},
+	"helmet:8": {"clean": 5},
 	# The pad's side wing stood out past the leg.
-	"knee:3": {"front": 0.55},
+	"knee:3": {"front": 0.55, "clean": 4},
 	"hands:4": {"from": 2, "tint": Color(0.16, 0.165, 0.17)},
 	"hands:0": {"dir": Vector3(0, 0, -1), "xmin": 0.0},
-	"hands:5": {"dir": Vector3(0, 1, 0), "smooth": true, "tint": Color(0.37, 0.375, 0.385)},
 	"armor:0": {"skin": true, "top": 1.47},
 }
 const MAX_TEX := {"helmet": 256, "vest": 256, "shoulder": 128, "glove": 128, "knee": 128, "boots": 128}
@@ -180,7 +202,7 @@ func _make(slot: String, g: int) -> void:
 	# Arm pieces: only the shoulder cap and the hand/forearm.
 	# Faces, necks and bare arms come with helmet and vest cuts; boots and
 	# gloves have tan leather that reads as skin.
-	var drop_skin: bool = standalone and (key in ["helmet", "shoulder"] or ov.get("skin", false))
+	var drop_skin: bool = standalone and mn != "pknight" and (key in ["helmet", "shoulder"] or ov.get("skin", false))
 	if key != "vest" and ov.has("top") and standalone:
 		y1 = minf(y1, ov["top"] * src_h / H)
 	if key == "vest" and standalone:
@@ -205,8 +227,13 @@ func _make(slot: String, g: int) -> void:
 				zn += 1
 		oz = zs / maxf(zn, 1)
 	var keep := PackedInt32Array()
+	# pknight keeps its parts apart: UV row = source object (Helmet,
+	# BreastPlate, Shoulder-Plate, Gauntlets, cuisse, Shoes, Belt).
+	var rows: Array = {"helmet": [0], "vest": [1, 6], "shoulder": [2], "glove": [3], "knee": [4], "boots": [5]}[key] if mn == "pknight" else []
 	for t in range(0, I.size(), 3):
 		var c: Vector3 = (wv[I[t]] + wv[I[t + 1]] + wv[I[t + 2]]) / 3.0
+		if not rows.is_empty() and not int(((UV[I[t]] + UV[I[t + 1]] + UV[I[t + 2]]) / 3.0).y * 8.0) in rows:
+			continue
 		if armcut:
 			var cn: Vector3 = c * s0
 			var ta: float = (cn - arm[0]).dot(arm[1])
@@ -256,6 +283,10 @@ func _make(slot: String, g: int) -> void:
 	# Thin it out with meshoptimizer (keeps UV seams; Godot's LOD welding
 	# smeared the texture across them). simp.mjs needs `npm i meshoptimizer`
 	# next to it: pass mo=<that folder>.
+	var flat: bool = mn == "pknight"
+	if flat:
+		_flat_piece(slot, g, P, pv, pn, pu, pi, img, standalone, OVERRIDE.get("%s:%d" % [slot, g], {}))
+		return
 	var budget: int = OVERRIDE.get("%s:%d" % [slot, g], {}).get("budget", BUDGET[key])
 	var fin := "/tmp/ap_in.bin"
 	var fout := "/tmp/ap_out.bin"
@@ -283,6 +314,7 @@ func _make(slot: String, g: int) -> void:
 	# onto it (nearest dense vertex).
 	_smooth = OVERRIDE.get("%s:%d" % [slot, g], {}).get("smooth", false)
 	_tint = OVERRIDE.get("%s:%d" % [slot, g], {}).get("tint", Color(0, 0, 0, 0))
+	_clean = OVERRIDE.get("%s:%d" % [slot, g], {}).get("clean", 0)
 	var baked := _bake(img, pv, pn, pu, pi, MAX_TEX[key], "%s_g%d" % [slot, g])
 	pv = baked[0]
 	pn = baked[1]
@@ -297,6 +329,40 @@ func _make(slot: String, g: int) -> void:
 	var fit := _fit(slot, g, P, pv, standalone)
 	pn = _smooth_normals(pv, pn, pi)
 	_flat = false
+	var out := Node3D.new()
+	out.name = "%s_g%d" % [slot, g]
+	for side in fit:
+		_emit(out, side, pv, pn, pu, pi, m)
+	var ps := PackedScene.new()
+	_own(out, out)
+	ps.pack(out)
+	ResourceSaver.save(ps, OUT + "%s_g%d.scn" % [slot, g], ResourceSaver.FLAG_COMPRESS)
+	out.free()
+
+
+## Clean modelled sources (pknight: flat colour palette, low poly already
+## thinned in Blender) keep their own UVs on the palette: no thinning and no
+## bake, which mixed the gold and silver into blotches.
+func _flat_piece(slot: String, g: int, P: Dictionary, pv: PackedVector3Array, pn: PackedVector3Array, pu: PackedVector2Array, pi: PackedInt32Array, img: Image, standalone: bool, ov: Dictionary) -> void:
+	var pal := img.duplicate() as Image
+	var tint: Color = ov.get("tint", Color(0, 0, 0, 0))
+	if tint.a > 0.0:
+		for y in pal.get_height():
+			for x in pal.get_width():
+				var c := pal.get_pixel(x, y)
+				var l := c.r * 0.3 + c.g * 0.59 + c.b * 0.11
+				# Gold trim turns dark gunmetal, the plates bright steel.
+				var gold := c.r - c.b > 0.3
+				pal.set_pixel(x, y, Color(tint.r, tint.g, tint.b) * (0.75 if gold else 0.6 + 1.1 * l))
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = ImageTexture.create_from_image(pal)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	m.roughness = 0.45
+	m.metallic = 0.25
+	m.metallic_specular = 0.6
+	print("   flat tris ", pi.size() / 3)
+	var fit := _fit(slot, g, P, pv, standalone)
+	pn = _smooth_normals(pv, pn, pi)
 	var out := Node3D.new()
 	out.name = "%s_g%d" % [slot, g]
 	for side in fit:
@@ -433,6 +499,8 @@ func _bake(img: Image, dv: PackedVector3Array, dn: PackedVector3Array, du: Packe
 						nxt[y * size + x] = 1
 						break
 		filled = nxt
+	if _clean > 0:
+		_posterize(out, filled, _clean)
 	# Recolour (keeps the shading; smooth: plate steel, scan blotches flattened): same cut, another finish for this grade.
 	if _tint.a > 0.0:
 		for y in size:
@@ -446,6 +514,82 @@ func _bake(img: Image, dv: PackedVector3Array, dn: PackedVector3Array, du: Packe
 	_import_cfg(tp)
 	var tex: Texture2D = load(tp) if ResourceLoader.exists(tp) else null
 	return [uv, un, u2, ui, tex]
+
+
+## k-means to k colours over the baked texels, then a majority filter that
+## swallows lone specks: flat paint panels instead of scan dirt.
+func _posterize(img: Image, filled: PackedByteArray, k: int) -> void:
+	var size := img.get_width()
+	var px := PackedColorArray()
+	px.resize(size * size)
+	for y in size:
+		for x in size:
+			px[y * size + x] = img.get_pixel(x, y)
+	var cent: Array[Color] = []
+	for i in k:
+		# Start from luminance quantiles.
+		cent.append(Color.WHITE * (float(i) + 0.5) / k)
+	var sample := []
+	for i in range(0, px.size(), 7):
+		sample.append(px[i])
+	cent.clear()
+	sample.sort_custom(func(a, b): return a.get_luminance() < b.get_luminance())
+	for i in k:
+		cent.append(sample[int((float(i) + 0.5) / k * sample.size())])
+	for it in 10:
+		var sums: Array[Color] = []
+		var cnt := PackedInt32Array()
+		cnt.resize(k)
+		for i in k:
+			sums.append(Color(0, 0, 0, 0))
+		for c in sample:
+			var b := _nearest(cent, c)
+			sums[b] += c
+			cnt[b] += 1
+		for i in k:
+			if cnt[i] > 0:
+				cent[i] = sums[i] / cnt[i]
+	# Near-black paint read as holes in the plate (the body seemed to show
+	# through): lifted to a dark gunmetal.
+	for i in k:
+		var l := cent[i].get_luminance()
+		if l < 0.16:
+			cent[i] = cent[i].lerp(Color(0.2, 0.21, 0.23), 0.75)
+	var lab := PackedByteArray()
+	lab.resize(px.size())
+	for i in px.size():
+		lab[i] = _nearest(cent, px[i])
+	for _p in 3:
+		var nl := lab.duplicate()
+		for y in range(1, size - 1):
+			for x in range(1, size - 1):
+				var votes := PackedInt32Array()
+				votes.resize(k)
+				for dy in [-1, 0, 1]:
+					for dx in [-1, 0, 1]:
+						votes[lab[(y + dy) * size + x + dx]] += 1
+				var best := lab[y * size + x]
+				for i in k:
+					if votes[i] > votes[best]:
+						best = i
+				nl[y * size + x] = best
+		lab = nl
+	for y in size:
+		for x in size:
+			var c: Color = cent[lab[y * size + x]]
+			c.a = 1.0
+			img.set_pixel(x, y, c)
+
+
+static func _nearest(cent: Array[Color], c: Color) -> int:
+	var b := 0
+	var bd := 1e9
+	for i in cent.size():
+		var d := Vector3(cent[i].r - c.r, cent[i].g - c.g, cent[i].b - c.b).length_squared()
+		if d < bd:
+			bd = d
+			b = i
+	return b
 
 
 ## Import as a lossy texture with mipmaps (small download, no shimmer).
@@ -604,7 +748,7 @@ func _fit(slot: String, g: int, P: Dictionary, pv: PackedVector3Array, standalon
 		if top < 1.53:
 			sc.y *= (1.53 - hc.y) / maxf(top - hc.y, 0.01)
 			t = Transform3D(Basis.from_scale(sc), hc - sc_c * sc)
-	if slot == "knee" and pv.size() > 0:
+	if slot == "knee" and pv.size() > 0 and P.get("model", "") != "pknight":
 		# The pad on the knee's centre line: the band centre sat it a few
 		# cm to the outside, its wing standing past the leg.
 		var mx := 0.0
@@ -615,6 +759,11 @@ func _fit(slot: String, g: int, P: Dictionary, pv: PackedVector3Array, standalon
 	match slot:
 		"helmet":
 			res.append(["Head", t.translated(-hero_bones["Head"]), null])
+		"armor" when P.get("model", "") == "pknight":
+			# A smooth plate: the two halves overlap by 14 cm, so bending
+			# the spine slides one over the other instead of opening a gap.
+			res.append(["Spine2", t.translated(-hero_bones["Spine2"]), ["y>", 1.2]])
+			res.append(["Spine1", t.translated(-hero_bones["Spine1"]), ["y<=", 1.34]])
 		"armor":
 			res.append(["Spine2", t.translated(-hero_bones["Spine2"]), ["y>", 1.27]])
 			res.append(["Spine1", t.translated(-hero_bones["Spine1"]), ["y<=", 1.27]])
