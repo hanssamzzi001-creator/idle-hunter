@@ -439,9 +439,7 @@ func _kind_tip() -> void:
 	for key in Balance.ZOMBIE_KIND_ORDER:
 		var k: Dictionary = Balance.ZOMBIE_KINDS[key]
 		if k.has("tip") and int(k["from"]) > 0 and GameState.stage == int(k["from"]):
-			announce("%s 등장" % k["name"], Color("ff8a8e"))
-			# How to answer it, right under the name (bug hunt 12-26).
-			announce(str(k["tip"]), Color("ffd6d8"))
+			_show_tip(str(k["name"]), str(k["tip"]))
 	if GameState.stage == Balance.ELITE_FROM:
 		announce("변이 좀비 등장", Color("d58cff"))
 	# Zone specials: told once per run, the first floor they show up on.
@@ -449,13 +447,53 @@ func _kind_tip() -> void:
 		if Balance.THEME_SPECIAL.values().has(z.kind) and not _told_kinds.has(z.kind):
 			_told_kinds[z.kind] = true
 			var k: Dictionary = Balance.ZOMBIE_KINDS[z.kind]
-			announce("%s 등장" % k["name"], Color("ff8a8e"))
 			if k.has("tip"):
-				announce(str(k["tip"]), Color("ffd6d8"))
+				_show_tip(str(k["name"]), str(k["tip"]))
+			else:
+				announce("%s 등장" % k["name"], Color("ff8a8e"))
 			return
 
 
 var _told_kinds := {}
+var _tip_card: PanelContainer
+
+
+## A new zombie kind and how to answer it, in its own card under the
+## banners: the wake-up countdown clears the banner queue, so a tip there
+## lasted 0.6 s (bug hunt 12-26). Kept clear of the left round buttons.
+func _show_tip(kind_name: String, tip: String) -> void:
+	if _tip_card and is_instance_valid(_tip_card):
+		_tip_card.queue_free()
+	var card := PanelContainer.new()
+	var sb := UiKit.box(Color(0.03, 0.03, 0.04, 0.8), 18, 0, 2, Color("ff8a8e"))
+	sb.content_margin_left = 20
+	sb.content_margin_right = 20
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 12
+	card.add_theme_stylebox_override("panel", sb)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.position = Vector2(112, AREA_TOP + 262.0)
+	card.custom_minimum_size = Vector2(496, 0)
+	card.size = Vector2(496, 0)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(box)
+	var head := UiKit.label("%s 등장" % kind_name, 28, Color("ff8a8e"))
+	var body := UiKit.label(tip, 22, Color("f0f0f2"))
+	for l in [head, body]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(l)
+	add_child(card)
+	_tip_card = card
+	card.modulate.a = 0.0
+	var t := card.create_tween()
+	t.tween_property(card, "modulate:a", 1.0, 0.2)
+	t.tween_interval(7.5)
+	t.tween_property(card, "modulate:a", 0.0, 0.5)
+	t.tween_callback(card.queue_free)
 var _down_times := 0
 
 
@@ -3162,7 +3200,7 @@ static func weak_spot() -> String:
 	if low >= 0.95:
 		return "등급이 높은 장비를 합성해 보세요"
 	if low == gun_r:
-		return "총 레벨이 가장 낮아요 · 가방에서 레벨 업 (Lv.%d/%d)" % [int(gun["level"]), gs.item_cap(gun)]
+		return "총기 레벨이 가장 낮아요 · 가방에서 레벨 업 (Lv.%d/%d)" % [int(gun["level"]), gs.item_cap(gun)]
 	if low == arm_r:
 		return "방어구 레벨이 가장 낮아요 · 가방에서 레벨 업"
 	return "드론·실드가 가장 약해요 · 드론에서 올려요"
