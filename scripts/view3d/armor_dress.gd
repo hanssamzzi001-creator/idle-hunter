@@ -9,7 +9,7 @@ extends RefCounted
 ## SS gilded knight: gold-framed back panel, high collar, flared cuffs,
 ##   winged knee cops, sun disc.
 ## SSS prototype: reactor pack with twin thrusters, chest core, thigh
-##   plates.
+##   plates, amber visor.
 ## All low-poly primitives (a few hundred triangles per grade), coloured
 ## like the grade's bag icon. Offsets in metres on a 1.85 m person, model
 ## rest frame: +Y up, +Z the body's front.
@@ -155,14 +155,14 @@ func _torso(g: int) -> void:
 			_box(up, Vector3(0.09, 0.07, 0.05), k["d"], Vector3(-0.06, -0.06, 0.255))
 			_cyl(up, 0.022, 0.02, k["a"], Vector3(-0.06, -0.06, 0.285), Vector3(PI / 2, 0, 0))
 			# Waist belt with two filter canisters.
-			_shell(lo, 0.215, 0.19, 0.05, PI, k["d"], Vector3(0, -0.08, 0.0))
+			_shell(lo, 0.205, 0.135, 0.05, PI, k["d"], Vector3(0, -0.08, 0.045))
 			for sx in [-1.0, 1.0]:
 				_cyl(lo, 0.035, 0.07, k["a"], Vector3(0.16 * sx, -0.09, 0.14), Vector3(PI / 2, 0, 0))
 		5:
 			# Steel back plate in four overlapping lames with gold rivets,
 			# a spine ridge; a gorget round the neck. The plate's back is
 			# nearly flat, so the lames are flat shingles laid on it.
-			var backs := [[0.09, -0.135], [0.02, -0.158], [-0.05, -0.163], [-0.12, -0.152]]
+			var backs := [[0.05, -0.15], [-0.02, -0.16], [-0.09, -0.158], [-0.16, -0.135]]
 			for i in backs.size():
 				var y: float = backs[i][0]
 				var z: float = backs[i][1] - 0.012
@@ -279,7 +279,21 @@ func _legs(g: int) -> void:
 
 func _boots(g: int) -> void:
 	var k := _pal(g)
-	if k.is_empty() or not (g == 5 or g == 7):
+	if k.is_empty():
+		return
+	if g in [3, 6, 8]:
+		# The soldier's boot shaft is open at the back: close it with a
+		# calf plate (the hero's leg and its strap clip showed there).
+		for sd_x in SIDES:
+			var sd: String = sd_x[0]
+			var sx: float = sd_x[1]
+			var l := h._part("mixamorig_%sLeg" % sd, Vector3.ZERO)
+			if l == null:
+				continue
+			_shell(l, 0.108, 0.135, 0.34, 1.75, k["a"], Vector3(0.01 * sx, -0.21, 0.005), true, 1.1)
+			_shell(l, 0.11, 0.137, 0.025, 1.75, k["d"] if g != 6 else k["b"], Vector3(0.01 * sx, -0.3, 0.005), true, 1.0)
+		return
+	if not (g == 5 or g == 7):
 		return
 	# Plate sabatons read as bare feet: a dark sole with a heel block, and a
 	# raised instep plate with a trim edge.
@@ -292,8 +306,9 @@ func _boots(g: int) -> void:
 		var cx := 0.015 * sx
 		_box(f, Vector3(0.135, 0.028, 0.35), k["d"], Vector3(cx, -0.135, 0.075))
 		_box(f, Vector3(0.11, 0.035, 0.08), k["d"], Vector3(cx, -0.115, -0.06))
-		_box(f, Vector3(0.105, 0.018, 0.18), k["a"], Vector3(cx, -0.055, 0.115), Vector3(0.41, 0, 0))
-		_box(f, Vector3(0.107, 0.022, 0.018), k["s"] if g == 5 else k["b"], Vector3(cx, -0.02, 0.035), Vector3(0.41, 0, 0))
+		# Instep: a narrow steel strap with a trim edge, not a wide plank.
+		_box(f, Vector3(0.07, 0.012, 0.13), k["b"], Vector3(cx, -0.06, 0.11), Vector3(0.41, 0, 0))
+		_box(f, Vector3(0.105, 0.02, 0.016), k["s"] if g == 5 else k["b"], Vector3(cx, -0.025, 0.04), Vector3(0.41, 0, 0))
 
 
 ## S and SSS: a waist belt over the torso piece's saw-tooth lower edge.
@@ -301,17 +316,19 @@ func _belt(g: int) -> void:
 	if not (g == 6 or g == 8):
 		return
 	var k := _pal(g)
-	var lo := h._part("mixamorig_Spine1", Vector3.ZERO)
+	# On the hips (it sits at the hip joint): on the spine it swung out
+	# behind the body when crouching.
+	var lo := h._part("mixamorig_Hips", Vector3.ZERO)
 	if lo == null:
 		return
-	_shell(lo, 0.2, 0.15, 0.07, PI, k["d"], Vector3(0, -0.23, 0.03), false, 1.04)
-	_shell(lo, 0.202, 0.152, 0.015, PI, k["b"] if g == 6 else k["a"], Vector3(0, -0.2, 0.03), false, 1.0)
-	_box(lo, Vector3(0.07, 0.05, 0.02), k["b"] if g == 6 else k["a"], Vector3(0, -0.23, 0.185))
-	_box(lo, Vector3(0.035, 0.018, 0.01), k["s"], Vector3(0, -0.23, 0.196))
+	_shell(lo, 0.2, 0.16, 0.07, PI, k["d"], Vector3(0, 0.01, 0.02), false, 1.04)
+	_shell(lo, 0.202, 0.162, 0.015, PI, k["b"] if g == 6 else k["a"], Vector3(0, 0.04, 0.02), false, 1.0)
+	_box(lo, Vector3(0.07, 0.05, 0.02), k["b"] if g == 6 else k["a"], Vector3(0, 0.01, 0.185))
+	_box(lo, Vector3(0.035, 0.018, 0.01), k["s"], Vector3(0, 0.01, 0.196))
 
 
 ## S and SSS share the helmet model: S gets a blue visor slit and an
-## antenna, SSS an amber visor band, a gold crest and cheek vents.
+## antenna, SSS a wide amber visor band.
 func _helmet(g: int) -> void:
 	var k := _pal(g)
 	if k.is_empty():
@@ -333,7 +350,6 @@ func _helmet(g: int) -> void:
 	else:
 		_shell(hd, 0.118, 0.163, 0.045, 0.95, k["d"], Vector3(0, 0.098, 0.0))
 		_shell(hd, 0.12, 0.166, 0.018, 0.9, k["s"], Vector3(0, 0.098, 0.0))
-		_box(hd, Vector3(0.02, 0.03, 0.16), k["a"], Vector3(0, 0.232, -0.03), Vector3(0.25, 0, 0))
 
 
 ## Forearm guards, a different shape at each grade (the gloves share two
@@ -395,11 +411,10 @@ func _poleyn(g: int) -> void:
 		# A pointed cop (a keel down its middle, a lame under it), not a
 		# round ball; SS adds a gold rim and a fan wing on the outer side.
 		var at := Vector3(-0.028 * sx, -0.02, 0.118)
-		_shell(l, 0.07, 0.05, 0.1, 1.3, k["a"], at + Vector3(0, 0, -0.04), false, 0.7)
-		_box(l, Vector3(0.016, 0.1, 0.02), k["b"] if g == 5 else k["b"], at + Vector3(0, 0, 0.012), Vector3(0.2, 0, 0))
-		_shell(l, 0.075, 0.055, 0.035, 1.3, k["b"] if g == 5 else k["a"], at + Vector3(0, -0.07, -0.04), false, 0.95)
+		_shell(l, 0.07, 0.045, 0.1, 1.2, k["a"], at + Vector3(0, 0, -0.05), false, 0.7)
+		_shell(l, 0.075, 0.05, 0.035, 1.2, k["b"] if g == 5 else k["a"], at + Vector3(0, -0.07, -0.05), false, 0.95)
 		if g == 5:
-			_rivets(l, k["s"], [at + Vector3(0.05, -0.07, -0.01), at + Vector3(-0.05, -0.07, -0.01)])
+			_rivets(l, k["s"], [at + Vector3(0.045, -0.07, -0.022), at + Vector3(-0.045, -0.07, -0.022)])
 		else:
-			_shell(l, 0.077, 0.057, 0.012, 1.3, k["b"], at + Vector3(0, -0.09, -0.04), false, 1.0)
+			_shell(l, 0.077, 0.052, 0.012, 1.2, k["b"], at + Vector3(0, -0.09, -0.05), false, 1.0)
 			_box(l, Vector3(0.01, 0.1, 0.07), k["b"], at + Vector3(-0.07 * sx, 0.0, -0.06), Vector3(0, 0.5 * sx, 0))

@@ -130,6 +130,9 @@ func apply(t: int, slots := {}) -> void:
 		if g >= 0 and _build_slot(slot, g):
 			for r in GEAR_HIDES.get(slot, []):
 				gear |= 1 << r
+			if slot == "boots" and g in CALF_BOOTS:
+				# The leg holster clip stuck out through the calf plates.
+				gear |= 1 << Region.CALF
 			for r in HIDES[slot]:
 				if r in SHRINK_ONLY and not (slot == "boots" and g in FULL_BOOTS):
 					shrink |= 1 << r
@@ -209,7 +212,7 @@ func _body(d: Dictionary) -> void:
 ## mesh; the colour channel is unused by the hero's materials.
 ## Body regions a worn piece can cover (vertex colour green = region / 10;
 ## the shader pulls a covered region in under the piece, see hide_bits).
-enum Region { NONE, HEAD_TOP, FACE, TORSO, UPPER_ARM, FOREARM, KNEE, FOOT, HAND, COLLAR }
+enum Region { NONE, HEAD_TOP, FACE, TORSO, UPPER_ARM, FOREARM, KNEE, FOOT, HAND, COLLAR, CALF }
 ## Which regions each slot covers (by grade: full-face helmets cover the face).
 const HIDES := {
 	"helmet": [Region.HEAD_TOP], "armor": [Region.TORSO], "shoulder": [],
@@ -224,8 +227,13 @@ const FULL_BOOTS := [3, 5, 6, 7, 8]
 ## The model's own straps, hoses and pouches (gear surface) dropped under a
 ## piece although the cloth there stays: left in, they lay over the plates
 ## and the armour read as see-through.
+## Boots whose calf plates close the shaft (ArmorDress._boots).
+const CALF_BOOTS := [3, 6, 8]
 const GEAR_HIDES := {
 	"armor": [Region.COLLAR, Region.UPPER_ARM], "shoulder": [Region.UPPER_ARM, Region.COLLAR],
+	# The hero's own knee-pad straps came out behind the knee as round
+	# blotches once the knee was pulled in under a worn pad.
+	"knee": [Region.KNEE],
 }
 
 
@@ -246,7 +254,7 @@ static func _region(bone: String, y: float) -> int:
 	if bone.ends_with("ForeArm"):
 		return Region.FOREARM
 	if bone.ends_with("Leg") and not bone.ends_with("UpLeg"):
-		return Region.FOOT if y < 0.12 else Region.KNEE if y > 0.36 else Region.NONE
+		return Region.FOOT if y < 0.12 else Region.KNEE if y > 0.36 else Region.CALF
 	if bone.ends_with("UpLeg") and y < 0.6:
 		return Region.KNEE
 	if bone.ends_with("Foot") or bone.contains("Toe"):
@@ -557,6 +565,9 @@ func _worn_piece(slot: String, g: int) -> bool:
 			continue
 		root.remove_child(mi)
 		mi.owner = null
+		if slot == "shoulder":
+			var inward := 1.0 if mi.name.begins_with("Left") else -1.0
+			mi.mesh = _despike(mi.mesh, g, inward)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		var src := mi.mesh.surface_get_material(0) as BaseMaterial3D
 		if src and slot == "armor":
@@ -585,6 +596,51 @@ func _worn_piece(slot: String, g: int) -> bool:
 				mi.mesh = null
 	root.free()
 	return true
+
+
+## Shoulder cuts kept thin sliver triangles at the flange tips; they stood
+## up behind the neck as spikes. Drops triangles much longer than wide,
+## and the soldier pad's inner tips.
+static var _despiked := {}
+
+
+static func _despike(mesh: Mesh, g: int, inward: float) -> Mesh:
+	var am := mesh as ArrayMesh
+	if am == null:
+		return mesh
+	var key := am.get_instance_id()
+	if _despiked.has(key):
+		return _despiked[key]
+	var out := ArrayMesh.new()
+	for si in am.get_surface_count():
+		var arr := am.surface_get_arrays(si)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		if idx.is_empty():
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			out.surface_set_material(si, am.surface_get_material(si))
+			continue
+		var keep := PackedInt32Array()
+		for t in range(0, idx.size(), 3):
+			var a := v[idx[t]]
+			var b := v[idx[t + 1]]
+			var c := v[idx[t + 2]]
+			var mid := (a + b + c) / 3.0
+			# The soldier's pad reached in over the collar as spikes (arm
+			# frame: +x out along the arm).
+			if (g == 3 or g == 6) and mid.x * inward < -0.06:
+				continue
+			var longest := maxf(a.distance_to(b), maxf(b.distance_to(c), c.distance_to(a)))
+			var area := (b - a).cross(c - a).length() * 0.5
+			# Height over the longest edge: a sliver is under a tenth of it.
+			if longest > 0.03 and area * 2.0 / longest < longest * 0.1:
+				continue
+			keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
+		arr[Mesh.ARRAY_INDEX] = keep
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(si, am.surface_get_material(si))
+	_despiked[key] = out
+	return out
 
 
 ## What the cut helmet lacks next to its bag icon: A's gold visor dome (the
