@@ -2902,7 +2902,7 @@ func _add_eyes(c: Character3D, big: bool, color := Color("ff2a30")) -> void:
 ## darkening as it dries, then fading out.
 func _splatter(at: Vector3, big: bool, dir := Vector3.ZERO, size := 0.0) -> void:
 	var tex := FxKit.splat(randi())
-	var mat := FxKit.floor_mat(tex)
+	var mat := FxKit.floor_mat(tex, not _day or night() or not FloorMap.WATER.is_empty())
 	var sz := size if size > 0.0 else (randf_range(1.6, 2.0) if big else randf_range(1.0, 1.3))
 	# Keep the splat on the open floor: over a wall line or door frame it
 	# turned into a near-black block with straight edges.

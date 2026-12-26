@@ -144,7 +144,7 @@ static func billboard_mat(tex: Texture2D, col: Color, add: bool) -> StandardMate
 
 
 ## Flat on the floor, lit by the room (so it sits in the scene's light).
-static func floor_mat(tex: Texture2D) -> StandardMaterial3D:
+static func floor_mat(tex: Texture2D, glow := false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.albedo_texture = tex
@@ -153,9 +153,10 @@ static func floor_mat(tex: Texture2D) -> StandardMaterial3D:
 	# blood went near-black there with the band's straight edges.
 	m.disable_receive_shadows = true
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# A faint red glow of its own: on dark sewer tiles and at night the
-	# dark red read as floor dirt.
-	m.emission_enabled = true
+	# A faint red glow of its own, only where the floor is dark (night,
+	# flooded sewer): there the dark red read as dirt. In daylight the glow
+	# made it look like fresh red paint.
+	m.emission_enabled = glow
 	m.emission_texture = tex
 	m.emission = Color(0.55, 0.03, 0.03)
 	m.emission_energy_multiplier = 0.45
