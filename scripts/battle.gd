@@ -1788,6 +1788,8 @@ const DRONE_SPEED := 420.0
 const DRONE_ACCEL := 1100.0
 ## Drones keep off the survivor's head (px).
 const DRONE_HERO_GAP := 44.0
+## Farther than this from him for 1.5 s, a drone rejoins from behind him.
+const DRONE_LEASH := 300.0
 var _form_ang := 0.0
 var _hero_vel := Vector2.ZERO
 var _drone_hero_last := Vector2.ZERO
@@ -1864,6 +1866,28 @@ func _drone_slot(off: Vector2, taken: Array[Vector2], tu: Turret = null) -> Vect
 	return first if first != Vector2.INF else h
 
 
+## The next point on a walkable way from the drone to the survivor (the
+## floor's path finder), refreshed now and then: for when neither its slot
+## nor his trail can be seen from where it is.
+func _drone_waypoint(tu: Turret, delta: float) -> Vector2:
+	var t := float(tu.get_meta("path_t", 0.0)) - delta
+	var way: Array = tu.get_meta("path", [])
+	if t <= 0.0 or way.is_empty():
+		t = 0.4
+		way = FloorMap.path(tu.position, hero.position)
+	# Drop the points it has reached; head for the farthest one in clear view.
+	while way.size() > 1 and tu.position.distance_to(way[0]) < 12.0:
+		way.remove_at(0)
+	tu.set_meta("path_t", t)
+	tu.set_meta("path", way)
+	if way.is_empty():
+		return hero.position
+	for i in range(mini(way.size(), 6) - 1, -1, -1):
+		if _drone_path_clear(tu.position, way[i]):
+			return way[i]
+	return way[0]
+
+
 ## A drone can fly straight from a to b without clipping a wall, a door post
 ## or a wall's corner (the walk margin round them), a's own spot aside.
 func _drone_path_clear(a: Vector2, b: Vector2) -> bool:
@@ -1926,21 +1950,44 @@ func _process_follow(delta: float) -> void:
 			if _drone_clear(want + drift) and FloorMap.line_clear(hero.position, want + drift):
 				want += drift
 		var goal := want
+		var chasing := false
 		if not _drone_path_clear(tu.position, want):
+			chasing = true
 			# Lost sight of its slot round a corner or a door post: follow the
 			# survivor's own path through the gap.
-			goal = hero.position
+			goal = Vector2.INF
 			for i in range(_trail.size() - 1, -1, -1):
 				if _drone_path_clear(tu.position, _trail[i]):
 					goal = _trail[i]
 					break
+			if goal == Vector2.INF:
+				# His trail has gone out of sight too: find the way round.
+				goal = _drone_waypoint(tu, delta)
+		# Fell far behind for a while (a dead end, a long detour): it rejoins
+		# him from behind his back instead of being lost for the floor.
+		if tu.position.distance_to(hero.position) > DRONE_LEASH:
+			tu.set_meta("lost", float(tu.get_meta("lost", 0.0)) + delta)
+		else:
+			tu.set_meta("lost", 0.0)
+		if float(tu.get_meta("lost", 0.0)) > 1.5:
+			tu.set_meta("lost", 0.0)
+			var back := hero.position
+			for i in range(_trail.size() - 1, -1, -1):
+				if _trail[i].distance_to(hero.position) >= 60.0 and FloorMap.line_clear(hero.position, _trail[i]) and _drone_clear(_trail[i]):
+					back = _trail[i]
+					break
+			tu.position = back
+			tu.vel = Vector2.ZERO
+			goal = want
 		# Steer with momentum: speed up and slow down smoothly, swing wide a
 		# little on turns; each drone a touch lazier than the one before.
 		var to := goal - tu.position
 		var d := to.length()
 		var was := tu.position
-		var top := DRONE_SPEED + d * 1.5
-		var want_v := to / d * minf(top, d * (3.6 - idx * 0.35)) if d > 0.5 else Vector2.ZERO
+		# Always faster than a running survivor, so it can catch him up.
+		var top := maxf(DRONE_SPEED, hero_speed * 1.6) + d * 1.5
+		# On the way round a corner it does not brake at each point of the way.
+		var want_v := to / d * (top if chasing else minf(top, d * (3.6 - idx * 0.35))) if d > 0.5 else Vector2.ZERO
 		tu.vel = tu.vel.move_toward(want_v, DRONE_ACCEL * delta)
 		var next := tu.position + tu.vel * delta
 		if not _drone_path_clear(tu.position, next):
@@ -1951,7 +1998,7 @@ func _process_follow(delta: float) -> void:
 			for i in range(_trail.size() - 1, -1, -1):
 				outs.append(_trail[i])
 			for o in outs:
-				var q := tu.position.move_toward(o, clampf(tu.vel.length(), DRONE_SPEED * 0.3, DRONE_SPEED) * delta)
+				var q := tu.position.move_toward(o, maxf(tu.vel.length(), maxf(DRONE_SPEED, hero_speed * 1.6)) * delta)
 				if _drone_path_clear(tu.position, q):
 					next = q
 					break
