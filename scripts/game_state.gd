@@ -579,7 +579,7 @@ func _wear_if_better(it: Dictionary) -> bool:
 	var cur := worn_item(str(it["kind"]))
 	var better := cur.is_empty()
 	if not better and it["kind"] == "gun":
-		better = gun_item_power(carried(it)) * floor_gun_mult(str(it["type"])) > gun_item_power(cur) * floor_gun_mult(str(cur["type"]))
+		better = auto_gun_ok(it, cur) and gun_item_power(carried(it)) * floor_gun_mult(str(it["type"])) > gun_item_power(cur) * floor_gun_mult(str(cur["type"]))
 	elif not better:
 		better = int(it["grade"]) > int(cur["grade"]) or (int(it["grade"]) == int(cur["grade"]) and int(it["level"]) > int(cur["level"]))
 	if better:
@@ -743,7 +743,7 @@ func _take_floor_gun() -> void:
 	var best := cur
 	var best_p := gun_item_power(cur) * floor_gun_mult(str(cur["type"]))
 	for it in items:
-		if it["kind"] != "gun" or int(it["id"]) == int(cur["id"]):
+		if it["kind"] != "gun" or int(it["id"]) == int(cur["id"]) or not auto_gun_ok(it, cur):
 			continue
 		var p := gun_item_power(carried(it)) * floor_gun_mult(str(it["type"]))
 		if p > best_p * 1.0001:
@@ -751,6 +751,13 @@ func _take_floor_gun() -> void:
 			best_p = p
 	if best != cur:
 		equip_item(int(best["id"]))
+
+
+## A gun the game takes in hand by itself (pickup, 상성 swap, new gun type)
+## is never of a lower grade than the one in hand (이드 2026-12-26: the
+## bag "switched to a lower grade gun"). The player can still pick any.
+static func auto_gun_ok(it: Dictionary, cur: Dictionary) -> bool:
+	return cur.is_empty() or int(it["grade"]) >= int(cur["grade"])
 
 
 func floor_gun_mult(gun: String) -> float:
@@ -1008,7 +1015,7 @@ func boss_cleared() -> void:
 				var it := new_item("gun", key, maxi(0, gun_grade_worn() - Balance.NEW_GUN_GRADE_BEHIND))
 				items.append(it)
 				note_gear(it)
-				if gun_item_power(carried(it)) >= gun_item_power(worn_item("gun")):
+				if auto_gun_ok(it, worn_item("gun")) and gun_item_power(carried(it)) >= gun_item_power(worn_item("gun")):
 					equip_item(int(it["id"]))
 				weapon_unlocked.emit(key)
 	kills_in_stage = 0
