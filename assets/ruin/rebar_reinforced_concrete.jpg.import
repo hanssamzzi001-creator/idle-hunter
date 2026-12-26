@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bkkl0wgka5ux6"
-path="res://.godot/imported/broken_brick_wall.jpg-b9eeba6b7ff549697d118e8363ecfce3.ctex"
+uid="uid://dyyripco4yipk"
+path="res://.godot/imported/rebar_reinforced_concrete.jpg-726f8de86349a394d06ad256eead0eac.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ruin/broken_brick_wall.jpg"
-dest_files=["res://.godot/imported/broken_brick_wall.jpg-b9eeba6b7ff549697d118e8363ecfce3.ctex"]
+source_file="res://assets/ruin/rebar_reinforced_concrete.jpg"
+dest_files=["res://.godot/imported/rebar_reinforced_concrete.jpg-726f8de86349a394d06ad256eead0eac.ctex"]
 
 [params]
 

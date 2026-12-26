@@ -867,8 +867,12 @@ static func _site(id: String) -> void:
 			for t in 12:
 				var th := TAU * t / 12.0
 				tree(Vector2(W / 2.0 + cos(th) * W * 0.46, H * 0.5 + sin(th) * H * 0.47), rr(0.8, 1.1))
-			var fp := S + Vector2(rr(330, 420) * _sg(), rr(90, 170))
-			spec["blocks"].append({"c": fp, "r": 92.0, "h": 0.3, "fountain": true})
+			# Beside the start if there is room, or else anywhere clear.
+			for i in 14:
+				var fp := S + Vector2(rr(330, 420) * _sg(), rr(90, 170)) if i < 4 else Vector2(rr(160, W - 160), rr(200, H - 200))
+				if clear_at(fp, 96.0, true):
+					spec["blocks"].append({"c": fp, "r": 92.0, "h": 0.3, "fountain": true})
+					break
 			for i in 8:
 				put("planter", Vector2(rr(120, W - 120), rr(150, H - 130)), rr(0, PI))
 			for i in 4:
