@@ -57,7 +57,7 @@ func _draw() -> void:
 	var info: Dictionary = Balance.AGENT_SKILLS[key]
 	var cd := battle.skill_cooldown_ratio(key)
 	var active := battle.skill_active(key)
-	draw_circle(c, r, Color(0.04, 0.04, 0.05, 0.72))
+	draw_circle(c, r, Color(0.04, 0.04, 0.05, 0.72 if built else 0.85))
 	var ring := UiKit.ACCENT if active else UiKit.WHITE
 	if not built:
 		ring = Color(1, 1, 1, 0.3)
@@ -79,7 +79,7 @@ func _draw() -> void:
 		var secs := ceili(float(battle.skill_cd[key]))
 		_text(str(secs), c + Vector2(0, 0), 34, UiKit.WHITE)
 	if not built:
-		_text(Balance.stage_label(int(info["unlock"])), c + Vector2(0, r * 0.62), 15, Color(1, 1, 1, 0.5))
+		_text(Balance.stage_label(int(info["unlock"])), c + Vector2(0, r * 0.6), 19, Color(1, 1, 1, 0.9))
 
 
 func _text(s: String, center: Vector2, px: int, col: Color) -> void:

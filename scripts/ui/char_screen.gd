@@ -10,6 +10,10 @@ var _dps: Label
 var _points: Label
 var _rings := {}
 var _track: Control
+var _ways: Control
+
+## Asks main to open a menu: "bag", "camp" or "rebirth".
+signal open_requested(what: String)
 
 
 func _init() -> void:
@@ -77,6 +81,11 @@ func _init() -> void:
 	UiKit.place(_track, at(0, 850), Vector2(720, 130))
 	_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_track)
+	# The lower half: where else the survivor gets stronger, one tap each
+	# (release polish 9: the space under the track was empty).
+	_ways = Control.new()
+	UiKit.place(_ways, at(24, 985), Vector2(672, 1030 + UiKit.EXTRA_H - at(0, 985).y - 12))
+	add_child(_ways)
 	action.pressed.connect(_spend_evenly)
 
 
@@ -124,6 +133,60 @@ func refresh() -> void:
 	action.text = "%d포인트 고르게 올리기" % gs.stat_points if gs.stat_points > 0 else "남은 포인트 없음"
 	action.disabled = gs.stat_points <= 0
 	_draw_track()
+	_draw_ways()
+
+
+## Rows for gun, armour, drones and rebirth, as many as fit.
+func _draw_ways() -> void:
+	for c in _ways.get_children():
+		c.queue_free()
+	var gs := GameState
+	var rows := []
+	if Guide.is_open("bag"):
+		var gun := gs.worn_item("gun")
+		if not gun.is_empty():
+			rows.append(["총", "%s %s  Lv.%d / %d" % [Balance.GRADE_LETTERS[int(gun["grade"])], gs.item_name(gun), int(gun["level"]), gs.item_cap(gun)], "bag"])
+		var worn := 0
+		for k in Balance.ITEM_NAMES:
+			if not gs.worn_item(k).is_empty():
+				worn += 1
+		rows.append(["방어구", "%d / %d 부위 착용" % [worn, Balance.ITEM_NAMES.size()], "bag"])
+	if Guide.is_open("camp"):
+		rows.append(["드론", "실드 Lv.%d · 드론 Lv.%d" % [int(gs.defenses["wall"]), int(gs.defenses["turret"])], "camp"])
+	var rb: Dictionary = gs.rebirth
+	if int(rb["count"]) > 0 or gs.max_stage >= Balance.REBIRTH_FROM:
+		rows.append(["환생", "포인트 %d점 · %d회" % [int(rb["points"]), int(rb["count"])], "rebirth"])
+	var row_h := 84.0
+	var fit := clampi(int((_ways.size.y + 10.0) / (row_h + 10.0)), 0, rows.size())
+	if fit == 0:
+		return
+	var head := UiKit.label("더 강해지려면", 22, UiKit.DIM)
+	if fit * (row_h + 10.0) + 34.0 <= _ways.size.y:
+		_ways.add_child(head)
+	var y := 34.0 if head.get_parent() == _ways else 0.0
+	for i in fit:
+		var r: Array = rows[i]
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		UiKit.style_button(b, UiKit.PANEL, 18, 2, UiKit.LINE)
+		UiKit.place(b, Vector2(0, y), Vector2(672, row_h))
+		var k := UiKit.label(str(r[0]), 20, UiKit.DIM)
+		k.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UiKit.place(k, Vector2(24, 26), Vector2(110, 32))
+		b.add_child(k)
+		var v := UiKit.label(str(r[1]), 24, UiKit.WHITE)
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UiKit.place(v, Vector2(130, 24), Vector2(470, 36))
+		UiKit.fit_font(v, 24, 17)
+		b.add_child(v)
+		var go := UiKit.label("›", 40, UiKit.ACCENT)
+		go.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UiKit.place(go, Vector2(620, 14), Vector2(40, 50))
+		b.add_child(go)
+		var what: String = r[2]
+		b.pressed.connect(func() -> void: open_requested.emit(what))
+		_ways.add_child(b)
+		y += row_h + 10.0
 
 
 ## Five nodes: the last unlock reached, then the next four.

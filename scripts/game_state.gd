@@ -1627,6 +1627,10 @@ func kept_items() -> Array:
 ## Start over with the points of this run: the record, rebirth shop and
 ## ending stay; stage, level, gold, scrap, gear and defenses reset. Kept
 ## items keep grade and options; their level and parts start over.
+## Points the last rebirth gave (for the "환생 완료" card).
+var last_rebirth_gain := 0
+
+
 func do_rebirth() -> bool:
 	if not can_rebirth():
 		return false
@@ -1640,7 +1644,8 @@ func do_rebirth() -> bool:
 		if k["kind"] == "gun":
 			k["parts"] = _no_parts()
 		keep.append(k)
-	rebirth["points"] = int(rebirth["points"]) + rebirth_gain()
+	last_rebirth_gain = rebirth_gain()
+	rebirth["points"] = int(rebirth["points"]) + last_rebirth_gain
 	rebirth["count"] = int(rebirth["count"]) + 1
 	rebirth["best"] = maxi(int(rebirth["best"]), max_stage)
 	bump("rebirths")

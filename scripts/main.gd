@@ -89,7 +89,8 @@ func _ready() -> void:
 	GameState.rebirthed.connect(func() -> void:
 		_open_screen(null)
 		battle.restart_run()
-		_refresh())
+		_refresh()
+		_show_rebirth_popup())
 	battle.boss_started.connect(_refresh)
 	battle.boss_ended.connect(func(_cleared: bool) -> void: _refresh())
 	_hook_sound()
@@ -251,6 +252,11 @@ func _debug_args() -> void:
 		GameState.changed.emit()
 	if "ending" in args:
 		_show_ending_popup()
+	if "vestbag" in args:
+		# First-vest check: a vest in the bag, none worn.
+		GameState.worn["armor"] = -1
+		GameState.items.append(GameState.new_item("armor", Balance.SET_ORDER[0], 0, 1))
+		GameState.changed.emit()
 	if "rebirthnow" in args:
 		GameState.do_rebirth()
 	for a in args:
@@ -420,7 +426,11 @@ func _build_battle_overlay() -> void:
 	add_child(_boss_box)
 	_boss_time_label = Label.new()
 	_boss_time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_boss_time_label.add_theme_color_override("font_color", Color(0.85, 0.85, 0.87))
+	# Bright ground under it: white with a thick dark outline (release polish 7).
+	_boss_time_label.add_theme_color_override("font_color", Color.WHITE)
+	_boss_time_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_boss_time_label.add_theme_constant_override("outline_size", 8)
+	_boss_time_label.add_theme_font_size_override("font_size", 26)
 	_boss_box.add_child(_boss_time_label)
 	_boss_bar = _make_bar(Color("e0202a"))
 	_boss_box.add_child(_boss_bar)
@@ -502,6 +512,12 @@ func _build_hud() -> void:
 	_defense_screen = DefenseScreen.new()
 	_profile_screen = ProfileScreen.new()
 	_profile_screen.growth_requested.connect(_open_screen.bind(_char_screen))
+	_char_screen.open_requested.connect(func(what: String) -> void:
+		if what == "rebirth":
+			_profile_screen.open(3)
+			_open_screen(_profile_screen)
+		else:
+			_open_feature(what))
 	_portrait.pressed.connect(func() -> void:
 		_profile_screen.open(2 if GameState.achievements_ready() > 0 else 0)
 		_open_screen(_profile_screen))
@@ -713,56 +729,110 @@ func _on_boss_updated(boss_ratio: float, hero_ratio: float, time_left: float) ->
 ## The final boss fell: the 1st ending, then on to endless stages or a
 ## rebirth.
 func _show_ending_popup() -> void:
+	var gs := GameState
+	_big_card("1차 엔딩", "최종 보스를 쓰러뜨리고\n도시의 마지막 건물을 되찾았어요", [
+		["최고 스테이지", Balance.stage_label(gs.max_stage)],
+		["쓰러뜨린 좀비", Balance.format_num(gs.count("kills"))],
+		["쓰러뜨린 보스", Balance.format_num(gs.count("bosses"))],
+	], "환생 포인트 +%d" % gs.rebirth_gain(), "환생하면 영구 능력치를 사서 더 강하게 다시 시작해요",
+		"환생 보러 가기", func() -> void:
+			_profile_screen.open(3)
+			_open_screen(_profile_screen),
+		"계속 더 깊이 싸우기", Callable())
+
+
+## After a rebirth: what it gave and where to spend it.
+func _show_rebirth_popup() -> void:
+	var gs := GameState
+	var pts := int(gs.rebirth["points"])
+	_big_card("환생 완료", "%d번째 환생 · 1-1부터 다시 시작해요" % int(gs.rebirth["count"]), [
+		["이번에 받은 포인트", "+%d점" % gs.last_rebirth_gain],
+		["쓸 수 있는 포인트", "%d점" % pts],
+		["유지된 것", "도감 · 업적 · 환생 상점 · 엔딩 기록"],
+	], "+%d점" % gs.last_rebirth_gain, "환생 상점에서 화력·체력·골드를 영구로 올려요",
+		"환생 상점 열기", func() -> void:
+			_profile_screen.open(3)
+			_open_screen(_profile_screen),
+		"바로 시작", Callable())
+
+
+## A full-screen reward card: title, a few record rows, one big gold
+## number, a main red button and a quiet second button.
+func _big_card(title_t: String, sub_t: String, rows: Array, big_t: String, hint_t: String,
+		main_t: String, main_cb: Callable, second_t: String, second_cb: Callable) -> void:
 	var dim := ColorRect.new()
 	dim.add_to_group("ui_dim")
-	dim.color = Color(0, 0, 0, 0.75)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.02, 0.03, 0.92)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	UiKit.place(dim, Vector2.ZERO, Vector2(720, 1280 + UiKit.EXTRA_H))
 	add_child(dim)
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _box(PANEL_BG, 24, 36))
-	card.custom_minimum_size = Vector2(600, 0)
-	dim.add_child(card)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 20)
-	card.add_child(col)
-	var title := Label.new()
-	title.text = "1차 엔딩"
+	var y := 250.0 + UiKit.EXTRA_H * 0.3
+	var glow := UiKit.label("★", 90, Color(UiKit.GOLD, 0.9))
+	glow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiKit.place(glow, Vector2(0, y - 120), Vector2(720, 110))
+	dim.add_child(glow)
+	var title := UiKit.label(title_t, 64, UiKit.GOLD)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 46)
-	title.add_theme_color_override("font_color", UiKit.ACCENT)
-	col.add_child(title)
-	var body := Label.new()
-	body.text = "최종 보스를 쓰러뜨렸어요.\n도시의 마지막 건물을 되찾았어요.\n\n여기서 계속 더 깊이 내려가거나,\n환생해서 더 강하게 다시 시작할 수 있어요.\n이제 SSS 등급 합성이 열려요."
-	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_theme_font_size_override("font_size", 26)
-	col.add_child(body)
-	var pts := Label.new()
-	pts.text = "지금 환생하면 환생 포인트 +%d" % GameState.rebirth_gain()
-	pts.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pts.add_theme_color_override("font_color", GOLD)
-	col.add_child(pts)
-	var buttons := HBoxContainer.new()
-	buttons.add_theme_constant_override("separation", 16)
-	col.add_child(buttons)
-	var go_on := Button.new()
-	go_on.text = "계속 싸우기"
-	go_on.custom_minimum_size = Vector2(0, 88)
-	go_on.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	buttons.add_child(go_on)
-	var rb := Button.new()
-	rb.text = "환생 보기"
-	rb.custom_minimum_size = Vector2(0, 88)
-	rb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rb.add_theme_stylebox_override("normal", _box(UiKit.ACCENT))
-	buttons.add_child(rb)
-	go_on.pressed.connect(dim.queue_free)
-	rb.pressed.connect(func() -> void:
+	UiKit.place(title, Vector2(0, y), Vector2(720, 84))
+	dim.add_child(title)
+	var sub := UiKit.label(sub_t, 26, Color("d8d8de"))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UiKit.place(sub, Vector2(40, y + 96), Vector2(640, 80))
+	dim.add_child(sub)
+	var box := Panel.new()
+	box.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 22, 0, 2, Color(UiKit.GOLD, 0.45)))
+	UiKit.place(box, Vector2(60, y + 196), Vector2(600, 30 + rows.size() * 56))
+	dim.add_child(box)
+	for i in rows.size():
+		var k := UiKit.label(str(rows[i][0]), 23, UiKit.DIM)
+		UiKit.place(k, Vector2(28, 18 + i * 56), Vector2(260, 40))
+		box.add_child(k)
+		var v := UiKit.label(str(rows[i][1]), 25, UiKit.WHITE)
+		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		UiKit.place(v, Vector2(250, 18 + i * 56), Vector2(322, 40))
+		UiKit.fit_font(v, 25, 18)
+		box.add_child(v)
+	var by := y + 226 + rows.size() * 56 + 24
+	var big := UiKit.label(big_t, 54, UiKit.GOLD)
+	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiKit.place(big, Vector2(0, by), Vector2(720, 70))
+	dim.add_child(big)
+	var hint := UiKit.label(hint_t, 21, Color("c8c8d0"))
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UiKit.place(hint, Vector2(60, by + 74), Vector2(600, 60))
+	dim.add_child(hint)
+	var main_b := Button.new()
+	main_b.text = main_t
+	main_b.focus_mode = Control.FOCUS_NONE
+	main_b.add_theme_font_size_override("font_size", 30)
+	UiKit.style_button(main_b, UiKit.ACCENT, 48)
+	UiKit.place(main_b, Vector2(90, by + 150), Vector2(540, 96))
+	dim.add_child(main_b)
+	var second := Button.new()
+	second.text = second_t
+	second.focus_mode = Control.FOCUS_NONE
+	second.add_theme_font_size_override("font_size", 24)
+	UiKit.style_button(second, Color(0, 0, 0, 0), 44, 2, UiKit.LINE)
+	UiKit.place(second, Vector2(160, by + 262), Vector2(400, 88))
+	dim.add_child(second)
+	main_b.pressed.connect(func() -> void:
 		dim.queue_free()
-		_profile_screen.open(3)
-		_open_screen(_profile_screen))
-	await get_tree().process_frame
-	card.position = (dim.size - card.size) / 2.0
+		if main_cb.is_valid():
+			main_cb.call())
+	second.pressed.connect(func() -> void:
+		dim.queue_free()
+		if second_cb.is_valid():
+			second_cb.call())
+	# A short rise so the moment reads as a reward, not a notice.
+	dim.modulate.a = 0.0
+	var tw := dim.create_tween()
+	tw.tween_property(dim, "modulate:a", 1.0, 0.35)
+	big.scale = Vector2.ONE * 0.6
+	big.pivot_offset = Vector2(360, 35)
+	tw.parallel().tween_property(big, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	Sfx.play("reward")
 
 
 # --- Offline reward popup --------------------------------------------------
@@ -795,7 +865,9 @@ func _show_offline_popup(seconds: int, xp_gain: float, gold_gain: float) -> void
 	title.add_theme_font_size_override("font_size", 38)
 	col.add_child(title)
 	var when := Label.new()
-	when.text = "%d시간 %d분 동안 사냥했어요" % [seconds / 3600, (seconds % 3600) / 60]
+	var hh := seconds / 3600
+	var mm := maxi(1, (seconds % 3600) / 60) if hh == 0 else (seconds % 3600) / 60
+	when.text = ("%d시간 %d분" % [hh, mm] if hh > 0 else "%d분" % mm) + " 동안 사냥했어요"
 	when.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(when)
 	var gains := Label.new()
