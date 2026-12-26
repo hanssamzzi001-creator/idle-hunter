@@ -2364,6 +2364,15 @@ func _build_armor() -> void:
 		_look = HeroLook.new(hero3d, HERO_HEIGHT)
 		hero3d.add_child(_look)
 	_look.apply(t, slots)
+	# Debug "-- concept=a cgrade=2": a redesign concept suit, for battle shots.
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("concept=") and not hero3d.has_meta("concept"):
+			hero3d.set_meta("concept", true)
+			var cg := 0
+			for b in OS.get_cmdline_user_args():
+				if b.begins_with("cgrade="):
+					cg = int(b.substr(7))
+			ArmorConcepts.dress(hero3d, a.substr(8), cg)
 	if _hero_ring:
 		_hero_ring.queue_free()
 	_hero_ring = _look.make_ring()
