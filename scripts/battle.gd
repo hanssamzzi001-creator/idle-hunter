@@ -1569,6 +1569,11 @@ func _throw_decoy() -> void:
 	led.position = Vector2(0, -3)
 	led.color = Color("ff3a40")
 	d.add_child(led)
+	if use_3d:
+		# The 3D view draws the beeper itself; the 2D body showed as a
+		# grey square on the floor.
+		body.visible = false
+		led.visible = false
 	_fx_layer.add_child(d)
 	_decoy_node = d
 	var t := d.create_tween()

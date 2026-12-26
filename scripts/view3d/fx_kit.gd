@@ -153,6 +153,12 @@ static func floor_mat(tex: Texture2D) -> StandardMaterial3D:
 	# blood went near-black there with the band's straight edges.
 	m.disable_receive_shadows = true
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# A faint red glow of its own: on dark sewer tiles and at night the
+	# dark red read as floor dirt.
+	m.emission_enabled = true
+	m.emission_texture = tex
+	m.emission = Color(0.55, 0.03, 0.03)
+	m.emission_energy_multiplier = 0.45
 	return m
 
 
