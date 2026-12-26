@@ -11,11 +11,15 @@ Each grade is a different object, not a recolour (이드 2026-12-22: design and 
 - D 2 army: soldier
 - C 3 hazard suit: Poly Haven old gas mask (helmet), astronaut-in-spacesuit (vest, shoulder, hands, knee, boots)
 - B 4 special forces: female-soldier (helmet, vest, knee, boots), cyberpunk-character shoulder, cyborg robot hand
-- A 5 steel plate: female-knight (vest, shoulder, knee, boots), gauntlet (hands), astronaut-in-spacesuit gold-visor helmet
+- A 5 steel plate: pknight (vest, shoulder, hands, knee, boots) in two-tone steel; astronaut-in-spacesuit gold-visor helmet
 - S 6 exo-suit: space-marine
-- SS 7 gilded plate: armored-knight (vest, shoulder, hands, knee, boots); space-marine helmet in gunmetal with a gold crest added in parts.html
+- SS 7 gilded plate: pknight (all six) in its own silver and gold
 - SSS 8 prototype: sci-fi-soldier
 Licenses: grab3d.com models are CC0 (https://grab3d.com/models/characters/<name>/, gauntlet at
 https://grab3d.com/models/weapons/gauntlet/; AI-assisted bases). Poly Haven garden_gloves_01 and old_gas_mask are CC0
 (https://polyhaven.com/a/garden_gloves_01, https://polyhaven.com/a/old_gas_mask).
 Model files are in the project's shared folder idle-hunter/ui-mockups/armor-sets/src/m.
+pknight.glb: "Knight (rigged mid poly)" by crownjoshua, CC0, https://opengameart.org/content/knight-rigged-mid-poly
+(Knight_0.blend). Its armour objects were joined and exported by tools/armor_pieces/pknight_export.py (Blender
+5.3 as the pip `bpy` module): flat colours on a 4x8 palette, UV column = colour, UV row = source part, so the
+icon (parts.json "rows") and tools/armor_pieces/extract.gd can take whole parts instead of cut boxes.

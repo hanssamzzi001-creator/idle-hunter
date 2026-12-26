@@ -141,7 +141,7 @@ func apply(t: int, slots := {}) -> void:
 	if hide & (1 << Region.TORSO):
 		hide &= ~(1 << Region.TORSO)
 		core = 1 << Region.TORSO
-	_drop_hidden(hide)
+	_drop_hidden(hide, core)
 	for m in _mats:
 		m.set_shader_parameter("hide_bits", hide)
 		m.set_shader_parameter("shrink_bits", shrink)
@@ -297,31 +297,38 @@ func _tag_legs(mi: MeshInstance3D) -> void:
 static var _trimmed := {}
 
 
-func _drop_hidden(hide: int) -> void:
+func _drop_hidden(hide: int, gear_hide: int = 0) -> void:
+	gear_hide |= hide
 	for mi in ch._meshes:
 		var full: ArrayMesh = mi.get_meta("full_mesh") if mi.has_meta("full_mesh") else mi.mesh
 		if not mi.has_meta("full_mesh"):
 			mi.set_meta("full_mesh", full)
-		if hide == 0:
+		if gear_hide == 0:
 			mi.mesh = full
 			continue
-		var key := "%d:%d" % [full.get_instance_id(), hide]
+		var key := "%d:%d:%d" % [full.get_instance_id(), hide, gear_hide]
 		if not _trimmed.has(key):
-			_trimmed[key] = _trim(full, hide)
+			_trimmed[key] = _trim(full, hide, gear_hide)
 		mi.mesh = _trimmed[key]
 
 
-static func _trim(full: ArrayMesh, hide: int) -> ArrayMesh:
+## gear_hide applies to the vest/pouch surface ("body1"): under a chest
+## piece its triangles are discarded anyway (see core_bits), so they go.
+static func _trim(full: ArrayMesh, hide: int, gear_hide: int) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	for s in full.get_surface_count():
 		var arr := full.surface_get_arrays(s)
+		var sm := full.surface_get_material(s) as BaseMaterial3D
+		var mask := hide
+		if sm and sm.albedo_texture and "body1" in sm.albedo_texture.resource_path:
+			mask = gear_hide
 		var cols: PackedColorArray = arr[Mesh.ARRAY_COLOR]
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 		var gone := PackedByteArray()
 		gone.resize(cols.size())
 		for v in cols.size():
 			var reg := int(cols[v].g * 10.0 + 0.5)
-			gone[v] = 1 if reg > 0 and (hide >> reg) & 1 == 1 else 0
+			gone[v] = 1 if reg > 0 and (mask >> reg) & 1 == 1 else 0
 		var keep := PackedInt32Array()
 		keep.resize(idx.size())
 		var n := 0
@@ -549,7 +556,7 @@ func _worn_piece(slot: String, g: int) -> bool:
 			m.roughness = maxf(m.roughness, 0.55)
 			mi.material_override = m
 		p.add_child(mi)
-		if slot == "helmet" and (g == 5 or g == 7):
+		if slot == "helmet" and g == 5:
 			mi.add_child(_helmet_extra(g))
 			if g == 5:
 				# Only the shell above is shown (see _helmet_extra).
