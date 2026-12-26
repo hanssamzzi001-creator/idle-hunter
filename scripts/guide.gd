@@ -56,16 +56,17 @@ var _t := 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	if FileAccess.file_exists(PATH):
-		var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(PATH))
-		if d is Dictionary:
-			step = maxi(0, int(d.get("step", 0)))
-			opened = []
-			for f in d.get("opened", []):
-				if str(f) in FEATURES or str(f).begins_with("skill:"):
-					opened.append(str(f))
-			_camp_base = int(d.get("camp_base", -1))
-			_endless_goal = int(d.get("endless_goal", 0))
+	# SafeFile: main, else finished temp copy, else backup. If none can be
+	# read, a player with progress gets everything open (never re-locked).
+	var d: Variant = SafeFile.read_json(PATH)
+	if d is Dictionary:
+		step = maxi(0, int(d.get("step", 0)))
+		opened = []
+		for f in d.get("opened", []):
+			if str(f) in FEATURES or str(f).begins_with("skill:"):
+				opened.append(str(f))
+		_camp_base = int(d.get("camp_base", -1))
+		_endless_goal = int(d.get("endless_goal", 0))
 	elif GameState.max_stage > 1 or GameState.level > 1:
 		# Played before the guide existed: everything open, endless goals.
 		step = STEPS.size()
@@ -214,9 +215,7 @@ func _process(delta: float) -> void:
 
 
 func save() -> void:
-	var f := FileAccess.open(PATH, FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify({"step": step, "opened": opened, "camp_base": _camp_base, "endless_goal": _endless_goal}))
+	SafeFile.write_json(PATH, {"step": step, "opened": opened, "camp_base": _camp_base, "endless_goal": _endless_goal})
 
 
 ## 게임 데이터 초기화: the guide starts over with everything locked.

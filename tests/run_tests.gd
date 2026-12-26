@@ -1344,6 +1344,14 @@ func _test_game_clock() -> void:
 	GameClock.fake_system = t0 + 6 * 3600
 	st.check_offline()
 	check(st.pending_offline.is_empty(), "the borrowed hours are not paid twice")
+	# Honest phone with a wrong clock: held at most a day.
+	GameClock.reset()
+	GameClock.fake_system = t0 + 5 * 86400
+	GameClock.now()
+	GameClock.fake_system = t0
+	check(GameClock.now() == t0 + GameClock.MAX_FREEZE, "a big rollback freezes the game at most a day")
+	GameClock.fake_system = t0 + GameClock.MAX_FREEZE + 60
+	check(GameClock.now() == t0 + GameClock.MAX_FREEZE + 60, "time runs again a day later")
 	# Old save with a time ahead of the phone (moved before this fix).
 	GameClock.reset()
 	GameClock.fake_system = t0
@@ -1356,7 +1364,7 @@ func _test_game_clock() -> void:
 	var d1: String = daily.today()
 	GameClock.fake_system = t0 + 3 * 86400
 	var d3: String = daily.today()
-	GameClock.fake_system = t0
+	GameClock.fake_system = t0 + 3 * 86400 - 20 * 3600
 	check(d1 != d3 and daily.today() == d3, "daily date does not go back when the clock does")
 	st.free()
 	GameClock.fake_system = -1
