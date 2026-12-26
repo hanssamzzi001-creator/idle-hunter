@@ -50,6 +50,8 @@ const WAVE_SECTOR := 0.5
 ## together.
 const WAVE_BAND := 700.0
 const WAVE_SYNC_MAX := 7.0
+## The second side counts (and the warning says 양쪽) only with this many.
+const WAVE_SIDE_MIN := 3
 ## The quickest of the bunch sprint (x SCREAM_BOOST) for this long.
 const WAVE_SPRINTERS := 3
 const WAVE_SPRINT_TIME := 6.0

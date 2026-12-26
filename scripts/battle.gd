@@ -794,7 +794,8 @@ func _wake_zombies(delta: float) -> void:
 ## moves by itself. _process_wave is true on the frame the wave is called.
 var _wave_t := 0.0
 ## Zombies picked for the coming wave at its warning (kept out of the trickle).
-var _wave_members: Array[Zombie] = []
+## Untyped: a member can be freed before the wave starts.
+var _wave_members: Array = []
 ## [seconds left, zombie]: wave members whose start waits so all arrive together.
 var _wave_queue: Array = []
 ## Waves sent this run (tests / bot).
@@ -813,7 +814,7 @@ func _process_wave(delta: float, sleeping: Array[Zombie]) -> bool:
 		q[0] -= delta
 		if q[0] <= 0.0:
 			_wave_queue.erase(q)
-			var z: Zombie = q[1]
+			var z = q[1]
 			if is_instance_valid(z) and z.alive:
 				_alert(z, false)
 	var was := _wave_t
@@ -878,9 +879,10 @@ func _pick_wave(sleeping: Array[Zombie], n: int) -> Array[Zombie]:
 				second = d
 		if best < 0.5:
 			dirs.append(second)
-	_wave_sides = dirs.size()
 	var per := ceili(float(n) / dirs.size())
+	var sides: Array = []
 	for d in dirs:
+		var side: Array[Zombie] = []
 		var cand: Array = []
 		for z in sleeping:
 			if out.has(z):
@@ -891,6 +893,33 @@ func _pick_wave(sleeping: Array[Zombie], n: int) -> Array[Zombie]:
 		cand.sort_custom(func(a, b): return a[0] < b[0])
 		for c in cand.slice(0, per):
 			if c[0] - float(cand[0][0]) <= Balance.WAVE_BAND:
+				side.append(c[1])
+				out.append(c[1])
+		sides.append(side)
+	# A second side of one or two stragglers is not a bunch: those slots go
+	# to the first side and the warning says one side.
+	_wave_sides = 1
+	if sides.size() > 1:
+		if sides[1].size() >= Balance.WAVE_SIDE_MIN:
+			# Both bunches are kept; the warning says 양쪽 only when they
+			# really come from opposite sides (not up-left and up-right).
+			if dirs[0].dot(dirs[1]) < 0.0:
+				_wave_sides = 2
+		else:
+			for z in sides[1]:
+				out.erase(z)
+			var cand: Array = []
+			for z in sleeping:
+				if out.has(z):
+					continue
+				var to := z.position - hero.position
+				if to.normalized().dot(dirs[0]) >= Balance.WAVE_SECTOR:
+					cand.append([to.length(), z])
+			cand.sort_custom(func(a, b): return a[0] < b[0])
+			var near: float = sides[0][0].position.distance_to(hero.position) if not sides[0].is_empty() else 0.0
+			for c in cand:
+				if out.size() >= n or c[0] - near > Balance.WAVE_BAND:
+					break
 				out.append(c[1])
 	return out
 
