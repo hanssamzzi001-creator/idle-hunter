@@ -3227,6 +3227,7 @@ func _process(delta: float) -> void:
 	_sync_acid()
 	_sync_marks()
 	_sync_drone_fx(delta)
+	_sync_decoy()
 
 
 # --- Zombie variety: looks --------------------------------------------------
@@ -3543,6 +3544,96 @@ func _sync_kind_parts(c: Character3D, z: Zombie, _delta: float) -> void:
 
 ## Final-boss warning circles: an outer red ring and a red disc inside
 ## that grows to fill it as the hit gets close (one pair per circle).
+var _decoy3d: Node3D
+var _decoy_led: MeshInstance3D
+var _decoy_light: OmniLight3D
+
+
+## The noise decoy: a small hazard-striped beeper canister with a blinking
+## red lamp and a stub antenna (the 2D body showed as a grey square).
+func _sync_decoy() -> void:
+	var d: Node2D = battle._decoy_node
+	var on := d != null and is_instance_valid(d) and battle._decoy_left > 0.0
+	if not on:
+		if _decoy3d:
+			_decoy3d.visible = false
+		return
+	if _decoy3d == null:
+		_decoy3d = Node3D.new()
+		var body := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.13
+		cm.bottom_radius = 0.15
+		cm.height = 0.26
+		cm.radial_segments = 12
+		cm.rings = 1
+		body.mesh = cm
+		body.material_override = _part_mat("decoy_body", Color("2b2d2a"), Color.BLACK, 0.0, 0.6, 0.3)
+		body.position.y = 0.13
+		_decoy3d.add_child(body)
+		for y in [0.07, 0.17]:
+			var band := MeshInstance3D.new()
+			var bm := CylinderMesh.new()
+			bm.top_radius = 0.142 if y > 0.1 else 0.152
+			bm.bottom_radius = bm.top_radius
+			bm.height = 0.04
+			bm.radial_segments = 12
+			bm.rings = 1
+			band.mesh = bm
+			band.material_override = _part_mat("decoy_band", Color("e8b417"), Color.BLACK, 0.0, 0.5)
+			band.position.y = y
+			_decoy3d.add_child(band)
+		var cap := MeshInstance3D.new()
+		var capm := CylinderMesh.new()
+		capm.top_radius = 0.09
+		capm.bottom_radius = 0.13
+		capm.height = 0.05
+		capm.radial_segments = 12
+		capm.rings = 1
+		cap.mesh = capm
+		cap.material_override = _part_mat("decoy_cap", Color("4a4d48"), Color.BLACK, 0.0, 0.5, 0.4)
+		cap.position.y = 0.285
+		_decoy3d.add_child(cap)
+		_decoy_led = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.065
+		sm.height = 0.08
+		sm.radial_segments = 10
+		sm.rings = 4
+		_decoy_led.mesh = sm
+		_decoy_led.material_override = _glow_mat(Color(1.0, 0.16, 0.14))
+		_decoy_led.position.y = 0.32
+		_decoy3d.add_child(_decoy_led)
+		var ant := MeshInstance3D.new()
+		var am := CylinderMesh.new()
+		am.top_radius = 0.008
+		am.bottom_radius = 0.012
+		am.height = 0.3
+		am.radial_segments = 5
+		am.rings = 1
+		ant.mesh = am
+		ant.material_override = _part_mat("decoy_cap", Color("4a4d48"))
+		ant.position = Vector3(0.08, 0.42, 0.0)
+		ant.rotation.z = -0.25
+		_decoy3d.add_child(ant)
+		for c in _decoy3d.get_children():
+			(c as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if c == _decoy_led else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		_decoy_light = OmniLight3D.new()
+		_decoy_light.light_color = Color(1.0, 0.18, 0.12)
+		_decoy_light.omni_range = 2.2
+		_decoy_light.position.y = 0.5
+		_decoy_light.shadow_enabled = false
+		_decoy3d.add_child(_decoy_light)
+		world.add_child(_decoy3d)
+	_decoy3d.visible = true
+	_decoy3d.position = ground(d.position)
+	# Blink with the beep (the 2D rings go out every 0.4 s).
+	var lit := fmod(_time, 0.4) < 0.2
+	_decoy_led.visible = lit
+	_decoy_light.light_energy = 2.2 if lit else 0.3
+	_decoy3d.rotation.y = _time * 1.5
+
+
 var _mark_nodes: Array[Node3D] = []
 
 
