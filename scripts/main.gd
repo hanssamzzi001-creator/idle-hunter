@@ -257,6 +257,9 @@ func _debug_args() -> void:
 		GameState.worn["armor"] = -1
 		GameState.items.append(GameState.new_item("armor", Balance.SET_ORDER[0], 0, 1))
 		GameState.changed.emit()
+	if "fall" in args:
+		# Down card check: the survivor falls 6 s after start.
+		get_tree().create_timer(6.0).timeout.connect(battle._on_hero_down)
 	if "rebirthnow" in args:
 		GameState.do_rebirth()
 	for a in args:

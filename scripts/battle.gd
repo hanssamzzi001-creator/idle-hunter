@@ -440,6 +440,8 @@ func _kind_tip() -> void:
 		var k: Dictionary = Balance.ZOMBIE_KINDS[key]
 		if k.has("tip") and int(k["from"]) > 0 and GameState.stage == int(k["from"]):
 			announce("%s 등장" % k["name"], Color("ff8a8e"))
+			# How to answer it, right under the name (bug hunt 12-26).
+			announce(str(k["tip"]), Color("ffd6d8"))
 	if GameState.stage == Balance.ELITE_FROM:
 		announce("변이 좀비 등장", Color("d58cff"))
 	# Zone specials: told once per run, the first floor they show up on.
@@ -448,10 +450,13 @@ func _kind_tip() -> void:
 			_told_kinds[z.kind] = true
 			var k: Dictionary = Balance.ZOMBIE_KINDS[z.kind]
 			announce("%s 등장" % k["name"], Color("ff8a8e"))
+			if k.has("tip"):
+				announce(str(k["tip"]), Color("ffd6d8"))
 			return
 
 
 var _told_kinds := {}
+var _down_times := 0
 
 
 ## A screen point (for announcements) in world pixels.
@@ -3030,6 +3035,10 @@ func _on_hero_down() -> void:
 	_shake = 10.0
 	down_t = 0.0
 	_down_done = false
+	if _down_from == GameState.stage:
+		_down_times += 1
+	else:
+		_down_times = 1
 	_down_from = GameState.stage
 	_down_boss = in_boss
 	_touching = false
@@ -3094,7 +3103,15 @@ func _down_card_build() -> void:
 	var line := UiKit.label("스테이지 %s  →  %s" % [Balance.stage_label(_down_from), Balance.stage_label(to)], 30, UiKit.WHITE)
 	if to == _down_from:
 		line.text = "스테이지 %s 다시 수색" % Balance.stage_label(to)
-	var tip := UiKit.label("보스는 더 강해진 뒤 다시 도전해요" if _down_boss else "가방과 캐릭터에서 강해질 수 있어요", 24, UiKit.DIM)
+	var hint := weak_spot()
+	var tip_t := "보스는 더 강해진 뒤 다시 도전해요" if _down_boss else "가방과 캐릭터에서 강해질 수 있어요"
+	if hint != "":
+		tip_t = hint
+	if _down_times >= 3:
+		tip_t = "여기서 %d번째 · %s" % [_down_times, tip_t]
+	var tip := UiKit.label(tip_t, 24, Color("ffd36b") if hint != "" else UiKit.DIM)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.custom_minimum_size = Vector2(640, 0)
 	var tap := UiKit.label("화면을 누르면 바로 시작", 20, Color(1, 1, 1, 0.35))
 	var lines: Array = [t, line]
 	if not _down_lost.is_empty():
@@ -3107,6 +3124,48 @@ func _down_card_build() -> void:
 	c.modulate.a = 0.0
 	_down_layer.add_child(c)
 	_down_card = c
+
+
+## The one thing most worth growing after a fall, or "" (bug hunt 12-26:
+## the same line ten falls in a row tells a stuck player nothing).
+static func weak_spot() -> String:
+	var gs := GameState
+	if gs.stat_points > 0:
+		return "캐릭터 포인트 %d개가 남아 있어요" % gs.stat_points
+	if not Guide.is_open("bag"):
+		return ""
+	var bare := 0
+	for slot in Balance.ITEM_NAMES:
+		if not gs.worn_item(slot).is_empty():
+			continue
+		for it in gs.items:
+			if str(it["kind"]) == slot:
+				bare += 1
+				break
+	if bare > 0:
+		return "가방에 안 입은 방어구가 있어요 (%d부위)" % bare
+	var gun := gs.worn_item("gun")
+	var gun_r := 1.0 if gun.is_empty() else float(gun["level"]) / maxf(gs.item_cap(gun), 1.0)
+	var arm_n := 0
+	var arm_r := 0.0
+	for slot in Balance.ITEM_NAMES:
+		var it := gs.worn_item(slot)
+		if not it.is_empty():
+			arm_n += 1
+			arm_r += float(it["level"]) / maxf(gs.item_cap(it), 1.0)
+	arm_r = arm_r / arm_n if arm_n > 0 else 1.0
+	var drone_r := 1.0
+	if Guide.is_open("camp"):
+		# Drone levels grow with gold like the gun's, so set them side by side.
+		drone_r = minf(1.0, float(gs.defenses["wall"]) / maxf(float(gun.get("level", 1)), 1.0))
+	var low := minf(gun_r, minf(arm_r, drone_r))
+	if low >= 0.95:
+		return "등급이 높은 장비를 합성해 보세요"
+	if low == gun_r:
+		return "총 레벨이 가장 낮아요 · 가방에서 레벨 업 (Lv.%d/%d)" % [int(gun["level"]), gs.item_cap(gun)]
+	if low == arm_r:
+		return "방어구 레벨이 가장 낮아요 · 가방에서 레벨 업"
+	return "드론·실드가 가장 약해요 · 드론에서 올려요"
 
 
 ## Returns true while the down sequence holds the battle.
