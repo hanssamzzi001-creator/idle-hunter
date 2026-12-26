@@ -184,7 +184,7 @@ func refresh() -> void:
 		var r: Dictionary = _rows[key]
 		var lv: int = gs.defenses[key]
 		var unlocked: bool = gs.defense_unlocked(key)
-		r["name"].text = str(Balance.DEFENSE_NAMES[key]) + ("  Lv.%d" % lv if lv > 0 else "  미건설")
+		r["name"].text = str(Balance.DEFENSE_NAMES[key]) + ("  Lv.%d" % lv if lv > 0 else "  미보유")
 		r["name"].add_theme_color_override("font_color", UiKit.WHITE if unlocked else UiKit.DIM)
 		var look := Balance.defense_next_look(key, lv)
 		r["effect"].text = UiKit.defense_stat(key, lv)
@@ -194,7 +194,7 @@ func refresh() -> void:
 			buy.disabled = true
 		else:
 			var cost := gs.defense_cost(key)
-			buy.text = "%s %s G" % ["강화" if lv > 0 else "건설", Balance.format_num(cost)]
+			buy.text = "%s %s G" % ["강화" if lv > 0 else "구입", Balance.format_num(cost)]
 			buy.disabled = gs.gold < cost
 	var parts: Array[String] = []
 	for kind in Balance.DEFENSES:
