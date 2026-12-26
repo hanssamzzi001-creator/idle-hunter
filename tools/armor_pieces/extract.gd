@@ -748,7 +748,7 @@ func _fit(slot: String, g: int, P: Dictionary, pv: PackedVector3Array, standalon
 		if top < 1.53:
 			sc.y *= (1.53 - hc.y) / maxf(top - hc.y, 0.01)
 			t = Transform3D(Basis.from_scale(sc), hc - sc_c * sc)
-	if slot == "knee" and pv.size() > 0 and P.get("model", "") != "pknight":
+	if slot == "knee" and pv.size() > 0:
 		# The pad on the knee's centre line: the band centre sat it a few
 		# cm to the outside, its wing standing past the leg.
 		var mx := 0.0
@@ -767,8 +767,16 @@ func _fit(slot: String, g: int, P: Dictionary, pv: PackedVector3Array, standalon
 		"armor":
 			res.append(["Spine2", t.translated(-hero_bones["Spine2"]), ["y>", 1.27]])
 			res.append(["Spine1", t.translated(-hero_bones["Spine1"]), ["y<=", 1.27]])
-		"knee", "boots":
-			var bone := "Leg" if slot == "knee" else "Foot"
+		"boots":
+			# Tall boots: the shaft rides the shin, the shoe the foot. On the
+			# foot bone alone the shaft swung back off the leg whenever the
+			# ankle bent, and the hero's own shoe showed in front of it.
+			var mf := Transform3D(Basis.from_scale(Vector3(-1, 1, 1)), Vector3.ZERO) * t
+			for side in [["Left", t], ["Right", mf]]:
+				res.append([side[0] + "Leg", side[1].translated(-hero_bones[side[0] + "Leg"]), ["y>", 0.14]])
+				res.append([side[0] + "Foot", side[1].translated(-hero_bones[side[0] + "Foot"]), ["y<=", 0.17]])
+		"knee":
+			var bone := "Leg"
 			res.append(["Left" + bone, t.translated(-hero_bones["Left" + bone]), null])
 			var m := Transform3D(Basis.from_scale(Vector3(-1, 1, 1)), Vector3.ZERO) * t
 			res.append(["Right" + bone, m.translated(-hero_bones["Right" + bone]), null])

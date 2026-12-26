@@ -131,7 +131,7 @@ func apply(t: int, slots := {}) -> void:
 			for r in GEAR_HIDES.get(slot, []):
 				gear |= 1 << r
 			for r in HIDES[slot]:
-				if r in SHRINK_ONLY:
+				if r in SHRINK_ONLY and not (slot == "boots" and g in FULL_BOOTS):
 					shrink |= 1 << r
 				else:
 					hide |= 1 << r
@@ -218,6 +218,9 @@ const HIDES := {
 const FULL_FACE := [3, 5, 6, 7, 8]
 ## Covered regions that stay drawn (pulled in) because the piece has gaps.
 const SHRINK_ONLY := [Region.KNEE, Region.FOOT]
+## Plate sabatons (A, SS) that close over the whole foot: the hero's own shoe
+## goes, else its toe showed in front of the plate.
+const FULL_BOOTS := [5, 7]
 ## The model's own straps, hoses and pouches (gear surface) dropped under a
 ## piece although the cloth there stays: left in, they lay over the plates
 ## and the armour read as see-through.
@@ -243,11 +246,13 @@ static func _region(bone: String, y: float) -> int:
 	if bone.ends_with("ForeArm"):
 		return Region.FOREARM
 	if bone.ends_with("Leg") and not bone.ends_with("UpLeg"):
-		return Region.FOOT if y < 0.08 else Region.KNEE if y > 0.36 else Region.NONE
+		return Region.FOOT if y < 0.12 else Region.KNEE if y > 0.36 else Region.NONE
 	if bone.ends_with("UpLeg") and y < 0.6:
 		return Region.KNEE
 	if bone.ends_with("Foot") or bone.contains("Toe"):
-		return Region.FOOT if y < 0.1 else Region.NONE
+		# The whole shoe, tongue and laces too (they poked out over plate
+		# sabatons).
+		return Region.FOOT
 	return Region.NONE
 
 
