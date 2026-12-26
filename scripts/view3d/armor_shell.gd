@@ -140,7 +140,7 @@ static func _plate(w: Dictionary, p: Dictionary, st: Dictionary) -> void:
 	var bw: float = p.get("bw", clampf(t * 0.45, 0.005, 0.012))
 	var col: Color = p.get("col", Color.GRAY)
 	var rim: Color = p.get("rim", col.darkened(0.5))
-	var edge: Color = p.get("edge", col.lerp(Color.WHITE, 0.04))
+	var edge: Color = p.get("edge", col.lerp(Color(0.8, 0.77, 0.72), 0.2))
 	# The skin is cut twice along the outline: at f = 0 (the edge) and at
 	# f = -bw (where the chamfer starts). Both cuts put new corners exactly
 	# on the line, so the edge and the chamfer crease are clean curves, not
@@ -225,13 +225,69 @@ static func _plate(w: Dictionary, p: Dictionary, st: Dictionary) -> void:
 			band.append(b[1])
 	if core.is_empty() and band.is_empty():
 		return
+	# Panel seams: thin grooves cut along extra lines g(p) = 0 (each its
+	# own SDF), split exactly like the outline so the line is crisp.
+	var groove := []
+	var sw: float = p.get("seam_w", 0.0017)
+	var seams: Array = p.get("seams", [])
+	for si in seams.size():
+		var g: Callable = seams[si]
+		var gv := {}
+		var gval := func(id: int) -> float:
+			if not gv.has(id):
+				gv[id] = float(g.call(P[id]))
+			return gv[id]
+		var gsplit := func(poly: Array, lv: float, code: int) -> Array:
+			var lo := []
+			var hi := []
+			for e in poly.size():
+				var u: Array = poly[e]
+				var v: Array = poly[(e + 1) % poly.size()]
+				var gu: float = gval.call(u[0])
+				var gw: float = gval.call(v[0])
+				if gu < lv:
+					lo.append(u)
+				else:
+					hi.append(u)
+				if (gu < lv) != (gw < lv):
+					var key := Vector3i(mini(u[0], v[0]), maxi(u[0], v[0]), code)
+					if not cuts.has(key):
+						var k := (gu - lv) / (gu - gw)
+						cuts[key] = P.size()
+						P.append(P[u[0]].lerp(P[v[0]], k))
+						N.append(N[u[0]].lerp(N[v[0]], k).normalized())
+						S.append(S[u[0]] if k < 0.5 else S[v[0]])
+						F.append(lerpf(F[u[0]], F[v[0]], k))
+						gv[cuts[key]] = lv
+					var c := [cuts[key], 0.0, -1, -1]
+					lo.append(c)
+					hi.append(c)
+			return [lo, hi]
+		var code_a := -1000 - si * 2
+		var code_b := -1001 - si * 2
+		var nc := []
+		var nb := []
+		for group in [[core, nc], [band, nb]]:
+			for poly in group[0]:
+				var a: Array = gsplit.call(poly, -sw, code_a)
+				if a[0].size() >= 3:
+					group[1].append(a[0])
+				if a[1].size() >= 3:
+					var b: Array = gsplit.call(a[1], sw, code_b)
+					if b[0].size() >= 3:
+						groove.append(b[0])
+					if b[1].size() >= 3:
+						group[1].append(b[1])
+		core = nc
+		band = nb
 	var sel := PackedInt32Array()
 	var is_band := PackedByteArray()
-	for group in [core, band]:
+	for gi in 3:
+		var group: Array = [core, band, groove][gi]
 		for poly in group:
 			for e in range(1, poly.size() - 1):
 				sel.append_array([poly[0][0], poly[e][0], poly[e + 1][0]])
-				is_band.append(1 if group == band else 0)
+				is_band.append(gi)
 	# Edges used by one triangle only are the plate's outline.
 	var ecount := {}
 	var nbr := {}
@@ -279,7 +335,7 @@ static func _plate(w: Dictionary, p: Dictionary, st: Dictionary) -> void:
 	# the crease to the face stays sharp and the edge catches the light.
 	var bn := {}
 	for k in range(0, sel.size(), 3):
-		if is_band[k / 3] == 0:
+		if is_band[k / 3] != 1:
 			continue
 		var fn := (op[sel[k + 2]] - op[sel[k]]).cross(op[sel[k + 1]] - op[sel[k]])
 		if fn.dot(on[sel[k]]) < 0.0:
@@ -299,8 +355,11 @@ static func _plate(w: Dictionary, p: Dictionary, st: Dictionary) -> void:
 		# edge). Saves about a third of the armour's triangles.
 		if is_band[k / 3] == 0:
 			idx.append_array([outer[a], outer[b], outer[c]])
-		else:
+		elif is_band[k / 3] == 1:
 			idx.append_array([band_v[a], band_v[b], band_v[c]])
+		else:
+			var gc := col.darkened(0.5).lerp(rim, 0.3)
+			idx.append_array([_vert(w, st, S[a], op[a] - on[a] * 0.0022, on[a], gc), _vert(w, st, S[b], op[b] - on[b] * 0.0022, on[b], gc), _vert(w, st, S[c], op[c] - on[c] * 0.0022, on[c], gc)])
 	# Rim walls along the outline, with their own flat normals and colour.
 	for k in range(0, sel.size(), 3):
 		for e in 3:
@@ -318,6 +377,35 @@ static func _plate(w: Dictionary, p: Dictionary, st: Dictionary) -> void:
 			var r2 := _vert(w, st, S[b], ib, side, rim)
 			var r3 := _vert(w, st, S[a], ia, side, rim)
 			idx.append_array([r0, r2, r1, r0, r3, r2])
+	# Bolts / rivets / buckles: small hex studs on the outer face.
+	var bolt_col: Color = p.get("bolt_col", col.darkened(0.25).lerp(Color(0.62, 0.62, 0.6), 0.35))
+	var bolt_r: float = p.get("bolt_r", 0.0065)
+	for bp in p.get("bolts", []):
+		var best := -1
+		var bd := INF
+		for i in nbr:
+			var q: Vector3 = P[i]
+			# z = +-1: (x, y) on the front / back face; else a 3D point.
+			var d := Vector2(q.x - bp.x, q.y - bp.y).length_squared() if absf(bp.z) >= 0.5 and signf(q.z) == signf(bp.z) else (INF if absf(bp.z) >= 0.5 else q.distance_squared_to(bp))
+			if d < bd:
+				bd = d
+				best = i
+		if best < 0 or bd > 0.0009:
+			continue
+		var n: Vector3 = on[best]
+		var o: Vector3 = op[best] - n * 0.001
+		var tx := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+		var ty := n.cross(tx)
+		var top := _vert(w, st, S[best], o + n * bolt_r * 0.6, n, bolt_col.lightened(0.15))
+		var ring := []
+		for k in 6:
+			var ang := TAU * k / 6.0
+			var d := (tx * cos(ang) + ty * sin(ang))
+			ring.append([_vert(w, st, S[best], o + d * bolt_r, d, bolt_col), _vert(w, st, S[best], o + d * bolt_r * 0.8 + n * bolt_r * 0.5, (d + n).normalized(), bolt_col)])
+		for k in 6:
+			var r0: Array = ring[k]
+			var r1: Array = ring[(k + 1) % 6]
+			idx.append_array([r0[0], r1[0], r1[1], r0[0], r1[1], r0[1], top, r0[1], r1[1]])
 	st["i"] = idx
 
 

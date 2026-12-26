@@ -2344,6 +2344,8 @@ func _build_gun_mesh() -> void:
 ## grade into a tier (survivor -> regular -> special ops -> exo-suit ->
 ## prototype) and dresses the body for it. Debug "-- herotier=N" forces one.
 func _build_armor() -> void:
+	if hero3d.has_meta("concept"):
+		return  # debug concept suit: keep it (a re-dress put the old kit back)
 	for n in _armor_nodes:
 		n.queue_free()
 	_armor_nodes.clear()
@@ -2363,6 +2365,13 @@ func _build_armor() -> void:
 	if _look == null:
 		_look = HeroLook.new(hero3d, HERO_HEIGHT)
 		hero3d.add_child(_look)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("concept="):
+			# Concept suits replace every worn piece: no HeroLook kit.
+			t = 0
+			slots = {}
+			for slot in HeroLook.SLOTS:
+				slots[slot] = -1
 	_look.apply(t, slots)
 	# Debug "-- concept=a cgrade=2": a redesign concept suit, for battle shots.
 	for a in OS.get_cmdline_user_args():
@@ -2372,7 +2381,20 @@ func _build_armor() -> void:
 			for b in OS.get_cmdline_user_args():
 				if b.begins_with("cgrade="):
 					cg = int(b.substr(7))
+			var olds := {}
+			for n in hero3d.find_children("*", "MeshInstance3D", true, false):
+				olds[n] = (n as MeshInstance3D).mesh
 			ArmorConcepts.dress(hero3d, a.substr(8), cg)
+			var dressed: Mesh = null
+			for n in olds:
+				if (n as MeshInstance3D).mesh != olds[n]:
+					dressed = (n as MeshInstance3D).mesh
+			# Other copies of the old body (e.g. a second pass) go.
+			for n in olds:
+				var mi := n as MeshInstance3D
+				if mi.mesh == olds[n] and mi.mesh and mi.mesh.get_surface_count() >= 2:
+					print("CONCEPT hide ", mi.get_path())
+					mi.visible = false
 	if _hero_ring:
 		_hero_ring.queue_free()
 	_hero_ring = _look.make_ring()

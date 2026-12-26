@@ -69,6 +69,9 @@ static func _kind0(b: AABB) -> String:
 		return "knee"
 	if b.position.y > 1.53:
 		return "face"
+	# The collar and shoulder straps of the old kit: the new torso has a neck.
+	if b.position.y > 1.4 and b.position.y < 1.45 and b.size.x > 0.25:
+		return "drop"
 	return "keep"
 
 
@@ -204,8 +207,8 @@ static func prepare(src: ArrayMesh) -> Dictionary:
 ## rounded rectangle (superellipse) fitted to the vest's width and depth.
 static func _torso(fit: PackedVector3Array, np: PackedVector3Array, nbn: PackedInt32Array, nw: PackedFloat32Array, nb: int) -> ArrayMesh:
 	var y0 := 1.0
-	var y1 := 1.53
-	var rings := 26
+	var y1 := 1.6
+	var rings := 31
 	var seg := 28
 	var prof := []
 	for r in rings:
@@ -239,9 +242,11 @@ static func _torso(fit: PackedVector3Array, np: PackedVector3Array, nbn: PackedI
 	for r in rings:
 		var pr: Array = prof[r]
 		var top := smoothstep(1.44, 1.53, pr[0])
-		var hx: float = lerpf(pr[1] - 0.015, 0.12, top)
+		var neck := smoothstep(1.52, 1.575, pr[0])
+		var hx: float = lerpf(lerpf(pr[1] - 0.015, 0.12, top), 0.062, neck)
 		var zc: float = (pr[2] + pr[3]) * 0.5
-		var hz: float = lerpf((pr[2] - pr[3]) * 0.5 - 0.015, 0.075, top)
+		var hz: float = lerpf(lerpf((pr[2] - pr[3]) * 0.5 - 0.015, 0.075, top), 0.062, neck)
+		zc = lerpf(zc, 0.005, neck)
 		for s in seg:
 			var a := TAU * s / seg
 			var ca := cos(a)
