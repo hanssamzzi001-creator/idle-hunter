@@ -67,6 +67,10 @@ func take_damage(amount: float) -> void:
 		return
 	hp = maxf(hp - amount, 0.0)
 	_shake = 1.0
+	if hp > 0.0:
+		var sfx := get_node_or_null("/root/Sfx")
+		if sfx:
+			sfx.play("shield_hit")
 	if hp <= 0.0:
 		broken = true
 		_rebuild_timer = Balance.WALL_REBUILD_SEC

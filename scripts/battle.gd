@@ -1078,6 +1078,7 @@ var _wall_popup_at := -10.0
 
 
 func _on_wall_broke(w: Wall) -> void:
+	Sfx.play("shield_break")
 	if siege_on and not _wall_standing():
 		announce("실드 붕괴!", Color("ff5a60"))
 	_shake = 10.0
@@ -2212,6 +2213,7 @@ func _process_turret(delta: float) -> void:
 		if tu.timer >= Balance.TURRET_INTERVAL:
 			tu.timer = 0.0
 			tu.kick()
+			Sfx.play("drone_shot")
 			var dmg := _hero_dps() * Balance.turret_ratio(tu.level) * Balance.TURRET_INTERVAL * Balance.drone_fire_share(GameState.formation, tu.level)
 			Bullet.fire(_fx_layer, view.turret_muzzle(tu) if view else tu.muzzle(), aim, _on_bullet_hit.bind(z, dmg, false, false))
 

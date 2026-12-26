@@ -404,6 +404,7 @@ func level_item(id: int) -> bool:
 	scrap -= need
 	it["level"] = int(it["level"]) + 1
 	bump("upgrades", false)
+	_sound("upgrade")
 	_sync_equip()
 	_check_retry()
 	changed.emit()
@@ -484,6 +485,7 @@ func merge(base_id: int, mats: Array) -> Dictionary:
 	_sync_equip()
 	_check_retry()
 	changed.emit()
+	_sound("merge")
 	return {"item": base, "from": g - 1, "refund": refund, "new_line": new_line}
 
 
@@ -1075,6 +1077,7 @@ func upgrade_defense(key: String) -> bool:
 		return false
 	gold -= cost
 	defenses[key] = int(defenses[key]) + 1
+	_sound("upgrade")
 	if retry_power > 0.0:
 		auto_boss = true
 		retry_power = 0.0
@@ -1140,6 +1143,7 @@ func upgrade_part(id: int, slot: String) -> bool:
 		it["parts"] = _no_parts()
 	it["parts"][slot] = lv + 1
 	bump("upgrades", false)
+	_sound("upgrade")
 	_sync_equip()
 	_check_retry()
 	changed.emit()
@@ -1682,3 +1686,12 @@ func do_rebirth() -> bool:
 	rebirthed.emit()
 	save_game()
 	return true
+
+
+## A menu sound (강화, 합성). Found by path: tests load this without the
+## Sfx autoload.
+func _sound(key: String) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sfx := tree.root.get_node_or_null("Sfx") if tree else null
+	if sfx:
+		sfx.play(key)
