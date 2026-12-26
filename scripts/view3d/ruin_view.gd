@@ -6,7 +6,8 @@ extends RefCounted
 ##    paving into the base;
 ##  - walls, plates, heaps, cars, beams: flat-shaded batches by texture;
 ##  - props: one mesh, all models share one texture (assets/ruin/props.*);
-##  - chunks and leaves: multimeshes.
+##  - chunks and leaves: multimeshes;
+##  - litter: flat pictures of small things (assets/ruin/litter.png).
 ##
 ## Textures and props: Poly Haven (CC0), see assets/ruin/LICENSES.md.
 
@@ -24,6 +25,9 @@ var noise := FastNoiseLite.new()
 var _batch := {}
 var _chunks: Array = []
 var _shade: Array = []  # soft dark patches: [point, size, yaw, strength]
+var _foot: Array = []  # the dark seam along a wall: [left rim, right rim]
+var _litter: Array = []  # flat pictures: [cell of the sheet, point, size, yaw, plate it lies on]
+var lit := RandomNumberGenerator.new()  # its own, so litter moves nothing else
 static var _models := {}
 static var _leaf: ImageTexture
 static var _shader: Shader
@@ -35,6 +39,7 @@ func _init(view: BattleView3D) -> void:
 	pm = v._px_m()
 	spec = RuinMap.spec
 	rng.seed = hash([spec["card"]["salt"], spec["card"]["shape"]])
+	lit.seed = rng.seed + 1
 	noise.frequency = 0.02
 	noise.seed = rng.randi() % 1000
 
@@ -61,8 +66,10 @@ func build() -> void:
 		_drum(d["c"])
 	_props()
 	_trees()
+	_strew()
 	_commit()
 	_scatter_chunks()
+	_litter_mesh()
 	_shades()
 
 
@@ -121,7 +128,20 @@ func _quad(s: SurfaceTool, p: Array, u: Array, col: Color) -> void:
 	_tri(s, p[0], p[2], p[3], u[0], u[2], u[3], col)
 
 
-## A box (no underside) into the batch of `t`.
+## A quad with its first two corners in one colour and the others in another.
+func _grad(s: SurfaceTool, p: Array, u: Array, foot: Color, head: Color) -> void:
+	var n: Vector3 = (p[2] - p[0]).cross(p[1] - p[0])
+	if n.length_squared() < 1e-12:
+		return
+	n = n.normalized()
+	for i in [0, 1, 2, 0, 2, 3]:
+		s.set_normal(n)
+		s.set_color(foot if i < 2 else head)
+		s.set_uv(u[i])
+		s.add_vertex(p[i])
+
+
+## A box (no underside) into the batch of `t` ("name|flat": without shadow).
 func _box(t: String, sz: Vector3, tf: Transform3D, col: Color, tile := 1.8) -> void:
 	var s := _st(t)
 	var h := sz / 2.0
@@ -270,15 +290,44 @@ func _floor(f: Dictionary, n_th: int) -> void:
 	if ix.is_empty():
 		pts = src
 		ix = Geometry2D.triangulate_polygon(pts)
-	var s := _st(f["tex"], true)
 	var y := 0.004 + 0.0015 * n_th
-	var tile := 2.4
 	var col := Color(f["col"])
+	# The bare screed the covering has come off shows round it.
+	var bare := PackedVector2Array()
+	var mid := Vector2.ZERO
+	for p in pts:
+		mid += p / pts.size()
+	for p in pts:
+		bare.append(p + (p - mid).normalized() * (13.0 + 16.0 * noise.get_noise_2d(p.x * 5.0 + 90.0, p.y * 5.0)))
+	_plate(bare, "dirty_concrete", Color("948c82"), y - 0.0008, 2.9, f["a"])
+	_plate(pts, f["tex"], col, y, 2.4, f["a"], ix)
+	# Pieces of the covering lying loose beside the edge.
+	var s := _st(f["tex"], true)
+	for i in range(0, pts.size(), 2):
+		if lit.randf() < 0.45:
+			continue
+		var c := pts[i] + (pts[i] - mid).normalized() * lit.randf_range(-6.0, 40.0)
+		var z := Vector2(lit.randf_range(6.0, 13.0), lit.randf_range(5.0, 9.0))
+		var t := lit.randf() * TAU
+		var q: Array = []
+		var u: Array = []
+		var o := Vector2(lit.randf(), lit.randf())
+		for k in [Vector2(-1, -1), Vector2(1, -0.8), Vector2(0.8, 1), Vector2(-1, 0.7)]:
+			q.append(g(c + (k * z).rotated(t), 0.013 + 0.012 * lit.randf()))
+			u.append(o + k * z * pm / 2.4)
+		_quad(s, q, u, col.darkened(lit.randf_range(-0.1, 0.25)))
+
+
+## A flat piece of `t` with the outline `pts`.
+func _plate(pts: PackedVector2Array, t: String, col: Color, y: float, tile: float, a: float, ix := PackedInt32Array()) -> void:
+	if ix.is_empty():
+		ix = Geometry2D.triangulate_polygon(pts)
+	var s := _st(t, true)
 	for i in range(0, ix.size(), 3):
 		var p := [g(pts[ix[i]], y), g(pts[ix[i + 1]], y), g(pts[ix[i + 2]], y)]
 		var u: Array = []
 		for q in p:
-			u.append(Vector2(q.x, q.z).rotated(-float(f["a"])) / tile)
+			u.append(Vector2(q.x, q.z).rotated(-a) / tile)
 		if (p[2] - p[0]).cross(p[1] - p[0]).y < 0.0:
 			_tri(s, p[0], p[2], p[1], u[0], u[2], u[1], col)
 		else:
@@ -309,6 +358,7 @@ func _spills() -> void:
 	m.shader = load("res://assets/shaders/ruin_spill.gdshader")
 	m.set_shader_parameter("tex", tex("concrete_debris"))
 	m.set_shader_parameter("c_rub", _grit().lightened(0.04))
+	m.render_priority = -2
 	_add(s.commit(), m, false)
 
 
@@ -343,32 +393,45 @@ func _buried(p: Vector2) -> bool:
 
 # --- Walls --------------------------------------------------------------------------------------
 
+## How high one course of bricks is.
+const COURSE := 0.07
+
+
+## A wall broken off at the top, built of short upright pieces: bricks break
+## off course by course, concrete in slanting bites that show the coarse core
+## between two coats of plaster and the bars inside.
 func _wall(w: Dictionary) -> void:
 	var src: PackedVector2Array = w["pts"]
 	var look: Array = RuinMap.KINDS[spec["card"]["kind"]][2] if w["outer"] else ["plaster", "b4a894"]
 	var brick: bool = look[0] == "brick"
+	var step := 13.0
 	var pts := PackedVector2Array()
 	for i in src.size() - 1:
-		var n := maxi(1, int(src[i].distance_to(src[i + 1]) / 20.0))
+		var n := maxi(1, int(src[i].distance_to(src[i + 1]) / step))
 		for k in n:
 			pts.append(src[i].lerp(src[i + 1], float(k) / n))
 	pts.append(src[src.size() - 1])
 	var N := pts.size()
 	var H: float = w["h"]
-	var hs := PackedFloat32Array()
-	var shift := rng.randf() * 7.0
-	for i in N:
+	var hs := PackedFloat32Array()  # of the piece from i to i + 1
+	var gap := PackedByteArray()  # a window opening
+	var shift := rng.randf() * 11.0
+	for i in N - 1:
 		# Highest in the middle of a run, crumbling to both ends; window
 		# openings along an outer wall.
-		var e := minf(float(i), float(N - 1 - i)) * 20.0
-		var h := H * clampf(0.25 + e / 130.0, 0.0, 1.0)
-		h *= 0.8 + 0.35 * noise.get_noise_2d(pts[i].x * 1.6, pts[i].y * 1.6) + rng.randf_range(-0.07, 0.07)
-		if w["outer"] and N > 12 and fposmod(i + shift, 7.0) < 2.6:
-			h = minf(h, H * 0.4)
-		hs.append(clampf(h, 0.1, H))
+		var e := minf(i + 0.5, N - 1.5 - i) * step
+		var h := H * clampf(0.2 + e / 130.0, 0.0, 1.0)
+		h *= 0.8 + 0.35 * noise.get_noise_2d(pts[i].x * 1.6, pts[i].y * 1.6) + rng.randf_range(-0.1, 0.1)
+		var open: bool = w["outer"] and N > 18 and e > 40.0 and fposmod(i + shift, 11.0) < 4.0
+		if open:
+			h = H * 0.4
+		h = clampf(h, 0.1, H)
+		hs.append(snappedf(h, COURSE) if brick else h)
+		gap.append(1 if open else 0)
 	var th := 16.0 if w["outer"] else 11.0
 	var L := PackedVector2Array()
 	var R := PackedVector2Array()
+	var foot := [PackedVector2Array(), PackedVector2Array()]
 	for i in N:
 		var d0 := (pts[i] - pts[maxi(i - 1, 0)]).normalized()
 		var d1 := (pts[mini(i + 1, N - 1)] - pts[i]).normalized()
@@ -377,33 +440,104 @@ func _wall(w: Dictionary) -> void:
 		if i == N - 1:
 			d1 = d0
 		var t := (d0 + d1).normalized()
-		var o := t.orthogonal() * th / 2.0 / maxf(0.5, t.dot(d0)) * rng.randf_range(0.9, 1.1)
-		L.append(pts[i] + o)
-		R.append(pts[i] - o)
-	var side := _st({"brick": "broken_brick_wall", "stone": "broken_wall"}.get(look[0], "dirty_concrete"))
-	var top := _st("dirty_concrete")
+		var o := t.orthogonal() * th / 2.0 / maxf(0.5, t.dot(d0))
+		L.append(pts[i] + o * rng.randf_range(0.94, 1.06))
+		R.append(pts[i] - o * rng.randf_range(0.94, 1.06))
+		foot[0].append(pts[i] + o * (1.0 + 44.0 / th))
+		foot[1].append(pts[i] - o * (1.0 + 44.0 / th))
+	_foot.append(foot)
+	var side := _st({"brick": "red_brick_plaster_patch_02", "stone": "broken_wall"}.get(look[0], "rebar_reinforced_concrete"))
+	var core := _st("concrete_debris", true)
 	var col := Color(look[1])
-	var cap := Color("a08a7c") if brick else Color(look[1]).lerp(Color("8c8478"), 0.6)
-	var len := 0.0
+	var inner := col.lerp(Color("cfc6b6"), 0.45)
+	var dark := Color("6a625a")
+	var cap := col.darkened(0.12) if brick else Color(look[1]).lerp(Color("a89e90"), 0.75)
+	var len := rng.randf() * 3.0
+	var was := hs[0]
 	for i in N - 1:
 		var l2 := len + pts[i].distance_to(pts[i + 1]) * pm
+		var h0 := hs[i]
+		var h1 := hs[i]
+		if not brick and not gap[i] and i < N - 2 and not gap[i + 1] and lit.randf() < 0.86:
+			# Slanting bites with a sharp break now and then.
+			h1 = hs[i + 1]
+		# The pictures are drawn tall, for walls are seen from steeply above.
 		for sd in [L, R]:
-			_quad(side, [g(sd[i]), g(sd[i + 1]), g(sd[i + 1], hs[i + 1]), g(sd[i], hs[i])], [Vector2(len, 0) / 1.6, Vector2(l2, 0) / 1.6, Vector2(l2, -hs[i + 1]) / 1.6, Vector2(len, -hs[i]) / 1.6], col)
-		_quad(top, [g(L[i], hs[i]), g(L[i + 1], hs[i + 1]), g(R[i + 1], hs[i + 1]), g(R[i], hs[i])], [Vector2(len, 0), Vector2(l2, 0), Vector2(l2, 0.12), Vector2(len, 0.12)], cap)
+			var c: Color = col if sd == L else inner
+			_grad(side, [g(sd[i]), g(sd[i + 1]), g(sd[i + 1], h1), g(sd[i], h0)], [Vector2(len, 0) / 1.6, Vector2(l2, 0) / 1.6, Vector2(l2 / 1.6, -h1 / 3.4), Vector2(len / 1.6, -h0 / 3.4)], c * dark, c)
+		if brick:
+			# The top course seen from above: two bricks side by side.
+			_quad(side, [g(L[i], h0), g(L[i + 1], h1), g(R[i + 1], h1), g(R[i], h0)], [Vector2(len, 0.0) / 1.6, Vector2(l2, 0.0) / 1.6, Vector2(l2, 0.2) / 1.6, Vector2(len, 0.2) / 1.6], cap.darkened(rng.randf() * 0.2))
+		else:
+			var a := [L[i], L[i].lerp(R[i], 0.17), L[i].lerp(R[i], 0.83), R[i]]
+			var b := [L[i + 1], L[i + 1].lerp(R[i + 1], 0.17), L[i + 1].lerp(R[i + 1], 0.83), R[i + 1]]
+			var sink := 0.0 if gap[i] else 0.022
+			for k in 3:
+				var y0 := h0 - (sink if k == 1 else 0.0)
+				var y1 := h1 - (sink if k == 1 else 0.0)
+				_quad(core if k == 1 else side, [g(a[k], y0), g(b[k], y1), g(b[k + 1], y1), g(a[k + 1], y0)], [Vector2(len, 0.02 + k * 0.05), Vector2(l2, 0.02 + k * 0.05), Vector2(l2, 0.12 + k * 0.05), Vector2(len, 0.12 + k * 0.05)], cap if k == 1 else (col if k == 0 else inner).lightened(0.15))
+		# The broken face between two pieces.
+		if i > 0 and absf(h0 - was) > 0.005:
+			var lo := minf(h0, was) - 0.03
+			var hi := maxf(h0, was)
+			_quad(side if brick else core, [g(L[i], lo), g(R[i], lo), g(R[i], hi), g(L[i], hi)], [Vector2(len, 0), Vector2(len + 0.12, 0), Vector2(len + 0.12, lo - hi), Vector2(len, lo - hi)], cap.darkened(0.25))
 		len = l2
+		was = h1
 	for i in [0, N - 1]:
-		_quad(side, [g(L[i]), g(R[i]), g(R[i], hs[i]), g(L[i], hs[i])], [Vector2(0, 0), Vector2(0.12, 0), Vector2(0.12, -hs[i] / 1.6), Vector2(0, -hs[i] / 1.6)], col)
-	for i in range(0, N, 2):
+		var h := hs[mini(i, N - 2)]
+		_grad(side if brick else core, [g(L[i]), g(R[i]), g(R[i], h), g(L[i], h)], [Vector2(0, 0), Vector2(0.12, 0), Vector2(0.12, -h / 1.6), Vector2(0, -h / 1.6)], cap * dark, cap)
+	_wall_bits(pts, hs, gap, brick, th, H)
+	for i in range(0, N - 1, 3):
 		if rng.randf() < 0.2 + (1.0 - hs[i] / H) * 0.6:
 			var o := (pts[mini(i + 1, N - 1)] - pts[maxi(i - 1, 0)]).normalized().orthogonal()
-			_chunks.append([pts[i] + o * rng.randf_range(-36, 36), rng.randf_range(0.09, 0.26), 0.0, brick and rng.randf() < 0.6])
+			_chunks.append([pts[i] + o * rng.randf_range(-36, 36), rng.randf_range(0.09, 0.26), 0.0, 2 if brick and rng.randf() < 0.7 else 0])
+
+
+## Loose bricks and bent bars on a broken top, sills and what is left of the
+## frames in the windows, and litter at the foot.
+func _wall_bits(pts: PackedVector2Array, hs: PackedFloat32Array, gap: PackedByteArray, brick: bool, th: float, H: float) -> void:
+	var N := pts.size()
+	var i := 0
+	while i < N - 1:
+		var d := pts[i + 1] - pts[i]
+		var b := turn(d.angle())
+		if gap[i]:
+			var j := i
+			while j < N - 1 and gap[j]:
+				j += 1
+			var a := pts[i]
+			var e := pts[j]
+			var m := (a + e) / 2.0
+			var y := hs[i]
+			var fb := turn((e - a).angle())
+			var l := a.distance_to(e) * pm
+			_box("dirty_concrete", Vector3(l, 0.035, (th + 7.0) * pm), Transform3D(fb, g(m, y + 0.017)), Color("cfc8bc"))
+			var wood := Color("d8d2c4") if not brick else Color("8c7a68")
+			for k in [0.04, 0.5, 0.96]:
+				var up := lit.randf_range(0.05, H * 0.5) * (0.6 if k == 0.5 else 1.0)
+				_box("wood_planks_dirt|flat", Vector3(0.035, up, 0.035), Transform3D(fb * Basis(Vector3.BACK, lit.randf_range(-0.12, 0.12)), g(a.lerp(e, k), y + 0.03 + up / 2.0)), wood)
+			_box("wood_planks_dirt|flat", Vector3(l * 0.94, 0.03, 0.035), Transform3D(fb, g(m, y + 0.05)), wood)
+			var o := (e - a).normalized().orthogonal() * (1.0 if lit.randf() < 0.5 else -1.0)
+			_litter.append([GLASS, m + o * lit.randf_range(34.0, 52.0), lit.randf_range(70.0, 105.0), lit.randf() * TAU])
+			i = j
+			continue
+		if brick and lit.randf() < 0.3:
+			_chunks.append([pts[i].lerp(pts[i + 1], 0.5), 0.13, hs[i], 2])
+		elif not brick and lit.randf() < 0.16:
+			for k in 2:
+				var up := lit.randf_range(0.08, 0.24)
+				_box("|flat", Vector3(0.018, up, 0.018), Transform3D(b * Basis(Vector3.RIGHT, lit.randf_range(-0.5, 0.5)) * Basis(Vector3.BACK, lit.randf_range(-0.5, 0.5)), g(pts[i].lerp(pts[i + 1], k * 0.8), hs[i] + up * 0.42)), Color("6e4632"))
+		if lit.randf() < 0.13:
+			var o := d.normalized().orthogonal() * (1.0 if lit.randf() < 0.5 else -1.0)
+			_litter.append([(BRICKS if lit.randf() < 0.5 else FEW) if brick else (LUMPS if lit.randf() < 0.45 else SHARDS), pts[i] + o * lit.randf_range(26.0, 50.0), lit.randf_range(70.0, 105.0), lit.randf() * TAU])
+		i += 1
 
 
 # --- Rubble -----------------------------------------------------------------------------------------
 
 func _heap(h: Dictionary) -> void:
-	var s := _st("concrete_debris")
-	var seg := 18
+	var s := _st("rubble")
+	var seg := 20
 	var rings := 5
 	var P: Array = []
 	var c: Vector2 = h["c"]
@@ -419,19 +553,42 @@ func _heap(h: Dictionary) -> void:
 			row.append(g(q, maxf(y, 0.0) if r < rings else -0.03))
 		P.append(row)
 	var col := Color("5c5852") if spec["site"] == "under" and not Rect2(Vector2.ZERO, spec["size"]).grow(-60.0).has_point(c) else Color("b8aea0")
+	# Smooth over the facets, so the painted rubble makes the shape.
+	var nor: Array = []
+	for r in rings + 1:
+		var row: Array = []
+		for k in seg:
+			var a: Vector3 = P[mini(r + 1, rings)][k] - P[maxi(r - 1, 0)][k]
+			var b: Vector3 = P[r][(k + 1) % seg] - P[r][(k + seg - 1) % seg]
+			var n := b.cross(a)
+			row.append(Vector3.UP if r == 0 or n.length_squared() < 1e-12 else (n if n.y > 0.0 else -n).normalized())
+		nor.append(row)
 	for r in rings:
 		for k in seg:
 			var k2 := (k + 1) % seg
-			var q := [P[r][k], P[r + 1][k], P[r + 1][k2], P[r][k2]]
-			var u: Array = []
-			for t in q:
-				u.append(Vector2(t.x + t.y * 0.4, t.z + t.y * 0.6) / 1.9)
-			_quad(s, q, u, col)
+			for q in [[r, k], [r + 1, k], [r + 1, k2], [r, k], [r + 1, k2], [r, k2]]:
+				var t: Vector3 = P[q[0]][q[1]]
+				s.set_normal(nor[q[0]][q[1]])
+				s.set_color(col.darkened(0.22 * q[0] / rings))
+				s.set_uv(Vector2(t.x, t.z) / 1.7)
+				s.add_vertex(t)
 	var brick: bool = RuinMap.KINDS[spec["card"]["kind"]][2][0] == "brick"
 	for i in int(r2.length() / 6.5):
 		var a := rng.randf() * TAU
 		var f := sqrt(rng.randf()) * 1.15
-		_chunks.append([c + (Vector2.from_angle(a) * f * r2).rotated(h["a"]), rng.randf_range(0.12, 0.42) * (1.2 - f * 0.5), h["h"] * maxf(0.0, 1.0 - f * f) * 0.8, rng.randf() < (0.35 if brick else 0.06)])
+		_chunks.append([c + (Vector2.from_angle(a) * f * r2).rotated(h["a"]), rng.randf_range(0.12, 0.42) * (1.2 - f * 0.5), h["h"] * maxf(0.0, 1.0 - f * f) * 0.8, _piece(brick)])
+	for i in 3:
+		var a := lit.randf() * TAU
+		_litter.append([(BRICKS if brick else (LUMPS if i == 0 else SHARDS)) if i < 2 else BOARDS, c + (Vector2.from_angle(a) * r2 * 1.08).rotated(h["a"]), lit.randf_range(85.0, 120.0), lit.randf() * TAU])
+
+
+## What a lump in a heap is: 0 concrete, 1 red concrete, 2 a brick, 3 a board,
+## 4 a bar.
+func _piece(brick: bool) -> int:
+	var r := rng.randf()
+	if r < (0.42 if brick else 0.06):
+		return 2
+	return 3 if r > 0.93 else (4 if r > 0.86 and not brick else 0)
 
 
 ## An upper floor that came down: a plate with a torn edge and its bars.
@@ -457,7 +614,7 @@ func _slab(d: Dictionary) -> void:
 		for j in 3:
 			var q := pts[ix[i + j]]
 			p.append(o + b * Vector3(q.x, th, q.y))
-			u.append(q / 1.9 + d["c"] * 0.01)
+			u.append(q / 1.7 + d["c"] * 0.01)
 		_tri(s, p[0], p[1], p[2], u[0], u[1], u[2], col)
 	for i in pts.size():
 		var p := pts[i]
@@ -465,6 +622,14 @@ func _slab(d: Dictionary) -> void:
 		var u0 := (p.x + p.y) / 1.7
 		var u1 := (q.x + q.y) / 1.7
 		_quad(_st("dirty_concrete"), [o + b * Vector3(p.x, th, p.y), o + b * Vector3(q.x, th, q.y), o + b * Vector3(q.x, -0.25, q.y), o + b * Vector3(p.x, -0.25, p.y)], [Vector2(u0, 0), Vector2(u1, 0), Vector2(u1, 0.2), Vector2(u0, 0.2)], Color("a89e90"))
+	if not frame:
+		# It cracked as it fell, and rubble landed on it.
+		var brick: bool = RuinMap.KINDS[spec["card"]["kind"]][2][0] == "brick"
+		for i in maxi(3, int(sz.x * sz.y / 0.9)):
+			var q := Vector2(lit.randf_range(-0.31, 0.31), lit.randf_range(-0.31, 0.31)) * sz
+			var what: int = CRACK if i % 2 == 0 else (FEW if brick else SHARDS)
+			var z := minf(minf(sz.x, sz.y) * 0.36, lit.randf_range(0.75, 1.5) if what == CRACK else lit.randf_range(0.7, 1.0)) / pm
+			_litter.append([what, d["c"], z, lit.randf() * TAU, Transform3D(b, o + b * Vector3(q.x, th + 0.006, q.y))])
 	if frame:
 		# A tower's face, lying on its back: rows of window holes.
 		var nx := maxi(2, int(sz.x / 0.95))
@@ -520,34 +685,56 @@ func _part(p: Vector2) -> int:
 func _scatter_chunks() -> void:
 	var dark := 0.35 if spec["site"] == "under" else 0.0
 	var m := _mat(tex("dirty_concrete"))
-	m.vertex_color_use_as_albedo = true
-	for n in 6:
-		var list := _chunks.filter(func(c: Array) -> bool: return _part(c[0]) == n)
+	# None through a drum.
+	_chunks = _chunks.filter(func(c: Array) -> bool:
+		for d in spec["drums"]:
+			if (d["c"] as Vector2).distance_to(c[0]) < 34.0:
+				return false
+		return true)
+	for n in 9:
+		# Broken lumps, and straight-edged things: bricks, boards, bars.
+		var box := n >= 6
+		var list := _chunks.filter(func(c: Array) -> bool: return (int(c[3]) >= 2) == box and (_part(c[0]) >> 1 == n - 6 if box else _part(c[0]) == n))
 		if list.is_empty():
 			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.mesh = _chunk_mesh(41)
+		mm.mesh = _chunk_mesh(41, 0.03 if box else 0.2)
 		mm.instance_count = list.size()
 		for i in list.size():
 			var c: Array = list[i]
 			var k: float = c[1]
 			var b := Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, rng.randf_range(-0.5, 0.5))
-			mm.set_instance_transform(i, Transform3D(b * Basis.from_scale(Vector3(k * rng.randf_range(0.8, 1.7), k * rng.randf_range(0.7, 1.2), k)), g(c[0], c[2])))
-			mm.set_instance_color(i, (Color("c4bcae") if int(c[3]) == 0 else Color("8c6656")).darkened(dark))
+			var z := Vector3(k * rng.randf_range(0.8, 1.7), k * rng.randf_range(0.7, 1.2), k)
+			var col := Color("c4bcae") if int(c[3]) == 0 else Color("8c6656")
+			match int(c[3]):
+				2:
+					z = Vector3(0.16 if rng.randf() < 0.6 else 0.09, 0.1, 0.078)
+					col = [Color("a8644c"), Color("8c5644"), Color("b88468"), Color("9c6c5c")][rng.randi() % 4]
+				3:
+					z = Vector3(rng.randf_range(0.3, 0.75), 0.035, rng.randf_range(0.05, 0.09))
+					col = Color("a08a70")
+				4:
+					z = Vector3(rng.randf_range(0.3, 0.7), 0.03, 0.02)
+					col = Color("6e4632")
+			mm.set_instance_transform(i, Transform3D(b * Basis.from_scale(z), g(c[0], c[2])))
+			mm.set_instance_color(i, col.darkened(dark + rng.randf() * 0.22))
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
 		mi.material_override = m
+		if box:
+			# Too thin for a shadow anyone would miss.
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(mi)
 
 
-static func _chunk_mesh(sd: int) -> ArrayMesh:
+static func _chunk_mesh(sd: int, rough: float) -> ArrayMesh:
 	var r := RandomNumberGenerator.new()
 	r.seed = sd
 	var c: Array = []
 	for i in 8:
-		c.append(Vector3((i & 1) - 0.5, ((i >> 1) & 1) * 0.55, ((i >> 2) & 1) - 0.5) + Vector3(r.randf_range(-0.2, 0.2), r.randf_range(-0.12, 0.12), r.randf_range(-0.2, 0.2)))
+		c.append(Vector3((i & 1) - 0.5, ((i >> 1) & 1) * 0.55, ((i >> 2) & 1) - 0.5) + Vector3(r.randf_range(-1.0, 1.0), r.randf_range(-0.6, 0.6), r.randf_range(-1.0, 1.0)) * rough)
 	var s := SurfaceTool.new()
 	s.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for f in [[2, 3, 7, 6], [0, 1, 3, 2], [4, 6, 7, 5], [0, 2, 6, 4], [1, 5, 7, 3]]:
@@ -604,6 +791,12 @@ func _props() -> void:
 			s.append_from(mesh, 0, Transform3D(b * Basis(Vector3.RIGHT, PI / 2.0), g(p["p"], 0.06)) * Transform3D(Basis(), Vector3(0, -mesh.get_aabb().size.y / 2.0, 0)))
 		else:
 			s.append_from(mesh, 0, Transform3D(b, g(p["p"])))
+		if p["m"] == "desk":
+			# What was on it when they left.
+			var top := g(p["p"], bb.end.y * K * float(p["s"]) + 0.004)
+			for x in [-0.26, 0.24]:
+				if lit.randf() < 0.8:
+					_litter.append([[PAPERS, PAPERS, BOOKS, TINS][lit.randi() % 4], p["p"], lit.randf_range(46.0, 54.0), lit.randf() * TAU, Transform3D(turn(p["yaw"]), top) * Transform3D(Basis(), Vector3(bb.size.x * K * float(p["s"]) * x, 0, 0))])
 		if float(p["b"]) > 20.0:
 			_shade.append([p["p"], Vector2(p["b"], p["b"]) * 2.7, 0.0, 0.5])
 	var m := _mat(tex("props"))
@@ -648,13 +841,25 @@ func _car(c: Dictionary) -> void:
 		return
 	if burnt:
 		paint = Color("6a5248")
-	var glass := Color("1c2226") if not burnt else Color("120f0d")
+	var glass := Color("2a343a") if not burnt else Color("120f0d")
 	_loft(tf, [[-1.5, 0.46, 0.16, 0.4, 0.8], [-1.42, 0.56, 0.14, 0.5, 0.9], [-0.95, 0.61, 0.12, 0.56, 0.92], [0.55, 0.61, 0.12, 0.56, 0.92], [1.3, 0.58, 0.14, 0.47, 0.88], [1.5, 0.47, 0.17, 0.36, 0.8]], "dirty_concrete", paint)
 	_loft(tf, [[-1.12, 0.5, 0.52, 0.56, 0.95], [-0.72, 0.52, 0.52, 0.82, 0.8], [0.12, 0.52, 0.52, 0.83, 0.8], [0.66, 0.5, 0.5, 0.55, 0.95]], "", glass)
 	_loft(tf, [[-0.7, 0.42, 0.8, 0.86, 0.92], [-0.6, 0.43, 0.8, 0.88, 0.92], [0.02, 0.43, 0.8, 0.885, 0.92], [0.12, 0.42, 0.8, 0.86, 0.92]], "dirty_concrete", paint)
 	for x in [-0.95, 0.95]:
 		for z in [-0.56, 0.56]:
 			_box("", Vector3(0.42, 0.4, 0.15), tf * Transform3D(Basis(), Vector3(x, 0.2, z)), Color("1a1a1a"))
+	# Seams of the bonnet and the boot, mirrors, bumpers.
+	var seam := paint.darkened(0.55)
+	for x in [[0.74, 1.0], [-1.16, 0.9]]:
+		_box("", Vector3(0.022, 0.012, x[1]), tf * Transform3D(Basis(), Vector3(x[0], 0.548, 0)), seam)
+	for z in [-1.0, 1.0]:
+		_box("", Vector3(0.62, 0.012, 0.02), tf * Transform3D(Basis(Vector3.BACK, -0.09), Vector3(1.03, 0.522, z * 0.45)), seam)
+		_box("dirty_concrete", Vector3(0.1, 0.07, 0.13), tf * Transform3D(Basis(), Vector3(0.44, 0.6, z * 0.66)), paint.darkened(0.2))
+	for x in [-1.5, 1.5]:
+		_box("dirty_concrete", Vector3(0.09, 0.12, 1.0), tf * Transform3D(Basis(), Vector3(x, 0.24, 0)), Color("55524e"))
+	# The windscreen, starred by a blow, and glass on the bonnet.
+	_litter.append([GLASS, c["p"], 44.0, lit.randf() * TAU, tf * Transform3D(Basis(Vector3.BACK, -0.48), Vector3(0.42, 0.7, lit.randf_range(-0.2, 0.2)))])
+	_litter.append([GLASS, c["p"], 52.0, lit.randf() * TAU, tf * Transform3D(Basis(Vector3.BACK, -0.09), Vector3(0.98, 0.55, lit.randf_range(-0.15, 0.15)))])
 	if not burnt:
 		for z in [-0.42, 0.42]:
 			_box("", Vector3(0.1, 0.09, 0.2), tf * Transform3D(Basis(), Vector3(1.42, 0.36, z)), Color("d8d4c4"))
@@ -770,11 +975,91 @@ static func _leaf_texture() -> ImageTexture:
 	return _leaf
 
 
+## The pictures on litter.png, by cell.
+enum { BRICKS, FEW, LUMPS, BOARDS, GLASS, PAPERS, BOOKS, TINS, CARD, CHAIR, TWIGS, SHARDS, MANHOLE, CRACK, BURN, LEAVES }
+## What lies about indoors.
+const ROOM := {
+	"home": [CHAIR, BOARDS, CARD, TINS, PAPERS, BOOKS], "apart": [CHAIR, CARD, TINS, PAPERS, BOOKS, LUMPS], "school": [PAPERS, PAPERS, BOOKS, CHAIR, BOOKS],
+	"clinic": [PAPERS, GLASS, CARD, TINS, LUMPS], "office": [PAPERS, PAPERS, CHAIR, CARD, GLASS], "shop": [TINS, CARD, TINS, GLASS, PAPERS],
+	"works": [SHARDS, BOARDS, TINS, SHARDS, CARD], "library": [BOOKS, BOOKS, PAPERS, BOARDS, CHAIR], "police": [PAPERS, SHARDS, GLASS, CHAIR, PAPERS],
+	"hotel": [CHAIR, GLASS, TINS, BOARDS, CARD],
+}
+
+
+## Strews litter where it would end up: goods on the floors, cracks and burns
+## on the road, leaves and twigs under trees.
+func _strew() -> void:
+	var room: Array = ROOM[spec["card"]["kind"]]
+	for f in spec["floors"]:
+		var bb := Rect2(f["pts"][0], Vector2.ZERO)
+		for p in f["pts"]:
+			bb = bb.expand(p)
+		for i in int(bb.get_area() / 24000.0):
+			var p := bb.position + Vector2(lit.randf(), lit.randf()) * bb.size
+			if Geometry2D.is_point_in_polygon(p, f["pts"]):
+				var what: int = room[lit.randi() % room.size()] if lit.randf() < 0.75 else [CRACK, FEW, LUMPS][lit.randi() % 3]
+				_litter.append([what, p, lit.randf_range(68.0, 90.0), lit.randf() * TAU])
+	var sz: Vector2 = spec["size"]
+	var under: bool = spec["site"] == "under"
+	for i in int(sz.x * sz.y / 65000.0):
+		var p := Vector2(lit.randf(), lit.randf()) * sz
+		var what: int = [FEW, LUMPS, BOARDS, CARD, TINS, FEW, SHARDS, PAPERS][lit.randi() % 8] if under or lit.randf() < 0.7 else (LEAVES if lit.randf() < 0.6 else TWIGS)
+		_litter.append([what, p, lit.randf_range(68.0, 95.0), lit.randf() * TAU])
+	for l in spec["lines"]:
+		var pts: PackedVector2Array = l["pts"]
+		for i in pts.size() - 1:
+			if lit.randf() < 0.3 and not _buried(pts[i]):
+				_litter.append([CRACK, pts[i] + Vector2(lit.randf_range(-70, 70), lit.randf_range(-70, 70)), lit.randf_range(120.0, 200.0), lit.randf() * TAU])
+		if l["dash"] and pts.size() > 6:
+			for k in [0.3, 0.7]:
+				var i := int(pts.size() * k)
+				var at := pts[i] + (pts[i + 1] - pts[i]).normalized().orthogonal() * 42.0
+				if not _buried(at):
+					_litter.append([MANHOLE, at, 46.0, lit.randf() * TAU])
+	for c in spec["cars"]:
+		if c["burnt"]:
+			_litter.append([BURN, c["p"], 250.0, lit.randf() * TAU])
+		_litter.append([GLASS, c["p"] + Vector2.from_angle(lit.randf() * TAU) * 62.0, 90.0, lit.randf() * TAU])
+	for d in spec["drums"]:
+		_litter.append([BURN, d["c"], 120.0, lit.randf() * TAU])
+	for t in spec["trees"]:
+		for i in 3:
+			_litter.append([TWIGS if i == 0 else LEAVES, t["p"] + Vector2.from_angle(lit.randf() * TAU) * lit.randf_range(60.0, 130.0) * float(t["s"]), lit.randf_range(90.0, 140.0), lit.randf() * TAU])
+	for b in spec["beams"]:
+		_litter.append([LUMPS, b["c"], 120.0, lit.randf() * TAU])
+
+
+## One mesh per third of the floor, lying just over floors and grit and under
+## everything that stands.
+func _litter_mesh() -> void:
+	var m := _mat(load(DIR + "litter.png"))
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.render_priority = -1
+	var parts := {}
+	for d in _litter:
+		var n := _part(d[1]) >> 1
+		if not parts.has(n):
+			parts[n] = SurfaceTool.new()
+			parts[n].begin(Mesh.PRIMITIVE_TRIANGLES)
+		var o := Vector2(int(d[0]) % 4, int(d[0]) / 4) / 4.0
+		var h: float = d[2] / 2.0
+		# Half of them in mirror image, so they repeat less.
+		var side := -1.0 if lit.randf() < 0.5 and d[0] != MANHOLE else 1.0
+		var p: Array = []
+		var u: Array = []
+		for q in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			var at: Vector2 = ((q as Vector2) * h).rotated(d[3])
+			# On the ground, or on a plate that lies aslant.
+			p.append(g(d[1] + at, 0.0205) if d.size() < 5 else d[4] * Vector3(at.x * pm, 0, at.y * pm))
+			u.append(o + (Vector2(q.x * side, q.y) * 0.49 + Vector2(0.5, 0.5)) / 4.0)
+		_quad(parts[n], p, u, (Color("a89e90") if d[0] == PAPERS or d[0] == CARD else Color("dcd4c8")).darkened(lit.randf() * 0.25))
+	for n in parts:
+		_add(parts[n].commit(), m, false)
+
+
 ## Soft dark patches under heavy things, so they sit on the ground, and the
 ## burn mark of a crater.
 func _shades() -> void:
-	if _shade.is_empty():
-		return
 	var s := SurfaceTool.new()
 	s.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for d in _shade:
@@ -783,6 +1068,10 @@ func _shades() -> void:
 		for q in [Vector2(-h.x, -h.y), Vector2(h.x, -h.y), h, Vector2(-h.x, h.y)]:
 			p.append(g(d[0] + (q as Vector2).rotated(d[2]), 0.02))
 		_quad(s, p, [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)], Color(0, 0, 0, d[3]))
+	# Dirt gathers along the foot of a wall.
+	for f in _foot:
+		for i in f[0].size() - 1:
+			_quad(s, [g(f[0][i], 0.02), g(f[0][i + 1], 0.02), g(f[1][i + 1], 0.02), g(f[1][i], 0.02)], [Vector2(0.5, 0), Vector2(0.5, 0), Vector2(0.5, 1), Vector2(0.5, 1)], Color(0, 0, 0, 0.55))
 	var m := _mat(v._radial_texture())
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
