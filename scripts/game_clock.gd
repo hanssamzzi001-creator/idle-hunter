@@ -17,6 +17,10 @@ extends RefCounted
 const PATH := "user://clock.json"
 ## Saves "last seen" at most this often (seconds of game time).
 const SAVE_EVERY := 30
+## Longest the game clock waits after the phone clock is set back. An
+## honest phone whose clock was wrong is held at most a day; a cheater
+## gains at most what a day of real play would give anyway.
+const MAX_FREEZE := 24 * 3600
 
 static var _loaded := false
 static var _last := 0
@@ -36,6 +40,9 @@ static func system_unix() -> int:
 static func now() -> int:
 	_ensure_loaded()
 	var t := system_unix()
+	if _last - t > MAX_FREEZE:
+		_last = t + MAX_FREEZE
+		_save()
 	if t > _last:
 		_last = t
 		if _last - _saved_last >= SAVE_EVERY:
