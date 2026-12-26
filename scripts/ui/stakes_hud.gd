@@ -49,7 +49,7 @@ func _ready() -> void:
 	# Short line; the rule behind it on a long press.
 	UiKit.add_tip(_line, func() -> String:
 		if battle.siege_on:
-			return "포위전: 웨이브를 다 버티면 보상. 진지가 무너지면 엄폐 없음"
+			return "포위전: 웨이브를 다 버티면 보상. 실드가 무너지면 엄폐 없음"
 		return "배낭: 모은 골드·고철. 안전가옥(%d층마다)에 닿으면 확보, 쓰러지면 절반 잃음" % Balance.PACK_SECURE_EVERY)
 	_line_bar = ProgressBar.new()
 	_line_bar.show_percentage = false
@@ -111,7 +111,7 @@ func _refresh_line() -> void:
 		var ratio := hp / mx if mx > 0.0 else 0.0
 		_bag_icon.visible = false
 		_line_text.position.x = 14
-		_line_text.text = "포위전 %d/%d · %d초 · 진지 %d%%" % [battle.siege_wave, Balance.SIEGE_WAVES.size(), ceili(battle.siege_time_left()), roundi(ratio * 100.0)]
+		_line_text.text = "포위전 %d/%d · %d초 · 실드 %d%%" % [battle.siege_wave, Balance.SIEGE_WAVES.size(), ceili(battle.siege_time_left()), roundi(ratio * 100.0)]
 		_line_text.add_theme_color_override("font_color", Color("ffb4b4"))
 		UiKit.fit_font(_line_text, 19)
 		_line_bar.value = ratio
