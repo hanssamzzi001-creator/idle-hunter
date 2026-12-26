@@ -923,7 +923,7 @@ func _fan_ok(spots: Array, c: Vector2, r: float) -> bool:
 
 
 func _test_curve_shape() -> void:
-	check(Balance.early_hump(1) == 0.0 and Balance.early_hump(6) == 0.0 and Balance.early_hump(38) == 0.0, "고비 구간 only between floors 6 and 38")
+	check(Balance.early_hump(1) == 0.0 and Balance.early_hump(Balance.EARLY_HUMP_FROM) == 0.0 and Balance.early_hump(Balance.EARLY_HUMP_TO) == 0.0 and Balance.early_hump(Balance.EARLY_HUMP_FROM + 1) > 0.0, "고비 구간 only inside its floors")
 	check(Balance.early_hump(22) > Balance.early_hump(10) and Balance.early_hump(22) <= Balance.EARLY_HUMP, "고비 구간 peaks in the middle")
 	check(Balance.late_ease(80) == 1.0 and Balance.late_ease(90) < 1.0, "late ease starts after stage 80")
 	check(Balance.late_ease(110) > Balance.late_ease(Balance.FINAL_STAGE) and Balance.late_ease(150) == 1.0, "late ease winds back after the ending")

@@ -499,7 +499,7 @@ static func monster_hp(stage: int) -> float:
 ## ~17 h with 0.95). After the ending it winds back to the full curve
 ## (101-110 were ~80 s each with SSS gear).
 const LATE_EASE_FROM := 80
-const LATE_EASE := 0.96
+const LATE_EASE := 0.95
 
 
 static func late_ease(stage: int) -> float:
@@ -516,14 +516,14 @@ static func late_ease(stage: int) -> float:
 ## zombies are tougher (hp up to +EARLY_HUMP at the middle) and bite a bit
 ## harder, so the first chapters have close calls; the tutorial floors
 ## before it stay soft.
-const EARLY_HUMP_FROM := 6
-const EARLY_HUMP_TO := 38
+const EARLY_HUMP_FROM := 4
+const EARLY_HUMP_TO := 32
 const EARLY_HUMP := 1.0
 ## Bosses get this share of it (the hump is for close calls on the floors,
 ## not for walls at the chapter bosses).
-const EARLY_HUMP_BOSS := 0.6
+const EARLY_HUMP_BOSS := 0.45
 ## Share of the hump that also goes to bites.
-const EARLY_HUMP_BITE := 0.5
+const EARLY_HUMP_BITE := 0.9
 
 
 static func early_hump(stage: int) -> float:
@@ -555,7 +555,7 @@ static func boss_time_limit(stage: int) -> float:
 ## The 1st ending: the boss of this stage is the final boss. The run goes
 ## on past it without end.
 const FINAL_STAGE := 100
-const FINAL_BOSS_HP := 1.3
+const FINAL_BOSS_HP := 1.15
 const FINAL_BOSS_TIME := 60.0
 ## Rebirth opens once a run reaches this stage.
 const REBIRTH_FROM := 60
@@ -988,13 +988,13 @@ static func missile_every(form: String) -> float:
 
 ## Boss types alternate: tanks need firepower (turret, mines),
 ## chargers need survival (wall, wire).
-const BOSS_TANK := {"name": "탱커", "hp": 1.3, "atk": 0.6}
-const BOSS_CHARGER := {"name": "돌격", "hp": 0.8, "atk": 2.0}
+const BOSS_TANK := {"name": "탱커", "hp": 1.4, "atk": 0.7}
+const BOSS_CHARGER := {"name": "돌격", "hp": 0.85, "atk": 1.6}
 ## The final boss (stage 100, then every 100th stage): its own look and
 ## three phases of telegraphed attacks (red circles on the floor that
 ## fill up before they hit). Same hp as the charger it replaces; its
 ## plain swing is softer because the patterns carry the danger.
-const BOSS_FINAL := {"name": "감염 군주", "hp": 0.8, "atk": 1.2}
+const BOSS_FINAL := {"name": "감염 군주", "hp": 0.8, "atk": 0.9}
 ## Phases by hp left: 1 slam, 2 (+ roar summons, acid barrage),
 ## 3 (enraged: faster, + charge).
 const FINAL_PHASE2 := 0.66
