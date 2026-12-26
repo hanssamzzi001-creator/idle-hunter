@@ -30,11 +30,14 @@ func add(slot: String, g: int) -> void:
 			_helmet(g)
 		"hands":
 			_hands(g)
+		"shoulder":
+			_shoulder(g)
 		"knee":
 			_legs(g)
 			_poleyn(g)
 		"boots":
 			_boots(g)
+			_shoes(g)
 
 
 # ---------------------------------------------------------------- materials
@@ -59,6 +62,10 @@ func _lamp(c: String, energy := 1.2) -> StandardMaterial3D:
 ## Each grade's paint, taken from its piece textures.
 func _pal(g: int) -> Dictionary:
 	match g:
+		0:
+			return {"a": _m("f06a12", 0.75), "b": _m("b84a0c", 0.8), "d": _m("2a2622", 0.85), "s": _m("c8ccd0", 0.3, 0.3)}
+		4:
+			return {"a": _m("8a7450", 0.85), "b": _m("4e5634", 0.85), "d": _m("1b1c1f", 0.6), "s": _m("5c6440", 0.85)}
 		3:
 			return {"a": _m("c9a227", 0.5), "b": _m("4a4f38", 0.75), "d": _m("1d1e1c", 0.7), "s": _m("8a8e92", 0.35, 0.4)}
 		5:
@@ -138,6 +145,21 @@ func _torso(g: int) -> void:
 	if up == null or lo == null:
 		return
 	match g:
+		0:
+			# F: the scanned worker vest was torn (shirt patches, ragged
+			# edges): a clean hi-vis vest instead, bound with dark piping,
+			# two silver bands round the waist and two over the shoulders.
+			_shell(up, 0.235, 0.2, 0.3, PI, k["a"], Vector3(0, -0.02, 0.035), false, 0.86)
+			_shell(lo, 0.228, 0.19, 0.27, PI, k["a"], Vector3(0, -0.07, 0.035), false, 1.03)
+			_shell(up, 0.205, 0.175, 0.02, PI, k["d"], Vector3(0, 0.13, 0.035), false, 1.0)
+			_shell(lo, 0.236, 0.197, 0.022, PI, k["d"], Vector3(0, -0.205, 0.035), false, 1.0)
+			for y in [-0.04, -0.12]:
+				_shell(lo, 0.231, 0.193, 0.035, PI, k["s"], Vector3(0, y, 0.035), false, 1.0)
+			for sx in [-1.0, 1.0]:
+				_box(up, Vector3(0.04, 0.27, 0.012), k["s"], Vector3(0.09 * sx, -0.03, 0.233), Vector3(-0.12, 0, 0))
+				_box(up, Vector3(0.04, 0.27, 0.012), k["s"], Vector3(0.09 * sx, -0.03, -0.163), Vector3(0.1, 0, 0))
+			_box(up, Vector3(0.016, 0.3, 0.014), k["d"], Vector3(0, -0.03, 0.235), Vector3(-0.12, 0, 0))
+			_box(lo, Vector3(0.016, 0.26, 0.014), k["d"], Vector3(0, -0.07, 0.226))
 		3:
 			# Breathing set: yellow air tank on an olive back frame, black
 			# valve and hose to a regulator on the chest, canister belt.
@@ -256,7 +278,7 @@ func _link(p: Node3D, a: Vector3, b: Vector3, r: float, m: Material) -> void:
 ## Shin bone: origin at the knee, the shin runs down -Y.
 func _legs(g: int) -> void:
 	var k := _pal(g)
-	if k.is_empty() or g in [5, 7]:
+	if not g in [3, 6, 8]:
 		return
 	# The knee pad covers only the front: a back-of-knee guard closes the
 	# gap down to the boot shaft (the hero's leg and strap clip showed).
@@ -272,14 +294,13 @@ func _legs(g: int) -> void:
 		if g == 6:
 			# Knee actuator on the outer side.
 			_cyl(l, 0.028, 0.03, k["b"], Vector3(0.115 * sx, 0.02, 0.0), Vector3(0, 0, PI / 2), -1.0, 10)
-			_cyl(l, 0.012, 0.2, k["b"], Vector3(0.118 * sx, -0.1, -0.01))
 		elif g == 8:
 			_box(l, Vector3(0.03, 0.08, 0.06), k["a"], Vector3(0.115 * sx, 0.03, -0.02))
 
 
 func _boots(g: int) -> void:
 	var k := _pal(g)
-	if k.is_empty():
+	if not g in [3, 5, 6, 7, 8]:
 		return
 	if g in [3, 6, 8]:
 		# The soldier's boot shaft is open at the back: close it with a
@@ -290,8 +311,11 @@ func _boots(g: int) -> void:
 			var l := h._part("mixamorig_%sLeg" % sd, Vector3.ZERO)
 			if l == null:
 				continue
-			_shell(l, 0.108, 0.135, 0.34, 1.75, k["a"], Vector3(0.01 * sx, -0.21, 0.005), true, 1.1)
-			_shell(l, 0.11, 0.137, 0.025, 1.75, k["d"] if g != 6 else k["b"], Vector3(0.01 * sx, -0.3, 0.005), true, 1.0)
+			# Shaped like a calf: full just under the knee, narrowing to the
+			# ankle (a straight tube read as a drainpipe from behind).
+			_shell(l, 0.1, 0.128, 0.13, 1.75, k["a"], Vector3(0.01 * sx, -0.095, 0.0), true, 0.93)
+			_shell(l, 0.086, 0.108, 0.2, 1.75, k["a"], Vector3(0.01 * sx, -0.26, 0.01), true, 1.19)
+			_shell(l, 0.089, 0.111, 0.022, 1.75, k["d"] if g != 6 else k["b"], Vector3(0.01 * sx, -0.345, 0.01), true, 1.0)
 		return
 	if not (g == 5 or g == 7):
 		return
@@ -325,13 +349,19 @@ func _belt(g: int) -> void:
 	_shell(lo, 0.202, 0.162, 0.015, PI, k["b"] if g == 6 else k["a"], Vector3(0, 0.04, 0.02), false, 1.0)
 	_box(lo, Vector3(0.07, 0.05, 0.02), k["b"] if g == 6 else k["a"], Vector3(0, 0.01, 0.185))
 	_box(lo, Vector3(0.035, 0.018, 0.01), k["s"], Vector3(0, 0.01, 0.196))
+	# A waist guard on the lowest spine bone hides the torso plate's ragged
+	# lower edge, which opened above the belt when crouching.
+	var sp := h._part("mixamorig_Spine", Vector3.ZERO)
+	if sp != null:
+		_shell(sp, 0.185, 0.15, 0.3, PI, k["d"], Vector3(0, -0.01, 0.02), false, 1.14)
+		_shell(sp, 0.21, 0.172, 0.014, PI, k["b"] if g == 6 else k["a"], Vector3(0, 0.135, 0.02), false, 1.0)
 
 
 ## S and SSS share the helmet model: S gets a blue visor slit and an
 ## antenna, SSS a wide amber visor band.
 func _helmet(g: int) -> void:
 	var k := _pal(g)
-	if k.is_empty():
+	if not g in [3, 5, 6, 7, 8]:
 		return
 	var hd := h._part("mixamorig_Head", Vector3.ZERO)
 	if hd == null:
@@ -357,7 +387,7 @@ func _helmet(g: int) -> void:
 ## SS flared gold-rimmed cuff, SSS gold-edged gauntlet with an amber lamp.
 func _hands(g: int) -> void:
 	var k := _pal(g)
-	if k.is_empty():
+	if not g in [3, 4, 5, 6, 7, 8]:
 		return
 	for sd_x in SIDES:
 		var sd: String = sd_x[0]
@@ -370,6 +400,11 @@ func _hands(g: int) -> void:
 			3:
 				_cyl(f, 0.075, 0.06, k["a"], Vector3(0.2 * sx, 0, 0.005), along, 0.07, 12)
 				_cyl(f, 0.077, 0.015, k["d"], Vector3(0.23 * sx, 0, 0.005), along, -1.0, 12)
+			4:
+				# B shares D's gloves: a tan padded bracer with two straps.
+				_cyl(f, 0.068, 0.1, k["a"], Vector3(0.2 * sx, 0, 0.0), along, 0.064, 12)
+				for x in [0.165, 0.235]:
+					_cyl(f, 0.071, 0.016, k["b"], Vector3(x * sx, 0, 0.0), along, -1.0, 12)
 			5:
 				_cyl(f, 0.07, 0.12, k["a"], Vector3(0.19 * sx, 0, 0.0), along, 0.062, 12)
 				for i in 4:
@@ -418,3 +453,70 @@ func _poleyn(g: int) -> void:
 		else:
 			_shell(l, 0.077, 0.052, 0.012, 1.2, k["b"], at + Vector3(0, -0.09, -0.05), false, 1.0)
 			_box(l, Vector3(0.01, 0.1, 0.07), k["b"], at + Vector3(-0.07 * sx, 0.0, -0.06), Vector3(0, 0.5 * sx, 0))
+
+
+## Shoulders that share a model get their own outline: S a raised white
+## top plate in two lames, A three riveted steel lames over the knight
+## flange (it showed as thin blades), SS one wide gold cap with a ridge.
+func _shoulder(g: int) -> void:
+	var k := _pal(g)
+	if not g in [5, 6, 7]:
+		return
+	for sd_x in SIDES:
+		var sd: String = sd_x[0]
+		var sx: float = sd_x[1]
+		var a := h._part("mixamorig_%sArm" % sd, Vector3.ZERO)
+		if a == null:
+			continue
+		match g:
+			6:
+				# S: a stepped hard cap with a blue lamp strip.
+				_box(a, Vector3(0.1, 0.03, 0.16), k["a"], Vector3(0.02 * sx, 0.1, 0.0))
+				_box(a, Vector3(0.06, 0.02, 0.13), k["b"], Vector3(0.02 * sx, 0.122, 0.0))
+				_box(a, Vector3(0.012, 0.008, 0.1), k["s"], Vector3(-0.02 * sx, 0.133, 0.0))
+			5:
+				# A: a riveted steel dome over the flange, two lames below.
+				h._sphere(0.15, 0.15, k["a"], Vector3(0.05 * sx, 0.07, 0.0), a, Vector3(0.85, 0.6, 1.08))
+				for l in [[0.15, 0.13, 0.055], [0.21, 0.115, 0.045]]:
+					h._sphere(l[1], l[1], k["b"], Vector3(l[0] * sx, l[2] - 0.01, 0.0), a, Vector3(0.3, 0.4, 0.95))
+				_rivets(a, k["s"], [Vector3(0.05 * sx, 0.118, 0.05), Vector3(0.05 * sx, 0.118, -0.05), Vector3(0.05 * sx, 0.12, 0.0)])
+			7:
+				# SS: one wide dome with a gold rim and gold boss.
+				h._sphere(0.15, 0.15, k["a"], Vector3(0.07 * sx, 0.045, 0.0), a, Vector3(1.0, 0.8, 1.05))
+				h._sphere(0.156, 0.156, k["b"], Vector3(0.07 * sx, 0.035, 0.0), a, Vector3(1.0, 0.6, 1.05))
+				_box(a, Vector3(0.2, 0.02, 0.025), k["b"], Vector3(0.07 * sx, 0.106, 0.0))
+
+
+## Shoes that share a model: C a thick black tread and yellow toe cap, S a
+## grey ankle ring with a lamp, SSS a gunmetal shin guard and heel jet,
+## A toe-cap ridges, SS a gold cuff and ankle wings.
+func _shoes(g: int) -> void:
+	var k := _pal(g)
+	if not g in [3, 5, 6, 7, 8]:
+		return
+	for sd_x in SIDES:
+		var sd: String = sd_x[0]
+		var sx: float = sd_x[1]
+		var f := h._part("mixamorig_%sFoot" % sd, Vector3.ZERO)
+		var l := h._part("mixamorig_%sLeg" % sd, Vector3.ZERO)
+		if f == null or l == null:
+			continue
+		var cx := 0.015 * sx
+		match g:
+			3:
+				_box(f, Vector3(0.14, 0.035, 0.36), k["d"], Vector3(cx, -0.13, 0.08))
+				_box(f, Vector3(0.115, 0.05, 0.07), k["a"], Vector3(cx, -0.09, 0.215))
+			6:
+				_shell(l, 0.098, 0.12, 0.05, PI, k["b"], Vector3(0.01 * sx, -0.35, 0.005), false, 1.0)
+				_box(l, Vector3(0.03, 0.02, 0.01), k["s"], Vector3(0.01 * sx, -0.35, 0.128))
+			8:
+				_shell(l, 0.095, 0.125, 0.24, 0.75, k["b"], Vector3(0.01 * sx, -0.2, 0.005), false, 1.06)
+				_shell(l, 0.1, 0.13, 0.02, 0.75, k["a"], Vector3(0.01 * sx, -0.08, 0.005), false, 1.0)
+				_cyl(f, 0.025, 0.05, k["b"], Vector3(cx, -0.06, -0.11), Vector3(-PI / 2, 0, 0), 0.032, 10)
+				_cyl(f, 0.018, 0.006, k["s"], Vector3(cx, -0.06, -0.137), Vector3(-PI / 2, 0, 0), -1.0, 10)
+			5:
+				for i in 3:
+					_box(f, Vector3(0.1 - i * 0.01, 0.012, 0.014), k["b"], Vector3(cx, -0.07 - i * 0.012, 0.16 + i * 0.03), Vector3(0.41, 0, 0))
+			7:
+				_shell(l, 0.1, 0.122, 0.03, PI, k["b"], Vector3(0.01 * sx, -0.07, 0.005), false, 1.0)
+				_box(f, Vector3(0.008, 0.07, 0.06), k["b"], Vector3(cx + 0.07 * sx, 0.0, -0.02), Vector3(0, 0.3 * sx, 0))

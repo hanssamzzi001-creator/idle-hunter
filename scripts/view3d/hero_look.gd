@@ -133,6 +133,8 @@ func apply(t: int, slots := {}) -> void:
 			if slot == "boots" and g in CALF_BOOTS:
 				# The leg holster clip stuck out through the calf plates.
 				gear |= 1 << Region.CALF
+				# The calf itself stuck out through the tapered calf plate.
+				shrink |= 1 << Region.CALF
 			for r in HIDES[slot]:
 				if r in SHRINK_ONLY and not (slot == "boots" and g in FULL_BOOTS):
 					shrink |= 1 << r
@@ -568,6 +570,11 @@ func _worn_piece(slot: String, g: int) -> bool:
 		if slot == "shoulder":
 			var inward := 1.0 if mi.name.begins_with("Left") else -1.0
 			mi.mesh = _despike(mi.mesh, g, inward)
+		elif slot == "armor" and g in [3, 6, 8] and mi.name == "Spine1":
+			# The soldier torso's lower edge is ragged; it opened above the
+			# belt as teeth when crouching. Cut it level (the waist guard
+			# of ArmorDress covers the line).
+			mi.mesh = _despike(mi.mesh, 100 + g, 0.0)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		var src := mi.mesh.surface_get_material(0) as BaseMaterial3D
 		if src and slot == "armor":
@@ -584,6 +591,14 @@ func _worn_piece(slot: String, g: int) -> bool:
 			m.roughness = maxf(m.roughness, 0.55)
 			mi.material_override = m
 		p.add_child(mi)
+		if slot == "shoulder" and g in [5, 7]:
+			# The knight pauldron's flanges showed as thin blades; ArmorDress
+			# draws a domed pauldron in its place.
+			mi.visible = false
+		if slot == "armor" and g == 0:
+			# Drawn clean by ArmorDress (the scan was torn); the cut still
+			# sets the under-suit colour and hides the hero's own vest.
+			mi.visible = false
 		if slot == "helmet" and g in [6, 8]:
 			# The soldier's helmet is cut for a bigger head: smaller, so it
 			# sits on the neck like a helmet, not a bucket.
@@ -626,6 +641,10 @@ static func _despike(mesh: Mesh, g: int, inward: float) -> Mesh:
 			var b := v[idx[t + 1]]
 			var c := v[idx[t + 2]]
 			var mid := (a + b + c) / 3.0
+			if g >= 100:
+				if minf(a.y, minf(b.y, c.y)) > -0.19:
+					keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
+				continue
 			# The soldier's pad reached in over the collar as spikes (arm
 			# frame: +x out along the arm).
 			if (g == 3 or g == 6) and mid.x * inward < -0.06:
