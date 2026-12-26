@@ -58,14 +58,16 @@ func _ready() -> void:
 	_roll_day()
 
 
+## Dates come from GameClock, so moving the phone's clock forward and back
+## can't hand out extra days of missions or attendance.
 static func today() -> String:
-	var d := Time.get_datetime_dict_from_system()
+	var d := GameClock.local_datetime()
 	return "%04d-%02d-%02d" % [d["year"], d["month"], d["day"]]
 
 
 ## Seconds until local midnight (the reset timer).
 static func seconds_to_reset() -> int:
-	var d := Time.get_datetime_dict_from_system()
+	var d := GameClock.local_datetime()
 	return 86400 - (int(d["hour"]) * 3600 + int(d["minute"]) * 60 + int(d["second"]))
 
 
@@ -241,15 +243,11 @@ func to_dict() -> Dictionary:
 
 
 func save() -> void:
-	var f := FileAccess.open(PATH, FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify(to_dict()))
+	SafeFile.write_json(PATH, to_dict())
 
 
 func _load() -> void:
-	if not FileAccess.file_exists(PATH):
-		return
-	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(PATH))
+	var d: Variant = SafeFile.read_json(PATH)
 	if not d is Dictionary:
 		return
 	day = str(d.get("day", ""))

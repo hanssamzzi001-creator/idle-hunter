@@ -1327,7 +1327,9 @@ func offline_reward(seconds: int) -> Dictionary:
 func check_offline() -> void:
 	if last_save_unix <= 0:
 		return
-	var now := int(Time.get_unix_time_from_system())
+	# Game clock, not the phone's: moving the clock forward and back only
+	# borrows time (see GameClock).
+	var now := GameClock.now()
 	var elapsed := maxi(0, now - last_save_unix)
 	if elapsed < Balance.OFFLINE_MIN_SEC and pending_offline.is_empty():
 		return
@@ -1508,21 +1510,20 @@ func _load_items(d: Dictionary, old_set := "assault") -> void:
 func save_game() -> void:
 	_autosave_timer = 0.0
 	if pending_offline.is_empty():
-		last_save_unix = int(Time.get_unix_time_from_system())
-	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if file == null:
-		push_warning("Save failed: %s" % FileAccess.get_open_error())
-		return
-	file.store_string(JSON.stringify(to_dict()))
+		last_save_unix = GameClock.now()
+	# Temp file + swap + one backup: a crash mid-save can't wipe progress.
+	SafeFile.write_json(SAVE_PATH, to_dict())
+	GameClock.flush()
 
 
 func load_game() -> void:
-	if not FileAccess.file_exists(SAVE_PATH):
+	if not SafeFile.exists(SAVE_PATH):
 		return
-	var text := FileAccess.get_file_as_string(SAVE_PATH)
-	var parsed: Variant = JSON.parse_string(text)
+	# Main file, else a finished temp copy, else the backup.
+	var parsed: Variant = SafeFile.read_json(SAVE_PATH)
 	if parsed is Dictionary:
 		from_dict(parsed)
+		GameClock.note_seen(last_save_unix)
 	else:
 		push_warning("Save file unreadable, starting fresh")
 
