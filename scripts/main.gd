@@ -611,9 +611,12 @@ func _hook_sound() -> void:
 		Sfx.music("field")
 		if cleared:
 			Sfx.play("clear"))
-	battle.skill_cast.connect(func(_k: String) -> void:
+	battle.skill_cast.connect(func(k: String) -> void:
 		Daily.note("skills")
-		Sfx.play("skill"))
+		Sfx.play("sk_" + k if Sfx.SOUNDS.has("sk_" + k) else "skill"))
+	battle.hero_down.connect(func() -> void: Sfx.play("down"))
+	battle.drone_ability.connect(func(kind: String, _from: Vector2, _to: Vector2) -> void:
+		Sfx.play(kind))
 	GameState.leveled_up.connect(func(_lv: int) -> void: Sfx.play("level_up"))
 	GameState.item_dropped.connect(func(_it: Dictionary, kept: bool) -> void:
 		if kept:

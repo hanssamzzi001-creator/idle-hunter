@@ -32,6 +32,21 @@ const SOUNDS := {
 	"reward": [["reward"], -6.0, 0.2],
 	"click": [["click"], -12.0, 0.05],
 	"skill": [["skill"], -8.0, 0.1],
+	# 12-26: drones, shield, survivor down, menus, one sound per skill.
+	# Drones fire all fight long: quiet and at most ~8 starts a second in all.
+	"drone_shot": [["drone1", "drone2"], -18.0, 0.12],
+	"zap": [["zap1"], -10.0, 0.4],
+	"missile": [["missile1"], -10.0, 0.3],
+	"shield_hit": [["shield_hit1", "shield_hit2"], -16.0, 0.25],
+	"shield_break": [["shield_break"], -7.0, 0.5],
+	"down": [["down"], -4.0, 1.0],
+	"upgrade": [["upgrade"], -8.0, 0.08],
+	"merge": [["merge"], -6.0, 0.3],
+	"sk_grenade": [["sk_grenade"], -8.0, 0.1],
+	"sk_aid": [["sk_aid"], -6.0, 0.1],
+	"sk_decoy": [["sk_decoy"], -8.0, 0.1],
+	"sk_focus": [["sk_focus"], -9.0, 0.1],
+	"sk_hide": [["sk_hide"], -6.0, 0.1],
 }
 const MUSIC := {"field": "music_field", "boss": "music_boss"}
 

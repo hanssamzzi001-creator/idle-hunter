@@ -12,3 +12,13 @@ Cut to single shots / short clips, mono, OGG Vorbis (tools: ffmpeg + numpy).
 | music_boss | "Insistent: background loop" - https://opengameart.org/content/insistent-background-loop | CC0 |
 
 Not used: "gunshot-sounds" and Q009 weapon sounds (their files say CC-BY / CC-BY-SA).
+
+## Added 2026-12-26 (drones, shield, menus, skills)
+
+| Files | Source | License |
+|---|---|---|
+| drone1-2 (laserSmall_000/001), missile1 (thrusterFire_000, first 0.6 s), shield_hit1-2 (forceField_000/002), shield_break (forceField_004 slowed + explosionCrunch_000), down (lowFrequency_explosion_001 + hurt1 slowed), sk_focus (laserLarge_000) | Kenney "Sci-Fi Sounds" - https://opengameart.org/content/sci-fi-sounds (www.kenney.nl) | CC0 |
+| upgrade (maximize_004), merge (confirmation_004 + glass_001), sk_grenade (open_002), sk_aid (confirmation_002), sk_decoy (select_003), sk_hide (minimize_002) | Kenney "Interface Sounds" - https://opengameart.org/content/interface-sounds (www.kenney.nl) | CC0 |
+| zap1 | Made for this game (numpy: spark bursts over a 120 Hz buzz) | CC0 |
+
+music_field / music_boss were trimmed 12-26: the quiet fade-in and fade-out were cut (field 7.8-93.8 s, boss 7.8-127.4 s) and the last 1.5 s crossfaded into the start, so the loop has no silent gap.
