@@ -247,6 +247,11 @@ const GUN_DROP_SHARE := 0.4
 ## every counter gun); held 0.25 alone slowed the run by ~2 h at stage 70.
 const GUN_DROP_HELD_SHARE := 0.25
 const GUN_DROP_COUNTER_SHARE := 0.25
+## Floors a gun the player took in hand (or a new gun type) is kept before
+## the 상성 swap may change it, and how much better a non-counter gun has
+## to be to swap.
+const GUN_HOLD_FLOORS := 3
+const GUN_SWAP_MARGIN := 1.05
 ## A newly unlocked gun type arrives this many grades below the gun in hand.
 const NEW_GUN_GRADE_BEHIND := 1
 ## 강화 계승 (이드 chose A, 2026-12-22): share of the old gun's level and
@@ -511,11 +516,14 @@ static func late_ease(stage: int) -> float:
 ## zombies are tougher (hp up to +EARLY_HUMP at the middle) and bite a bit
 ## harder, so the first chapters have close calls; the tutorial floors
 ## before it stay soft.
-const EARLY_HUMP_FROM := 6
-const EARLY_HUMP_TO := 38
-const EARLY_HUMP := 0.6
+const EARLY_HUMP_FROM := 4
+const EARLY_HUMP_TO := 32
+const EARLY_HUMP := 1.0
+## Bosses get this share of it (the hump is for close calls on the floors,
+## not for walls at the chapter bosses).
+const EARLY_HUMP_BOSS := 0.45
 ## Share of the hump that also goes to bites.
-const EARLY_HUMP_BITE := 0.5
+const EARLY_HUMP_BITE := 0.9
 
 
 static func early_hump(stage: int) -> float:
@@ -536,7 +544,7 @@ static func early_ramp(stage: int) -> float:
 static func boss_hp(stage: int) -> float:
 	return 25.0 * pow(BOSS_HP_GROWTH, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_ramp(stage) \
 		* BOSS_HP_MULT * pow(BOSS_LATE_RAMP, maxi(stage - BOSS_LATE_FROM, 0)) \
-		* (FINAL_BOSS_HP if stage == FINAL_STAGE else 1.0) * (1.0 + early_hump(stage)) * late_ease(stage)
+		* (FINAL_BOSS_HP if stage == FINAL_STAGE else 1.0) * (1.0 + early_hump(stage) * EARLY_HUMP_BOSS) * late_ease(stage)
 
 
 static func boss_time_limit(stage: int) -> float:
@@ -547,7 +555,7 @@ static func boss_time_limit(stage: int) -> float:
 ## The 1st ending: the boss of this stage is the final boss. The run goes
 ## on past it without end.
 const FINAL_STAGE := 100
-const FINAL_BOSS_HP := 2.0
+const FINAL_BOSS_HP := 1.15
 const FINAL_BOSS_TIME := 60.0
 ## Rebirth opens once a run reaches this stage.
 const REBIRTH_FROM := 60
@@ -595,7 +603,7 @@ static func rebirth_effect_text(key: String, lv: int) -> String:
 
 
 static func boss_damage(stage: int) -> float:
-	return 15.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * early_bite(stage) * late_ease(stage)
+	return 15.0 * pow(1.13, stage - 1) * (1.0 + (stage - 1) / 20.0) * (1.0 + early_hump(stage) * EARLY_HUMP_BOSS * EARLY_HUMP_BITE) * late_ease(stage)
 
 
 static func base_attack(level: int) -> float:
@@ -980,13 +988,13 @@ static func missile_every(form: String) -> float:
 
 ## Boss types alternate: tanks need firepower (turret, mines),
 ## chargers need survival (wall, wire).
-const BOSS_TANK := {"name": "탱커", "hp": 1.3, "atk": 0.6}
-const BOSS_CHARGER := {"name": "돌격", "hp": 0.8, "atk": 2.0}
+const BOSS_TANK := {"name": "탱커", "hp": 1.4, "atk": 0.7}
+const BOSS_CHARGER := {"name": "돌격", "hp": 0.85, "atk": 1.6}
 ## The final boss (stage 100, then every 100th stage): its own look and
 ## three phases of telegraphed attacks (red circles on the floor that
 ## fill up before they hit). Same hp as the charger it replaces; its
 ## plain swing is softer because the patterns carry the danger.
-const BOSS_FINAL := {"name": "감염 군주", "hp": 0.8, "atk": 1.2}
+const BOSS_FINAL := {"name": "감염 군주", "hp": 0.8, "atk": 0.9}
 ## Phases by hp left: 1 slam, 2 (+ roar summons, acid barrage),
 ## 3 (enraged: faster, + charge).
 const FINAL_PHASE2 := 0.66

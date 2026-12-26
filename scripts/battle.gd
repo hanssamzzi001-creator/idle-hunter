@@ -397,9 +397,12 @@ func _new_floor() -> void:
 	if "showcase" in OS.get_cmdline_user_args():
 		_showcase()
 	_stakes_floor_note(new_map)
+	var gun_was := GameState.weapon
 	GameState.set_floor_zombies(_zombies(), not manual)
 	if _fx_layer and GameState.floor_counter != "" and not in_boss:
 		announce("%s 층 · %s x%s" % [Balance.ZOMBIE_KINDS[GameState.floor_kind]["name"], Balance.WEAPONS[GameState.floor_counter]["name"], str(Balance.COUNTER_MULT)], Color("ffd27a"))
+	elif _fx_layer and GameState.weapon != gun_was and not in_boss:
+		announce("더 센 총으로 교체 · %s" % Balance.WEAPONS[GameState.weapon]["name"], Color("ffd27a"))
 	queue_redraw()
 
 

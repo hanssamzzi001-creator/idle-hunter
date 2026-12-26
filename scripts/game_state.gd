@@ -158,12 +158,21 @@ func gun_item_power(it: Dictionary) -> float:
 	for o in it.get("opts", []):
 		if o[0] == "dmg":
 			dmg += float(o[2]) / 100.0
+	var rate := 0.0
+	var crit := 0.0
+	for o in it.get("opts", []):
+		if o[0] == "rate":
+			rate += float(o[2]) / 100.0
+		elif o[0] == "crit":
+			crit += float(o[2]) / 100.0
 	var reload := Balance.reload_time(str(it["type"]), int(parts["gloves"])) / Balance.reload_time(str(it["type"]))
 	var mag := float(Balance.mag_size(str(it["type"]), int(parts["gloves"]))) / float(Balance.mag_size(str(it["type"]), 0))
 	# Sustained fire: more rounds and a quicker reload cut the downtime.
 	var fire := float(Balance.MAGAZINE[it["type"]][0]) * float(Balance.WEAPONS[it["type"]]["interval"])
 	var sustain := (fire + Balance.reload_time(str(it["type"]))) / (fire + Balance.reload_time(str(it["type"])) * reload / mag)
-	return item_rating(it) * Balance.barrel_mult(int(parts["weapon"])) * sustain * (1.0 + dmg)
+	# 연사 속도 and 헤드샷 options count too (bug hunt 12-26: a +4.4% rate
+	# gun lost to a weaker +3.9% damage one).
+	return item_rating(it) * Balance.barrel_mult(int(parts["weapon"])) * sustain * (1.0 + dmg) * (1.0 + rate) * (1.0 + crit * (Balance.CRIT_MULT - 1.0))
 
 
 ## 강화 계승 (balance 2026-12-21): a gun taken in hand gets Balance.GUN_CARRY
@@ -343,6 +352,8 @@ func equip_item(id: int) -> void:
 		return
 	if it["kind"] == "gun":
 		_carry_into(it)
+		if int(worn.get("gun", -1)) != id:
+			gun_hold = Balance.GUN_HOLD_FLOORS
 	worn[str(it["kind"])] = id
 	_sync_equip()
 	_check_retry()
@@ -705,6 +716,10 @@ func lose_pack() -> Dictionary:
 ## ("" when the floor is all walkers or no counter gun is owned).
 var floor_kind := ""
 var floor_counter := ""
+## Floors left on which the 상성 swap leaves the gun in hand alone: set when
+## a gun is taken in hand by the player or a new gun type comes (bug hunt
+## 12-26: the new smg was gone a floor later, no reason shown).
+var gun_hold := 0
 
 
 ## Called once a floor's zombies are out: picks the floor's standout kind and
@@ -732,7 +747,9 @@ func set_floor_zombies(zombies: Array, idle: bool) -> void:
 			if weapon_owned(str(g)):
 				floor_counter = str(g)
 				break
-	if idle and Settings.counter_swap:
+	if gun_hold > 0:
+		gun_hold -= 1
+	elif idle and Settings.counter_swap:
 		_take_floor_gun()
 
 
@@ -748,11 +765,15 @@ func _take_floor_gun() -> void:
 		if it["kind"] != "gun" or int(it["id"]) == int(cur["id"]) or not auto_gun_ok(it, cur):
 			continue
 		var p := gun_item_power(carried(it)) * floor_gun_mult(str(it["type"]))
-		if p > best_p * 1.0001:
+		# A gun that is not this floor's counter has to be clearly better,
+		# so guns of about the same power don't swap back and forth.
+		var margin := 1.0001 if str(it["type"]) == floor_counter else Balance.GUN_SWAP_MARGIN
+		if p > best_p * margin:
 			best = it
 			best_p = p
 	if best != cur:
 		equip_item(int(best["id"]))
+		gun_hold = 0
 
 
 ## A gun the game takes in hand by itself (pickup, 상성 swap, new gun type)
@@ -971,8 +992,12 @@ func boss_ready() -> bool:
 
 # --- Progress --------------------------------------------------------------
 
+## 전투력: damage per shot with headshots, scaled by the gun type and fire
+## rate in hand (bug hunt 12-26: pistol and smg showed the same number and a
+## rate option counted for nothing), times health.
 func power() -> float:
-	return attack_power() * max_hp()
+	var shots := float(weapon_info()["interval"]) / fire_interval() / Balance.BASE_RATE_MULT
+	return average_hit() * Balance.weapon_pick_mult(weapon) * shots * max_hp()
 
 
 func _check_retry() -> void:
