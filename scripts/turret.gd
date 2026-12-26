@@ -14,6 +14,10 @@ var flash := 0.0
 var timer := 0.0
 ## Set up beside the survivor while a fight is on.
 var deployed := false
+## Flying with the survivor: velocity (px/s), and seconds it still keeps its
+## nose on the last target (else it faces where it flies).
+var vel := Vector2.ZERO
+var aim_hold := 0.0
 
 
 func muzzle() -> Vector2:
@@ -22,6 +26,7 @@ func muzzle() -> Vector2:
 
 func turn_towards(p: Vector2, delta: float) -> void:
 	aim_at = p
+	aim_hold = 0.8
 	var want := (p - (position + Vector2(0, -14))).angle()
 	aim_angle = lerp_angle(aim_angle, want, minf(delta * 10.0, 1.0))
 
@@ -33,6 +38,7 @@ func kick() -> void:
 
 func _process(delta: float) -> void:
 	recoil = move_toward(recoil, 0.0, delta * 6.0)
+	aim_hold = maxf(aim_hold - delta, 0.0)
 	flash = move_toward(flash, 0.0, delta * 14.0)
 	queue_redraw()
 

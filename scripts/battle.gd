@@ -1184,6 +1184,8 @@ func _deploy_gear(dir: Vector2, keep_drones := false) -> void:
 	for i in turrets.size():
 		turrets[i].level = tlv
 		turrets[i].set_meta("off", Balance.drone_spot(GameState.formation, i).rotated(rot))
+		turrets[i].set_meta("spot", Balance.drone_spot(GameState.formation, i))
+	_form_ang = rot
 	if "campdbg" in OS.get_cmdline_user_args():
 		for w in walls:
 			print("CAMP wall ", (w.position - _origin).rotated(-rot))
@@ -1782,8 +1784,16 @@ func _lured(z: Zombie) -> bool:
 ## Seconds the survivor must stand still before the 진지 opens where he is.
 const FOLLOW_SETTLE := 0.8
 const DRONE_SPEED := 420.0
+## How fast a drone changes its velocity (px/s²): eases into and out of moves.
+const DRONE_ACCEL := 1100.0
+## Drones keep off the survivor's head (px).
+const DRONE_HERO_GAP := 44.0
+var _form_ang := 0.0
+var _hero_vel := Vector2.ZERO
+var _drone_hero_last := Vector2.ZERO
+var _time_alive := 0.0
 ## Drones keep at least this far apart (px).
-const DRONE_GAP := 50.0
+const DRONE_GAP := 58.0
 var _still := 0.0
 var _trail: Array[Vector2] = []
 var _zap_cd := 0.0
@@ -1803,23 +1813,42 @@ func _drone_fit(p: Vector2, home: Vector2) -> Vector2:
 ## Where a drone with formation offset off flies beside the survivor: its own
 ## slot if clear, else the slot swung round or pulled in, never on top of a
 ## drone already placed (slots pulled in by a wall can meet).
-func _drone_slot(off: Vector2, taken: Array[Vector2]) -> Vector2:
+const SLOT_ANGS := [0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, PI]
+const SLOT_PULL := [1.0, 0.75, 0.5]
+
+
+func _drone_slot(off: Vector2, taken: Array[Vector2], tu: Turret = null) -> Vector2:
 	var h := hero.position
 	var first := Vector2.INF
-	for ang in [0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, PI]:
-		for k in [1.0, 0.75, 0.5]:
-			var q: Vector2 = h + off.rotated(ang) * k
-			if not _drone_clear(q) or not FloorMap.line_clear(h, q):
-				continue
-			if first == Vector2.INF:
-				first = q
-			var free := true
-			for t in taken:
-				if t.distance_to(q) < DRONE_GAP:
-					free = false
-					break
-			if free:
-				return q
+	# Keep last frame's choice while it still works, so a drone does not hop
+	# between slots as the survivor edges along a wall.
+	var order: Array[int] = []
+	var last := int(tu.get_meta("slot_i", 0)) if tu else 0
+	if last >= 0:
+		order.append(last)
+	for n in SLOT_ANGS.size() * SLOT_PULL.size():
+		if n != last:
+			order.append(n)
+	for n in order:
+		var q: Vector2 = h + off.rotated(SLOT_ANGS[n / SLOT_PULL.size()]) * float(SLOT_PULL[n % SLOT_PULL.size()])
+		if q.distance_to(h) < DRONE_HERO_GAP or not _drone_clear(q) or not FloorMap.line_clear(h, q):
+			continue
+		if first == Vector2.INF:
+			first = q
+		var free := true
+		for t in taken:
+			if t.distance_to(q) < DRONE_GAP:
+				free = false
+				break
+		if free:
+			if tu:
+				tu.set_meta("slot_i", n)
+			return q
+	if tu:
+		tu.set_meta("slot_i", -1)
+		# Nowhere free round him: hold where it is unless it fell behind.
+		if tu.position.distance_to(h) >= DRONE_HERO_GAP and tu.position.distance_to(h) < 140.0 and FloorMap.line_clear(h, tu.position):
+			return tu.position
 	# Too tight round him (a corridor): line up behind him on his trail.
 	for i in range(_trail.size() - 1, -1, -1):
 		var t := _trail[i]
@@ -1840,7 +1869,7 @@ func _drone_slot(off: Vector2, taken: Array[Vector2]) -> Vector2:
 func _drone_path_clear(a: Vector2, b: Vector2) -> bool:
 	if not FloorMap.line_clear(a, b):
 		return false
-	var n := int(a.distance_to(b) / 10.0)
+	var n := maxi(int(a.distance_to(b) / 10.0), 1)
 	for i in range(1, n + 1):
 		if not FloorMap._open(a.lerp(b, float(i) / n)):
 			return false
@@ -1863,17 +1892,39 @@ var _dc_t := 0.0
 var _dc_bad := 0
 var _dc_cross := 0
 var _dc_n := 0
+var _dc_far := 0.0
 
 
 func _process_follow(delta: float) -> void:
+	_time_alive += delta
+	if _drone_hero_last == Vector2.ZERO:
+		_drone_hero_last = hero.position
 	if _trail.is_empty() or _trail[-1].distance_to(hero.position) > 12.0:
 		_trail.append(hero.position)
 		if _trail.size() > 40:
 			_trail.pop_front()
+	# Which way the survivor goes (smoothed), and the formation turned to it:
+	# walking, the drones flank and trail him; standing, they face the threat.
+	if hero.position.distance_to(_drone_hero_last) > 60.0:
+		_hero_vel = Vector2.ZERO  # a new floor: he did not walk there
+	elif delta > 0.0:
+		_hero_vel = _hero_vel.lerp((hero.position - _drone_hero_last) / delta, minf(delta * 6.0, 1.0))
+	_drone_hero_last = hero.position
+	var heading := _hero_vel if _hero_vel.length() > 40.0 else _threat_dir
+	if heading != Vector2.ZERO:
+		_form_ang = lerp_angle(_form_ang, Vector2.UP.angle_to(heading), minf(delta * 2.5, 1.0))
 	var goals: Array[Vector2] = []
+	var idx := 0
 	for tu in turrets:
-		var want := _drone_slot(Vector2(tu.get_meta("off", Vector2.ZERO)), goals)
+		idx += 1
+		var spot: Vector2 = tu.get_meta("spot", tu.get_meta("off", Vector2.ZERO))
+		var want := _drone_slot(spot.rotated(_form_ang), goals, tu)
 		goals.append(want)
+		# Hovering in place, each drone drifts a little on its own.
+		if _hero_vel.length() < 40.0:
+			var drift := Vector2(sin(_time_alive * 0.8 + idx * 1.7), cos(_time_alive * 0.6 + idx * 2.3)) * 6.0
+			if _drone_clear(want + drift) and FloorMap.line_clear(hero.position, want + drift):
+				want += drift
 		var goal := want
 		if not _drone_path_clear(tu.position, want):
 			# Lost sight of its slot round a corner or a door post: follow the
@@ -1883,14 +1934,33 @@ func _process_follow(delta: float) -> void:
 				if _drone_path_clear(tu.position, _trail[i]):
 					goal = _trail[i]
 					break
-		var d := tu.position.distance_to(goal)
-		if d > 0.5:
-			var step := maxf(DRONE_SPEED * 0.25, d * 6.0) * delta
-			var was := tu.position
-			tu.position = tu.position.move_toward(goal, minf(step, DRONE_SPEED * delta))
-			if _drone_check and not FloorMap.line_clear(was, tu.position):
-				_dc_cross += 1
+		# Steer with momentum: speed up and slow down smoothly, swing wide a
+		# little on turns; each drone a touch lazier than the one before.
+		var to := goal - tu.position
+		var d := to.length()
+		var was := tu.position
+		var top := DRONE_SPEED + d * 1.5
+		var want_v := to / d * minf(top, d * (3.6 - idx * 0.35)) if d > 0.5 else Vector2.ZERO
+		tu.vel = tu.vel.move_toward(want_v, DRONE_ACCEL * delta)
+		var next := tu.position + tu.vel * delta
+		if not _drone_path_clear(tu.position, next):
+			# That curve would clip a wall: go straight for the goal, else for
+			# the nearest point of his trail it can reach, else hold still.
+			next = tu.position
+			var outs: Array[Vector2] = [goal]
+			for i in range(_trail.size() - 1, -1, -1):
+				outs.append(_trail[i])
+			for o in outs:
+				var q := tu.position.move_toward(o, clampf(tu.vel.length(), DRONE_SPEED * 0.3, DRONE_SPEED) * delta)
+				if _drone_path_clear(tu.position, q):
+					next = q
+					break
+			tu.vel = (next - tu.position) / maxf(delta, 0.001)
+		tu.position = next
+		if _drone_check and not FloorMap.line_clear(was, tu.position):
+			_dc_cross += 1
 		if _drone_check:
+			_dc_far = maxf(_dc_far, tu.position.distance_to(hero.position))
 			_dc_n += 1
 			# Walls only: rubble under a hovering drone is fine.
 			if not FloorMap._open(tu.position):
@@ -1903,10 +1973,10 @@ func _process_follow(delta: float) -> void:
 			var tb: Turret = turrets[j]
 			var gap := tb.position - ta.position
 			var dist := gap.length()
-			if dist >= DRONE_GAP * 0.8:
+			if dist >= DRONE_GAP * 0.9:
 				continue
 			var dir := gap / dist if dist > 0.5 else Vector2.RIGHT.rotated(float(i) * 2.1)
-			var push := dir * (DRONE_GAP * 0.8 - dist) * minf(delta * 10.0, 1.0) * 0.5
+			var push := dir * (DRONE_GAP * 0.9 - dist) * minf(delta * 10.0, 1.0) * 0.5
 			var qa := ta.position - push
 			var qb := tb.position + push
 			if _drone_clear(qa) and FloorMap.line_clear(ta.position, qa):
@@ -1917,7 +1987,8 @@ func _process_follow(delta: float) -> void:
 		_dc_t += delta
 		if _dc_t >= 1.0:
 			_dc_t = 0.0
-			print("DRONECHECK frames=%d in_wall=%d crossed=%d hero=%s" % [_dc_n, _dc_bad, _dc_cross, hero.position.round()])
+			print("DRONECHECK frames=%d in_wall=%d crossed=%d far=%d hero=%s" % [_dc_n, _dc_bad, _dc_cross, _dc_far, hero.position.round()])
+			_dc_far = 0.0
 	if walls.is_empty():
 		return
 	var away := hero.position.distance_to(_camp) > CAMP_RADIUS
