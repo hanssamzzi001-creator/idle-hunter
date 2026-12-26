@@ -41,6 +41,15 @@ const WAVE_EVERY := 16.0
 const WAVE_TRICKLE := 0.34
 const WAVE_WARN := 2.5
 const WAVE_MAX := 12
+## Fewer sleepers than this on the chosen side: no wave (and no warning).
+const WAVE_MIN := 3
+## Cosine of the half-angle a wave side takes its zombies from (60°).
+const WAVE_SECTOR := 0.5
+## A side takes sleepers no further than this beyond its nearest one, and
+## the near ones start up to WAVE_SYNC_MAX s later so the bunch arrives
+## together.
+const WAVE_BAND := 700.0
+const WAVE_SYNC_MAX := 7.0
 ## The quickest of the bunch sprint (x SCREAM_BOOST) for this long.
 const WAVE_SPRINTERS := 3
 const WAVE_SPRINT_TIME := 6.0
